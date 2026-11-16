@@ -28,7 +28,7 @@ export type Area =
 const SENSITIVE_AREAS: Area[] = ['Money', 'Void / delete', 'Permissions', 'Payroll', 'Access'];
 
 /** Actions that are sensitive whatever the area. */
-const SENSITIVE_ACTIONS = /^(delete|deleted|remove|removed|void|purge|unclose|close_undo|total_loss_undo|permission)/i;
+const SENSITIVE_ACTIONS = /^(delete|deleted|remove|removed|void|purge|unclose|close_undo|total_loss_undo|cancelled_undo|end_fees|permission)/i;
 
 export interface Change { field: string; from: string | number | null; to: string | number | null }
 

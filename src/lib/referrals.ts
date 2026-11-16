@@ -47,7 +47,7 @@ export interface RefRow {
   referrer_id: number; referrer_name: string; referrer_kind: string; payee_default: string | null;
   referral_no_fee: number; referral_fee_cents: number | null; referral_payee: string | null;
   referral_tl_decision: string | null; referral_tl_by: string | null;
-  ro_id: number | null; ro_number: string | null; closed_at: Date | null; total_loss_at: Date | null; voided_at: Date | null;
+  ro_id: number | null; ro_number: string | null; closed_at: Date | null; total_loss_at: Date | null; cancelled_at: Date | null; voided_at: Date | null;
   paid_id: number | null; paid_at: Date | null; paid_amount: number | null; paid_payee: string | null;
   paid_method: string | null; paid_reference: string | null;
 }
@@ -64,6 +64,8 @@ export function refState(r: RefRow): RefState {
   }
   if (r.referral_no_fee) return { ...base, key: 'no_fee', label: 'No fee' };
   if (r.voided_at) return { ...base, key: 'void', label: 'No fee · RO voided' };
+  /* A canceled job never comes to a pick-up, so no fee is earned on it. */
+  if (r.cancelled_at) return { ...base, key: 'void', label: 'No fee · RO canceled' };
   if (!r.ro_id) return r.lead_state === 'lost'
     ? { ...base, key: 'lost', label: 'Lead lost' }
     : { ...base, key: 'open', label: 'Open lead' };
@@ -83,7 +85,7 @@ const REF_SELECT = `
          TRIM(CONCAT_WS(' ', l.first_name, l.last_name)) AS customer, l.vehicle_text AS vehicle,
          f.id AS referrer_id, f.name AS referrer_name, f.kind AS referrer_kind, f.payee_default,
          l.referral_no_fee, l.referral_fee_cents, l.referral_payee, l.referral_tl_decision, l.referral_tl_by,
-         r.id AS ro_id, r.ro_number, COALESCE(r.picked_up_at, r.closed_at) AS closed_at, r.total_loss_at, r.voided_at,
+         r.id AS ro_id, r.ro_number, COALESCE(r.picked_up_at, r.closed_at) AS closed_at, r.total_loss_at, r.cancelled_at, r.voided_at,
          p.id AS paid_id, p.paid_at, p.amount_cents AS paid_amount, p.payee AS paid_payee,
          p.method AS paid_method, p.reference AS paid_reference
   FROM leads l

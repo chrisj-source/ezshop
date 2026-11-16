@@ -25,13 +25,13 @@
     var d = L.d, l = d.lead, ln = C.laneOfSource(l.source), st = C.statusOf(l.pipe_status || (l.ro_id ? 'in_shop' : ln.statuses[0]));
     var name = [l.first_name, l.last_name].filter(Boolean).join(' ') || l.lead_number;
     var detail = d.referral ? 'from ' + d.referral.referrer.name : (l.campaign || l.lead_number);
-    var appt = (d.appointments || []).filter(function (a) { return !a.cancelled_at && new Date(a.starts_at) >= new Date(); })[0];
+    var appt = (d.appointments || []).filter(function (a) { return !a.cancelled_at && C.wall(a.starts_at) >= new Date(); })[0];
     var cb = (d.callbacks || [])[0];
     var lost = l.state === 'lost';
     var acts = [['call', 'Log call'], ['email', 'Log email'], ['note', 'Note']];
     var b = function (k, t, tone) { return '<span data-act="' + k + '" style="font:500 11px var(--font);padding:6px 11px;border-radius:4px;cursor:pointer;white-space:nowrap;border:1px solid ' + (tone || 'var(--line)') + ';color:' + (tone || 'var(--text)') + ';background:' + (L.comp === k ? 'var(--chip)' : 'transparent') + '">' + t + '</span>'; };
     var actH = acts.map(function (a) { return b(a[0], a[1]); }).join('') +
-      (!l.ro_id && !lost ? b('book', appt ? 'Move drop-off' : 'Book drop-off', 'var(--acc)') + b('convert', 'Open RO', 'oklch(0.76 0.13 150)') + b('lost', 'Mark lost', 'var(--stopped)') : '') +
+      (!l.ro_id && !lost ? b('book', appt ? 'Move appointment' : 'Book eval / drop-off', 'var(--acc)') + b('convert', 'Open RO', 'oklch(0.76 0.13 150)') + b('lost', 'Mark lost', 'var(--stopped)') : '') +
       (lost ? b('reopen', 'Reopen', 'var(--acc)') : '');
     var comp = '';
     if (L.comp) {
@@ -60,7 +60,7 @@
       '<span style="color:var(--dim)">What</span><span>' + C.esc(l.damage_note || '—') + '</span>' +
       '<span style="color:var(--dim)">RO</span><span>' + (l.ro_id ? '<a href="/board.html?ro=' + l.ro_id + '" style="color:var(--acc);text-decoration:underline;text-underline-offset:3px">' + C.esc(l.ro_number) + '</a>' : '—') + '</span></div>';
     var extra = '';
-    if (appt) extra += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:6px;font:400 12px var(--font)"><span style="' + LAB + '">Drop-off</span><span>' + C.esc(C.when(new Date(appt.starts_at))) + '</span>' +
+    if (appt) extra += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:6px;font:400 12px var(--font)"><span style="' + LAB + '">' + (appt.kind === 'drop' ? 'Drop-off' : appt.kind === 'estimate' ? 'Eval' : C.esc(appt.kind)) + '</span><span>' + C.esc(C.when(C.wall(appt.starts_at))) + '</span>' +
       '<span data-cancel="' + appt.id + '" style="margin-left:auto;font:500 11px var(--font);color:var(--stopped);cursor:pointer">Cancel appointment</span></div>';
     if (cb) extra += '<div style="font:400 12px var(--font);color:' + (new Date(cb.due_at) < new Date() ? 'var(--stopped)' : 'var(--acc)') + '">Callback ' + C.esc(C.when(new Date(cb.due_at))) + (cb.note ? ' · ' + C.esc(cb.note) : '') + '</div>';
     if (lost) extra += '<div style="font:400 12px var(--font);color:var(--stopped)">Lost: ' + C.esc(l.lost_reason || '—') + '</div>';
@@ -209,48 +209,69 @@
     });
   }
 
-  /* Book a drop-off: the next eight working days, hourly 8 to 5, each slot
-     showing who is already in it; the day limit is the shop's drop cap. */
-  C.book = function (d, override) {
+  /* Book an eval or a drop-off: the next eight days the shop is open, slots
+     every 30 minutes inside that day's own hours (Admin › Shop hours), each
+     showing who is already in it. The day limit is the shop's cap for that
+     kind. Appointment times are wall clock — read with C.wall, sent as the
+     shop's clock face, never through toISOString. */
+  C.book = function (d) {
     var l = d.lead, name = [l.first_name, l.last_name].filter(Boolean).join(' ') || l.lead_number;
-    var cur = (d.appointments || []).filter(function (a) { return !a.cancelled_at && new Date(a.starts_at) >= new Date(); })[0];
-    var from = new Date(); var iso = function (x) { return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
-    C.api('/api/schedule?from=' + iso(from) + '&days=14').then(function (s) {
-      var cap = Number(s.capacity.drop || 6), days = [], x = new Date(from);
-      while (days.length < 8) { if (x.getDay() !== 0 && x.getDay() !== 6) days.push(new Date(x)); x.setDate(x.getDate() + 1); }
+    var cur = (d.appointments || []).filter(function (a) { return !a.cancelled_at && C.wall(a.starts_at) >= new Date(); })[0];
+    var iso = function (x) { return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+    var hm = function (t) { var p = String(t || '').split(':'); return Number(p[0]) * 60 + Number(p[1] || 0); };
+    var KIND = cur && cur.kind === 'estimate' ? 'estimate' : 'drop';
+    var LABEL = { drop: 'Drop-off', estimate: 'Eval' };
+    var from = new Date();
+    Promise.all([C.api('/api/schedule?from=' + iso(from) + '&days=21'), C.api('/api/config/hours')]).then(function (x) {
+      var s = x[0], hours = (x[1] && x[1].hours) || [];
+      var dayHours = function (day) {
+        var r = hours.filter(function (h) { return Number(h.dow) === day.getDay(); })[0];
+        if (!r) return day.getDay() === 0 || day.getDay() === 6 ? null : { open: 8 * 60, close: 17 * 60 };
+        return Number(r.closed) ? null : { open: hm(r.open_time), close: hm(r.close_time) };
+      };
+      var days = [], y = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+      for (var i = 0; i < 30 && days.length < 8; i++) { var hh = dayHours(y); if (hh) days.push({ d: new Date(y), h: hh }); y.setDate(y.getDate() + 1); }
       var pick = null;
       var render = function () {
-        var h = '<div style="display:flex;align-items:baseline;gap:12px"><span style="font:500 17px var(--font)">Book a drop-off</span><span style="font:400 12px var(--font);color:var(--muted)">' + C.esc(name + ' · ' + (l.vehicle_text || '')) + '</span>' +
-          (cur ? '<span style="font:400 11.5px var(--font);color:var(--dim)">Now ' + C.esc(C.when(new Date(cur.starts_at))) + '</span>' : '') + '<span data-close="1" style="margin-left:auto;color:var(--dim);cursor:pointer;font:500 14px var(--font)">×</span></div>' +
-          '<div style="display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px">' + days.map(function (day) {
-            var key = iso(day), used = (s.used[key] || {}).drop || 0, full = used >= cap;
-            var appts = s.appointments.filter(function (a) { return iso(new Date(a.starts_at)) === key && a.kind === 'drop'; });
+        var cap = Number((s.capacity || {})[KIND] || 0);
+        var seg = '<div style="display:flex;border:1px solid var(--line);border-radius:4px;overflow:hidden">' + ['estimate', 'drop'].map(function (k) {
+          var on = k === KIND;
+          return '<span data-kind="' + k + '" style="font:500 11.5px var(--font);padding:6px 14px;cursor:pointer;background:' + (on ? 'var(--chip)' : 'transparent') + ';color:' + (on ? 'var(--acc)' : 'var(--dim)') + '">' + LABEL[k] + '</span>';
+        }).join('') + '</div>';
+        var h = '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font:500 17px var(--font)">Book</span>' + seg +
+          '<span style="font:400 12px var(--font);color:var(--muted)">' + C.esc(name + (l.vehicle_text ? ' · ' + l.vehicle_text : '')) + '</span>' +
+          (cur ? '<span style="font:400 11.5px var(--font);color:var(--dim)">Now: ' + LABEL[cur.kind === 'estimate' ? 'estimate' : 'drop'] + ' ' + C.esc(C.when(C.wall(cur.starts_at))) + '</span>' : '') +
+          '<span data-close="1" style="margin-left:auto;color:var(--dim);cursor:pointer;font:500 14px var(--font)">×</span></div>' +
+          '<div style="display:grid;grid-template-columns:repeat(' + days.length + ',minmax(0,1fr));gap:6px;max-height:60vh;overflow-y:auto">' + days.map(function (dd) {
+            var day = dd.d, key = iso(day), used = (s.used[key] || {})[KIND] || 0, full = cap > 0 && used >= cap;
+            var appts = s.appointments.filter(function (a) { return !a.cancelled_at && a.kind === KIND && iso(C.wall(a.starts_at)) === key; });
             var slots = [];
-            for (var hr = 8; hr <= 16; hr++) {
-              var at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hr, 0), past = at < new Date();
-              var here = appts.filter(function (a) { return new Date(a.starts_at).getHours() === hr; });
+            for (var t = dd.h.open; t < dd.h.close; t += 30) {
+              var at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(t / 60), t % 60), past = at < new Date();
+              var here = appts.filter(function (a) { var w = C.wall(a.starts_at); return w.getHours() * 60 + w.getMinutes() === t; });
               var on = pick && pick.getTime() === at.getTime(), dis = past || (full && !on);
               slots.push('<div data-slot="' + at.getTime() + '"' + (dis ? ' data-dis="1"' : '') + ' style="padding:5px 6px;border-radius:4px;border:1px solid ' + (on ? 'var(--acc)' : 'var(--line)') + ';background:' + (on ? 'var(--chip)' : dis ? 'transparent' : 'var(--bg)') + ';cursor:' + (dis ? 'default' : 'pointer') + ';display:flex;flex-direction:column;gap:1px;min-height:30px;box-sizing:border-box;opacity:' + (dis ? '.45' : '1') + '">' +
                 '<span style="font:500 11px var(--font);color:' + (on ? 'var(--acc)' : 'var(--text)') + '">' + C.clock(at) + '</span><span style="font:400 9.5px var(--font);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + C.esc(here.map(function (a) { return a.customer_name || a.lead_number || ''; }).join(', ')) + '</span></div>');
             }
-            return '<div style="display:flex;flex-direction:column;gap:4px;min-width:0"><div style="padding:6px 4px;text-align:center;display:flex;flex-direction:column;gap:2px;border-bottom:1px solid var(--line)"><span style="font:500 12px var(--font)">' + day.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' }) + '</span>' +
-              '<span style="font:400 10.5px var(--font);color:' + (full ? 'var(--stopped)' : 'var(--dim)') + '">' + (full ? 'Full' : (cap - used) + ' left') + '</span></div>' + slots.join('') + '</div>';
+            return '<div style="display:flex;flex-direction:column;gap:4px;min-width:0"><div style="padding:6px 4px;text-align:center;display:flex;flex-direction:column;gap:2px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--surf)"><span style="font:500 12px var(--font)">' + day.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' }) + '</span>' +
+              '<span style="font:400 10.5px var(--font);color:' + (full ? 'var(--stopped)' : 'var(--dim)') + '">' + (cap ? (full ? 'Full' : (cap - used) + ' left') : used + ' booked') + '</span></div>' + slots.join('') + '</div>';
           }).join('') + '</div>' +
-          '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font:400 11px var(--font);color:var(--dim)">Day limit ' + cap + ' drop-offs, shared with the web booking form and the RO board.</span>' +
+          '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font:400 11px var(--font);color:var(--dim)">' + (cap ? 'Day limit ' + cap + ' ' + (KIND === 'drop' ? 'drop-offs' : 'evals') + ', shared with the schedule and the web booking form.' : 'Open hours only, from Shop hours.') + '</span>' +
           '<select id="bWho" style="' + INP + ';font-size:11.5px;padding:5px 8px"><option value="">Assigned to…</option>' + (C.staff || []).map(function (p) { return '<option value="' + p.userId + '"' + (Number(l.owner_user_id) === p.userId ? ' selected' : '') + '>' + C.esc(p.name) + '</option>'; }).join('') + '</select>' +
-          '<span style="margin-left:auto;font:500 12px var(--font)">' + (pick ? C.esc(C.when(pick)) : 'Pick a slot') + '</span>' +
+          '<span style="margin-left:auto;font:500 12px var(--font)">' + (pick ? LABEL[KIND] + ' ' + C.esc(C.when(pick)) : 'Pick a slot') + '</span>' +
           '<span id="bGo" style="font:500 11.5px var(--font);color:var(--bg);background:var(--acc);border-radius:4px;padding:8px 16px;cursor:pointer;opacity:' + (pick ? 1 : .4) + '">Book</span></div>';
         var m = modal('1060px', h);
+        C.each(m, '[data-kind]', function (b) { b.addEventListener('click', function () { if (KIND !== b.dataset.kind) { KIND = b.dataset.kind; pick = null; render(); } }); });
         C.each(m, '[data-slot]', function (b) { if (!b.dataset.dis) b.addEventListener('click', function () { pick = new Date(Number(b.dataset.slot)); render(); }); });
         m.querySelector('#bGo').addEventListener('click', function () { if (pick) go(false, m); });
       };
       var go = function (ov, m) {
         var p = function (n) { return String(n).padStart(2, '0'); };
-        var body = { startsAt: iso(pick) + ' ' + p(pick.getHours()) + ':' + p(pick.getMinutes()) + ':00', kind: 'drop', durationMin: 30, override: ov,
+        var body = { startsAt: iso(pick) + ' ' + p(pick.getHours()) + ':' + p(pick.getMinutes()) + ':00', kind: KIND, durationMin: KIND === 'drop' ? 30 : 45, override: ov,
           assignedUserId: m.querySelector('#bWho').value ? Number(m.querySelector('#bWho').value) : undefined };
         var pre = cur ? C.api('/api/schedule/' + cur.id, { method: 'DELETE' }) : Promise.resolve();
         pre.then(function () { return C.api('/api/leads/' + l.id + '/appointment', { method: 'POST', body: JSON.stringify(body) }); })
-          .then(function () { C.closeModal(); after((cur ? 'Drop-off moved to ' : 'Drop-off booked for ') + C.when(pick) + '.'); })
+          .then(function () { C.closeModal(); after(LABEL[KIND] + (cur ? ' moved to ' : ' booked for ') + C.when(pick) + '.'); })
           .catch(function (e) {
             var x = e.data || {};
             if ((x.outsideHours || x.full || x.conflict) && x.canOverride && window.confirm((e.message || 'Outside the rules') + '\n\nBook it anyway?')) return go(true, m);

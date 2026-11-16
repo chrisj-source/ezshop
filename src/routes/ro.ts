@@ -1,3 +1,4 @@
+import { feesFor } from '../lib/endfees';
 import { FastifyInstance } from 'fastify';
 import { PoolConnection, RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { texec, tq, tqOne, withTenantTx } from '../db/tenant';
@@ -214,6 +215,9 @@ export async function registerRepairOrders(app: FastifyInstance): Promise<void> 
       canVoid: ctx.caps.voidRepairOrders,
       canClose: ctx.caps.closeRepairOrders,
       canTotalLoss: ctx.caps.markTotalLoss,
+      /* The fee bill on a total loss or cancellation. Money: absent without it. */
+      endFees: ctx.caps.money && (ro.total_loss_at || ro.cancelled_at) ? await feesFor(cid, id) : null,
+      canPriceEndFees: ctx.caps.markTotalLoss && ctx.caps.money,
       /* Un-closing takes money back off the books and puts the car back on the
          schedule, so it is narrower than closing. */
       canUnclose: ctx.caps.uncloseRepairOrders,
@@ -673,6 +677,15 @@ export async function registerRepairOrders(app: FastifyInstance): Promise<void> 
     const notes: string[] = [];
     const dollars = (c: number) => '$' + (c / 100).toLocaleString('en-US');
 
+    /* While a fee bill stands, it is the bill. The repair amount is parked and
+       comes back when the flag is lifted; it is not typed over here. */
+    if (b.amountCents !== undefined) {
+      const end = await tqOne<RowDataPacket>(ctx.company!.id,
+        'SELECT end_prior_amount_cents FROM repair_orders WHERE id = ?', [id]);
+      if (end && end.end_prior_amount_cents != null) {
+        return reply.code(400).send({ error: 'This file is on a fee bill. Change the fees, or lift the total loss or cancellation first.' });
+      }
+    }
     if (b.amountCents !== undefined) {
       sets.push('amount_cents = ?'); vals.push(Math.max(0, Math.round(b.amountCents)));
       notes.push('Amount set to ' + dollars(Math.max(0, Math.round(b.amountCents))));

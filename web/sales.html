@@ -34,6 +34,7 @@
     background:rgba(11,16,25,.8); border:none; color:#fff; font-size:14px; line-height:1;
   }
   .addshot {
+    position:relative; cursor:pointer; min-height:88px; -webkit-tap-highlight-color:transparent; touch-action:manipulation;
     aspect-ratio:1; border:1px dashed var(--line); border-radius:5px; background:transparent;
     color:var(--dim); font:400 11px var(--font); display:grid; place-items:center; text-align:center;
   }
@@ -216,8 +217,13 @@
           return '<div class="thumb"><img src="' + s.url + '" alt="">' +
             '<button data-rm="' + i + '" aria-label="Remove">&times;</button></div>';
         }).join('') +
-        '<button class="addshot" id="addShot">Add<br>photo</button></div>' +
-        '<input type="file" id="shotInput" accept="image/*" capture="environment" multiple hidden>' +
+        /* A label wrapping the input, not a button that clicks a hidden one: iOS
+           Safari and some Android browsers ignore a scripted click on a
+           display:none file input, and capture + multiple together stop some
+           phones opening anything. The phone offers camera or library itself. */
+        '<label class="addshot" id="addShot">Add<br>photo' +
+        '<input type="file" id="shotInput" accept="image/*" multiple ' +
+        'style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none"></label></div>' +
         '<div class="hint">' + SHOTS.length + ' photo' + (SHOTS.length === 1 ? '' : 's') +
         ' attached. Photos are shrunk on the phone before they upload.</div>' +
         '</div>' + foot('Back', 'Drop off');
@@ -308,7 +314,6 @@
 
     var add = $('addShot');
     if (add) {
-      add.addEventListener('click', function () { $('shotInput').click(); });
       $('shotInput').addEventListener('change', function (e) {
         Array.prototype.forEach.call(e.target.files, function (file) {
           SHOTS.push({ file: file, url: URL.createObjectURL(file) });

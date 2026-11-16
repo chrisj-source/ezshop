@@ -8,6 +8,8 @@ import {
   ratesFor, suggestLabor
 } from '../lib/profit';
 import { reconcile } from '../lib/pay';
+import { audit } from '../lib/audit';
+import { actorFrom } from './audit';
 
 /**
  * The close-out sheet, and the two things on the file that have to be settled
@@ -183,6 +185,78 @@ export async function registerCloseout(app: FastifyInstance): Promise<void> {
     const now = await profitFor(cid, id, entries);
 
     return { settled, labor: entries, current: now };
+  });
+
+  /**
+   * The close-out sheet again, for a file that is already closed. Labor is what
+   * was saved at the close (ro_labour, on the rates it was settled on); the cost
+   * lines are the file as it stands now, so a sublet invoice or parts credit that
+   * landed after the close shows on the paper. Where a settled figure was kept
+   * and differs, the sheet says so rather than picking one quietly.
+   */
+  app.get('/api/ro/:id/closeout/sheet', async (req, reply) => {
+    const ctx = requireCompany(req, reply);
+    if (!ctx) return;
+    if (!ctx.caps.viewPayPlans) {
+      return reply.code(403).send({ error: 'Close-out figures are the owner’s and accounting’s.' });
+    }
+    const id = Number((req.params as { id: string }).id);
+    const cid = ctx.company!.id;
+
+    const ro = await tqOne<RowDataPacket>(cid, `
+      SELECT r.ro_number, r.close_date, r.closed_by, r.paid, r.total_loss_at, r.cancelled_at,
+             r.parts_cost_cents, c.name AS customer_name, v.year, v.make, v.model
+        FROM repair_orders r
+        LEFT JOIN clients c ON c.id = r.client_id
+        LEFT JOIN vehicles v ON v.id = r.vehicle_id
+       WHERE r.id = ?`, [id]);
+    if (!ro) return reply.code(404).send({ error: 'No such repair order' });
+    if (!ro.close_date) return reply.code(400).send({ error: `RO ${ro.ro_number} is not closed.` });
+
+    /* Who closed it: the close's own audit row carries the name as it was. */
+    const by = await tqOne<RowDataPacket>(cid, `
+      SELECT user_name FROM audit_log
+       WHERE entity = 'repair_order' AND entity_id = ? AND action = 'close'
+       ORDER BY id DESC LIMIT 1`, [id]);
+    const byStaff = !by && ro.closed_by ? await tqOne<RowDataPacket>(cid,
+      'SELECT display_name FROM staff WHERE user_id = ?', [ro.closed_by]) : null;
+
+    const entries = await laborFor(cid, id);
+    const profit = await profitFor(cid, id, entries);
+    if (!profit) return reply.code(404).send({ error: 'No such repair order' });
+    const settled = await tqOne<RowDataPacket>(cid,
+      'SELECT profit_cents, settled_at FROM ro_profit WHERE ro_id = ?', [id]);
+
+    await audit(cid, actorFrom(req), {
+      entity: 'ro', entityId: id, roId: id, action: 'closeout_reprinted', area: 'Money',
+      label: `Close-out sheet reprinted — RO ${ro.ro_number}`
+    });
+
+    const lineFor = (key: string) => profit.lines.find(l => l.key === key);
+    return {
+      roNumber: ro.ro_number,
+      vehicle: [ro.year, ro.make, ro.model].filter(Boolean).join(' '),
+      customer: ro.customer_name ?? '',
+      closeDate: String(ro.close_date).slice(0, 10),
+      closedBy: by?.user_name ?? byStaff?.display_name ?? null,
+      paid: !!Number(ro.paid),
+      totalLoss: !!ro.total_loss_at,
+      cancelled: !!ro.cancelled_at,
+      approvalCents: profit.approvalCents,
+      partsCostCents: Number(ro.parts_cost_cents) || 0,
+      labor: entries.map(e => ({
+        ...e,
+        label: TRADE_LABEL[e.positionKey],
+        /* A share is priced against the whole file, so its cost is the profit
+           line's; everything else is the figure saved on the row. */
+        printCents: e.basis === 'pct' ? (lineFor(e.positionKey)?.cents ?? e.costCents) : e.costCents
+      })),
+      profit,
+      settled: settled ? {
+        profitCents: Number(settled.profit_cents),
+        at: String(settled.settled_at)
+      } : null
+    };
   });
 
   /* ------------------------------------------- the file: deductible, rental */

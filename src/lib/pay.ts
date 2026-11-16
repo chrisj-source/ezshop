@@ -134,6 +134,7 @@ export interface FileRow extends RowDataPacket {
       settle those by hand (commission_reviews), so the formula never sees them. */
   reviewed_promise_cents: number;
   total_loss_at: Date | null;
+  cancelled_at: Date | null;
   voided_at: Date | null;
   sales_user_id: number | null;
 }
@@ -142,7 +143,7 @@ async function fileFor(companyId: number, roId: number): Promise<FileRow | null>
   return tqOne<FileRow>(companyId, `
     SELECT r.id, r.ro_number, r.amount_cents, r.parts_cost_cents, r.sublet_cost_cents,
            r.rental_cost_cents, r.towing_cost_cents, r.materials_cost_cents,
-           r.discount_cents, r.shortpay_cents, r.total_loss_at, r.voided_at,
+           r.discount_cents, r.shortpay_cents, r.total_loss_at, r.cancelled_at, r.voided_at,
            (SELECT COALESCE(SUM(cr.delta_cents), 0) FROM commission_reviews cr WHERE cr.ro_id = r.id)
              AS reviewed_promise_cents,
            a.user_id AS sales_user_id
@@ -248,6 +249,12 @@ export async function targetLines(companyId: number, roId: number): Promise<{
       if (drop && !plan.tl_pay_drop) {
         lines.push({ user_id: u, kind: 'recovery', amount_cents: -plan.drop_fee_cents, basis_cents: 0, rate_pct: 0,
           trigger_key: null, earned_at: new Date(file.total_loss_at), note: 'Drop fee recovered against the total loss' });
+      }
+    } else if (file.cancelled_at) {
+      /* A cancellation pays nothing at all, and the drop fee comes back. */
+      if (drop) {
+        lines.push({ user_id: u, kind: 'recovery', amount_cents: -plan.drop_fee_cents, basis_cents: 0, rate_pct: 0,
+          trigger_key: null, earned_at: new Date(file.cancelled_at), note: 'Drop fee recovered against the cancellation' });
       }
     } else if (at.has(plan.pay_when)) {
       lines.push({ user_id: u, kind: 'commission', amount_cents: Math.round(mine * (plan.rate_pct / 100)),

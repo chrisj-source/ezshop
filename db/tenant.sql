@@ -223,6 +223,10 @@ CREATE TABLE repair_orders (
   total_loss_at     DATETIME      NULL COMMENT 'own flag, like void. the board draws lane 00 from it',
   total_loss_by     BIGINT UNSIGNED NULL,
   total_loss_note   VARCHAR(255)  NULL,
+  cancelled_at      DATETIME      NULL COMMENT 'own flag, like total loss. lane 00',
+  cancelled_by      BIGINT UNSIGNED NULL,
+  cancelled_note    VARCHAR(255)  NULL,
+  end_prior_amount_cents BIGINT   NULL COMMENT 'the repair bill, parked while a fee bill stands',
   web_request_id    BIGINT UNSIGNED NULL COMMENT 'an unanswered website submission about this car; cleared when the queue answers it',
   voided_at         DATETIME      NULL COMMENT 'own flag, not a status and not a hold',
   voided_days       INT           NOT NULL DEFAULT 0 COMMENT 'days spent voided, subtracted from days in shop',
@@ -234,12 +238,26 @@ CREATE TABLE repair_orders (
   KEY ix_ro_retention (closed_at, archived_at, purged_at),
   KEY ix_ro_close_date (close_date, paid),
   KEY ix_ro_total_loss (total_loss_at),
+  KEY ix_ro_cancelled (cancelled_at),
   KEY ix_ro_voided (voided_at),
   KEY ix_ro_client (client_id),
   KEY ix_ro_vehicle (vehicle_id),
   CONSTRAINT fk_ro_client FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE SET NULL,
   CONSTRAINT fk_ro_vehicle FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE SET NULL,
   CONSTRAINT fk_ro_status FOREIGN KEY (status_slot) REFERENCES statuses(slot_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- The fee bill on a total loss or a cancellation (tenant 048). While one
+-- stands, its total is the file's amount_cents.
+CREATE TABLE ro_end_fees (
+  ro_id         BIGINT UNSIGNED NOT NULL,
+  fee_key       ENUM('teardown','storage','admin','eval','tow') NOT NULL,
+  amount_cents  BIGINT        NOT NULL DEFAULT 0,
+  rate_cents    BIGINT        NULL,
+  days          INT           NULL,
+  updated_by    VARCHAR(120)  NULL,
+  updated_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (ro_id, fee_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- One row per void, kept after a reopen so the void report can show what was

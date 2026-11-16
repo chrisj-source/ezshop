@@ -15,6 +15,7 @@ interface BoardRow extends RowDataPacket {
   close_date: string | null; paid: number;
   rental_cost_cents: number; voided_days: number;
   total_loss_at: Date | null; total_loss_note: string | null;
+  cancelled_at: Date | null; cancelled_note: string | null;
   customer_name: string | null; customer_phone: string | null; insurer_name: string | null;
   customer_email: string | null; customer_addr: string | null; customer_city: string | null;
   customer_state: string | null; customer_zip: string | null;
@@ -88,7 +89,7 @@ export async function registerBoard(app: FastifyInstance): Promise<void> {
       /* A totalled car leaves the technicians' lists but keeps its assignments:
          nobody is unassigned, the work simply is not theirs any more. Anyone who
          sees the whole board still sees it, at the head of the board. */
-      scope += ' AND r.total_loss_at IS NULL';
+      scope += ' AND r.total_loss_at IS NULL AND r.cancelled_at IS NULL';
     }
 
     /* A file is off the board if EITHER stamp is set: `closed_at` is the pickup
@@ -120,7 +121,7 @@ export async function registerBoard(app: FastifyInstance): Promise<void> {
         v.vin, v.year, v.make, v.model, v.color, v.plate, v.plate_state,
         s.label AS status_label, s.customer_label, s.group_id, s.lane_key, s.kind,
         s.age_yellow_hours, s.age_red_hours,
-        r.close_date, r.paid, r.total_loss_at, r.total_loss_note,
+        r.close_date, r.paid, r.total_loss_at, r.total_loss_note, r.cancelled_at, r.cancelled_note,
         r.delivered_at, r.closed_at, r.paid_at, r.rental_cost_cents,
         g.label AS group_label,
         (SELECT COUNT(*) FROM parts_lines p
@@ -200,14 +201,18 @@ export async function registerBoard(app: FastifyInstance): Promise<void> {
         statusSlot: r.status_slot,
         status: r.status_label,
         customerStatus: r.customer_label,
-        group: r.total_loss_at ? 'lane_total_loss' : r.group_id,
-        groupLabel: r.total_loss_at ? 'Total loss' : r.group_label,
+        group: (r.total_loss_at || r.cancelled_at) ? 'lane_total_loss' : r.group_id,
+        groupLabel: (r.total_loss_at || r.cancelled_at) ? 'Total loss & canceled' : r.group_label,
         /* The 00 lane is synthesised from the flag, never a status slot: a shop
            reconfiguring its board cannot break it, and the file keeps the slot
            it was sitting in. */
-        lane: r.total_loss_at ? 'total_loss' : r.lane_key,
-        laneNumber: r.total_loss_at ? '00' : null,
+        lane: (r.total_loss_at || r.cancelled_at) ? 'total_loss' : r.lane_key,
+        laneNumber: (r.total_loss_at || r.cancelled_at) ? '00' : null,
         totalLoss: !!r.total_loss_at,
+        /* Canceled shares lane 00 and the red row with a total loss. */
+        cancelled: !!r.cancelled_at,
+        cancelledNote: r.cancelled_note,
+        endOfRoad: !!(r.total_loss_at || r.cancelled_at),
         /* Somebody was tagged here and has not written back. The board draws a
            red triangle; the count matters because a file with five unanswered
            tags should not look like one with a single tag. */
@@ -277,8 +282,8 @@ export async function registerBoard(app: FastifyInstance): Promise<void> {
       files, statuses, caps: ctx.caps, count: files.length,
       /* Drawn above every real lane. It is not in the statuses table, so the
          board is told about it here. */
-      totalLossLane: { key: 'total_loss', label: 'Total loss', number: '00', group: 'lane_total_loss' },
-      totalLosses: files.filter(f => (f as { totalLoss?: boolean }).totalLoss).length
+      totalLossLane: { key: 'total_loss', label: 'Total loss & canceled', number: '00', group: 'lane_total_loss' },
+      totalLosses: files.filter(f => (f as { endOfRoad?: boolean }).endOfRoad).length
     };
   });
 

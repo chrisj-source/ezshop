@@ -15,6 +15,9 @@
     var h = Math.floor((m % 1440) / 60);
     return Math.floor(m / 1440) + 'd' + (h ? h + 'h' : '');
   };
+  /* Appointment times are the shop's clock face with a Z on the end (see
+     Shell.wall). new Date() on them moved 1 PM to 8 AM in Central time. */
+  C.wall = function (v) { return Shell.wall(v); };
   C.clock = function (d) { var h = d.getHours(), m = d.getMinutes(); return ((h % 12) || 12) + (m ? ':' + String(m).padStart(2, '0') : '') + ' ' + (h < 12 ? 'AM' : 'PM'); };
   C.when = function (d) {
     d = d instanceof Date ? d : new Date(d);
@@ -133,7 +136,7 @@
         '<span style="font:400 10.5px var(--font);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + ln.ladderMin.map(function (m) { return C.dur(m); }).join(' · ') + ' · ' + C.esc(ln.route) + '</span></div>' +
         '<div data-lanebody="' + ln.key + '" style="flex:1;overflow-y:auto">' + (list.length ? list.map(function (l) {
           var s = C.statusOf(l.status), flag, fc;
-          if (l.next_appt) { flag = C.when(new Date(l.next_appt)); fc = C.statusOf('appointment_set').tone; }
+          if (l.next_appt) { flag = C.when(C.wall(l.next_appt)); fc = C.statusOf('appointment_set').tone; }
           else if (l.status === 'in_shop' && l.ro_number) { flag = 'RO ' + l.ro_number; fc = s.tone; }
           else if (l.step) { flag = 'S' + l.step + ' ' + C.dur(l.overMin); fc = C.stepColor(l.step); }
           else { flag = C.dur(l.age_min); fc = 'var(--muted)'; }

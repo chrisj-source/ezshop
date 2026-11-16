@@ -38,7 +38,7 @@
       if (l && l.ladder) side += '<div style="' + S + '">Ladder</div><div style="font:400 11.5px var(--font);color:var(--muted)">Step 1 owner at ' + l.ladder[0] +
         'h · step 2 managers at ' + l.ladder[1] + 'h · step 3 owner at ' + l.ladder[2] + 'h' + (l.escStep ? '<div style="color:var(--stopped);margin-top:3px">At step ' + l.escStep + ' now</div>' : '') + '</div>';
       if (d.appointments.length) side += '<div style="' + S + '">Appointments</div>' + d.appointments.map(function (a) {
-        return '<div style="font:400 11.5px var(--font);padding:4px 0;' + (a.cancelled_at ? 'color:var(--dim);text-decoration:line-through' : '') + '">' + esc(at(a.starts_at)) + ' · ' + esc(a.kind || '') + (a.assigned ? ' · ' + esc(a.assigned) : '') + '</div>';
+        return '<div style="font:400 11.5px var(--font);padding:4px 0;' + (a.cancelled_at ? 'color:var(--dim);text-decoration:line-through' : '') + '">' + esc(at(window.Shell && Shell.wall ? Shell.wall(a.starts_at) : a.starts_at)) + ' · ' + esc(a.kind || '') + (a.assigned ? ' · ' + esc(a.assigned) : '') + '</div>';
       }).join('');
       side += '<div style="' + S + '">Files · ' + d.files.length + '</div>' + (d.files.length ? d.files.map(function (f) {
         return '<a href="/board.html?ro=' + f.id + '" style="display:block;padding:7px 0;border-bottom:1px solid var(--whisper);color:inherit;text-decoration:none">' +

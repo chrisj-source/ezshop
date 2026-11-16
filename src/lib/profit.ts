@@ -69,6 +69,7 @@ interface FileRow extends RowDataPacket {
   deductible_charge_cents: number;
   commission_payable: number;
   total_loss_at: Date | null;
+  cancelled_at: Date | null;
   labor_hours: string;
 }
 
@@ -87,7 +88,7 @@ export async function fileFor(companyId: number, roId: number): Promise<FileRow 
            rental_cost_cents, rental_provider, rental_covered, towing_cost_cents,
            materials_cost_cents, materials_flat_cents, discount_cents, shortpay_cents,
            deductible_cents, deductible_collect, deductible_charge_cents,
-           commission_payable, total_loss_at, labor_hours
+           commission_payable, total_loss_at, cancelled_at, labor_hours
     FROM repair_orders WHERE id = ?`, [roId]);
 }
 
@@ -274,7 +275,7 @@ export async function profitFor(
   const sales = (await assignmentsFor(companyId, roId)).find(a => a.positionKey === 'sales');
   let salesPay = 0;
   let salesNote = '';
-  if (sales && sales.userId && f.commission_payable && !f.total_loss_at) {
+  if (sales && sales.userId && f.commission_payable && !f.total_loss_at && !f.cancelled_at) {
     const plan = await loadPlan(companyId, sales.userId);
     if (plan && plan.active) {
       if (plan.mode === 'flat') {
@@ -511,14 +512,14 @@ export async function writeProfit(
   await texec(companyId, `
     INSERT INTO ro_profit
       (ro_id, approval_cents, deductible_given_cents, promises_cents, rental_cents,
-       parts_cents, labor_cents, materials_cents, sublet_cents, sales_pay_cents,
+       parts_cents, labour_cents, materials_cents, sublet_cents, sales_pay_cents,
        profit_cents, profit_pct, settled_by)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON DUPLICATE KEY UPDATE
       approval_cents = VALUES(approval_cents),
       deductible_given_cents = VALUES(deductible_given_cents),
       promises_cents = VALUES(promises_cents), rental_cents = VALUES(rental_cents),
-      parts_cents = VALUES(parts_cents), labor_cents = VALUES(labor_cents),
+      parts_cents = VALUES(parts_cents), labour_cents = VALUES(labour_cents),
       materials_cents = VALUES(materials_cents), sublet_cents = VALUES(sublet_cents),
       sales_pay_cents = VALUES(sales_pay_cents), profit_cents = VALUES(profit_cents),
       profit_pct = VALUES(profit_pct), settled_by = VALUES(settled_by)`,

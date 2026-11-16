@@ -41,6 +41,29 @@
 
   @page { size: letter landscape; margin: 12mm 10mm; }
 
+  /* The close-out sheet on paper. Its own portrait page, and while it prints
+     nothing else on the screen does. */
+  #coPrint { display:none; }
+  @page co { size: letter portrait; margin: 14mm 14mm; }
+  @media print {
+    body.coprinting > *:not(#coPrint) { display:none !important; }
+    body.coprinting #coPrint { display:block; page:co; color:#111; font:400 10pt/1.4 'Inter',sans-serif; }
+    #coPrint .cph { display:flex; justify-content:space-between; align-items:baseline; gap:12pt;
+      border-bottom:1.5px solid #111; padding-bottom:6pt; margin-bottom:4pt; }
+    #coPrint .cps { font:600 13pt 'Inter',sans-serif; }
+    #coPrint .cpm { color:#333; font-size:9.5pt; }
+    #coPrint .cpsec { font:600 8pt 'Inter',sans-serif; letter-spacing:.12em; text-transform:uppercase;
+      margin:14pt 0 4pt; padding-bottom:3pt; border-bottom:1px solid #111; }
+    #coPrint table { width:100%; border-collapse:collapse; }
+    #coPrint td { padding:4pt 0; border-bottom:1px solid #ccc; vertical-align:top; }
+    #coPrint td.r { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; padding-left:12pt; }
+    #coPrint .n { color:#555; font-size:8.5pt; }
+    #coPrint tr { break-inside:avoid; page-break-inside:avoid; }
+    #coPrint .tot td { border-bottom:none; border-top:1.5px solid #111; font:600 11pt 'Inter',sans-serif; padding-top:6pt; }
+    #coPrint .sign { display:grid; grid-template-columns:1fr 1fr; gap:28pt; margin-top:36pt; }
+    #coPrint .sign div { border-top:1px solid #111; padding-top:3pt; font-size:8.5pt; color:#333; }
+  }
+
   @media print {
     :root { --text:#111; --muted:#333; --dim:#555; --line:#999; --whisper:#ddd; }
     html, body { background:#fff !important; color:#111 !important; height:auto; }
@@ -126,8 +149,9 @@
      in the shop, so it stays on the board — it is just not work any more. */
   .lanehead.tlhead { background:rgba(208,126,111,.16); border-color:rgba(208,126,111,.4); }
   .lanehead.tlhead .lanen, .lanehead.tlhead .lanename { color:#f0bdb2; }
-  .gridrow.tlrow, .cyclerow.tlrow { background:rgba(208,126,111,.11); }
-  .gridrow.tlrow:hover, .cyclerow.tlrow:hover { background:rgba(208,126,111,.17); }
+  /* Total loss and canceled: outlined and tinted red, so lane 00 cannot be read as work. */
+  .gridrow.tlrow, .cyclerow.tlrow { background:rgba(224,103,90,.12); box-shadow:inset 0 0 0 1px rgba(224,103,90,.75); border-radius:6px; }
+  .gridrow.tlrow:hover, .cyclerow.tlrow:hover { background:rgba(224,103,90,.18); }
   .flag.tlflag {
     color:#f0bdb2; background:rgba(208,126,111,.2); border:1px solid rgba(208,126,111,.55);
   }
@@ -704,9 +728,11 @@
     <div class="msg" id="coMsg"></div>
     <div class="spacer"></div>
     <button class="btn" id="coCancel">Cancel</button>
+    <button class="btn" id="coDoPrint">Close and print</button>
     <button class="btn btn-solid" id="coDo">Close the file</button>
   </div>
 </div>
+<div id="coPrint" aria-hidden="true"></div>
 
 <script src="/photos.js?v=5"></script>
 <script src="/shell.js?v=10"></script>
@@ -1392,6 +1418,8 @@
        parts — nothing else on the row matters as much. */
     if (f.totalLoss) out += '<span class="flag tlflag" title="' +
       esc(f.totalLossNote || 'Marked a total loss') + '">Total loss</span>';
+    if (f.cancelled) out += '<span class="flag tlflag" title="' +
+      esc(f.cancelledNote || 'Marked canceled') + '">Canceled</span>';
     if (f.onHold) out += '<span class="flag" style="color:var(--stopped);border:1px solid var(--stopped)" ' +
       'title="' + esc(f.holdReason || 'On hold') + '">Hold</span>';
     if (f.partsWaiting) out += '<span class="flag" style="color:var(--blocked);border:1px solid var(--blocked)" ' +
@@ -1412,12 +1440,12 @@
     /* Invoice stage, read hourly from the shop's own invoicing database. The
        least-advanced invoice on the file decides it. */
     if (f.invoice) out += invFlag(f.invoice.stage, f.invoice.count);
-    if (needsTech(f) && !f.totalLoss) out += '<span class="flag" style="color:var(--acc);border:1px solid var(--acc)" ' +
+    if (needsTech(f) && !f.endOfRoad) out += '<span class="flag" style="color:var(--acc);border:1px solid var(--acc)" ' +
       'title="Nobody is on this file, or it has body or paint work with the other trade missing">Needs tech</span>';
 
     // A file that has not moved in days says so, in its own right.
     var days = Math.floor(Number(f.hoursInStatus || 0) / 24);
-    if (days > 4 && !f.partsWaiting && !f.totalLoss) {
+    if (days > 4 && !f.partsWaiting && !f.endOfRoad) {
       var tone = days > 9 ? 'var(--stopped)' : 'var(--blocked)';
       out += '<span class="flag" style="color:' + tone + ';border:1px solid ' + tone +
         '" title="No status change in ' + days + ' days">' + days + 'd in status</span>';
@@ -1704,9 +1732,9 @@
            the name to "Awaiti…"; they wrap on their own row underneath now. */
         var fl = flagsFor(f);
         return '<div style="min-width:0">' +
-          '<div style="font:400 11.5px var(--font);color:' + tone(f) +
-          ';overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical" title="' +
-          esc(f.status || 'No status') + '">' + esc(f.status || 'No status') + '</div>' +
+          '<div data-qs="' + f.id + '" style="font:400 11.5px var(--font);color:' + tone(f) +
+          ';cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical" title="' +
+          esc(f.status || 'No status') + ' \u2014 click to add a note or change status">' + esc(f.status || 'No status') + '</div>' +
           (fl ? '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:3px">' + fl + '</div>' : '') +
           '<div class="cellsub">as of ' + shopDate(f.statusSince || f.openedAt) +
           (f.statusBy ? ' · ' + esc(f.statusBy) : '') + '</div></div>';
@@ -1723,7 +1751,7 @@
 
     $('gridBody').innerHTML = rows.map(function (f) {
       var edge = tone(f);
-      return '<div class="gridrow' + (f.totalLoss ? ' tlrow' : '') + '" data-id="' + f.id + '" style="grid-template-columns:' + t +
+      return '<div class="gridrow' + (f.endOfRoad ? ' tlrow' : '') + '" data-id="' + f.id + '" style="grid-template-columns:' + t +
         ';--printcols:' + t + ' 1.7in">' +
         '<div><div class="edge" style="background:' + edge + '"></div></div>' +
         cols.map(function (c) { return cellFor(c, f); }).join('') +
@@ -1799,7 +1827,7 @@
     var delivered = deliveredSlots();
     rows.forEach(function (f) {
       var key = f.lane || '__none';
-      if (f.totalLoss) { (buckets[key] = buckets[key] || []).push(f); return; }
+      if (f.endOfRoad) { (buckets[key] = buckets[key] || []).push(f); return; }
       if (f.closeDate) key = '__closed';
       else if (delivered.indexOf(f.statusSlot) >= 0) key = '__delivered';
       else if (readyGroup && f.group === readyGroup) key = '__ready';
@@ -1835,7 +1863,7 @@
         : key === '__ready' ? 'Ready'
         : key === '__delivered' ? 'Delivered'
         : key === '__closed' ? 'Closed'
-        : (tl ? 'Total loss' : laneLabel(key));
+        : (tl ? 'Total loss & canceled' : laneLabel(key));
       var late = list.filter(function (f) { return variance(f) > 0; }).length;
       /* A lane this tech does not own — their car has moved on. Said once on the
          heading rather than by merging the lanes together. */
@@ -1903,14 +1931,14 @@
     var pct = f.targetDays ? Math.min(100, Math.round((f.daysInShop / f.targetDays) * 100)) : 0;
     var over = v != null && v > 0;
 
-    return '<div class="cyclerow' + (f.totalLoss ? ' tlrow' : '') + '" data-id="' + f.id + '">' +
+    return '<div class="cyclerow' + (f.endOfRoad ? ' tlrow' : '') + '" data-id="' + f.id + '">' +
       '<div style="min-width:0">' +
       '<div class="cell" title="' + esc(f.vehicle || '') + '">' + esc(f.vehicle || '—') +
       (f.color ? ' <span style="color:var(--dim)">· ' + esc(f.color) + '</span>' : '') + '</div>' +
       '<div class="sub">' + esc(f.ro) + (f.customer ? ' · ' + esc(f.customer) : '') + '</div></div>' +
 
       '<div style="min-width:0"><div class="row" style="gap:6px">' +
-      '<span class="pill"><span class="dot" style="background:' + (KIND[f.kind] || 'var(--dim)') +
+      '<span class="pill" data-qs="' + f.id + '" style="cursor:pointer" title="Click to add a note or change status"><span class="dot" style="background:' + (KIND[f.kind] || 'var(--dim)') +
       '"></span>' + esc(f.status || 'No status') + '</span>' + flagsFor(f) + '</div>' +
       '<div class="sub">' + esc([f.insurer, laneLabel(f.lane)].filter(Boolean).join(' · ') || '') + '</div></div>' +
 
@@ -2148,6 +2176,182 @@
     var go = function () { window.CustomerRecord.render(document.getElementById('custRec'), 'ro=' + encodeURIComponent(a.dataset.cust)); };
     if (window.CustomerRecord) go();
     else { var s = document.createElement('script'); s.src = '/record.js?v=1'; s.onload = go; document.head.appendChild(s); }
+  }, true);
+
+  /* Total loss and Canceled: who may mark, and the fee box. The same box opens
+     from the drawer's buttons, the drawer's status list and the quick-status
+     popup. Storage is rate x days; the server works the figure out again. */
+  var END_CTX = null;
+  function canEnd(d) { return !!(d && d.canTotalLoss && !(d.ro || {}).voided_at); }
+  var END_FEES = [['teardown', 'Teardown / disassembly'], ['admin', 'Admin fee'], ['eval', 'Estimate / eval fee'], ['tow', 'Tow']];
+  function toCents(v) { var n = parseFloat(String(v || '').replace(/[^0-9.]/g, '')); return isNaN(n) ? 0 : Math.round(n * 100); }
+  function usd(c) { return '$' + (Number(c || 0) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+
+  function openEndBox(id, kind, d, presetNote, done, editOnly) {
+    d = d || {};
+    var r = d.ro || {};
+    var priced = !!d.canPriceEndFees;
+    var have = {};
+    (d.endFees || []).forEach(function (x) { have[x.key] = x; });
+    var back = document.activeElement;
+    var ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;z-index:310;background:rgba(10,14,24,.6);display:flex;align-items:flex-start;justify-content:center;padding:8vh 16px 16px;overflow:auto';
+    var inp = 'style="width:96px;text-align:right" inputmode="decimal" placeholder="0.00"';
+    ov.innerHTML = '<div role="dialog" aria-modal="true" aria-labelledby="ebTitle" style="width:min(520px,100%);background:var(--bg);border:1px solid var(--line);border-radius:8px;box-shadow:0 22px 56px rgba(0,0,0,.45);padding:16px 18px;display:flex;flex-direction:column;gap:12px">' +
+      '<div style="display:flex;align-items:baseline;gap:10px"><div id="ebTitle" style="font:500 14px var(--font)">RO ' + esc(r.ro_number || '') + '</div>' +
+      '<div style="flex:1;min-width:0;color:var(--muted);font:400 12px var(--font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' +
+      esc([[r.year, r.make, r.model].filter(Boolean).join(' '), r.customer_name].filter(Boolean).join(' \u00b7 ')) + '</div></div>' +
+      (editOnly ? '' :
+        '<div class="row" role="radiogroup" aria-label="Which" style="gap:6px">' +
+        '<label class="row" style="gap:6px;align-items:center"><input type="radio" name="ebKind" value="total_loss"' + (kind === 'total_loss' ? ' checked' : '') + '> Total loss</label>' +
+        '<label class="row" style="gap:6px;align-items:center"><input type="radio" name="ebKind" value="cancelled"' + (kind === 'cancelled' ? ' checked' : '') + '> Canceled</label></div>') +
+      '<div class="sub" id="ebWhat" style="text-transform:none;letter-spacing:0"></div>' +
+      (priced
+        ? '<div class="stack" style="gap:6px">' +
+          END_FEES.map(function (f) {
+            var v = have[f[0]] ? (have[f[0]].amountCents / 100).toFixed(2) : '';
+            return '<label class="row" style="justify-content:space-between;align-items:center"><span>' + esc(f[1]) + '</span>' +
+              '<span class="row" style="gap:4px;align-items:center">$<input data-fee="' + f[0] + '" ' + inp + ' value="' + v + '"></span></label>';
+          }).join('') +
+          '<div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px"><span>Storage</span>' +
+          '<span class="row" style="gap:4px;align-items:center">$<input id="ebRate" aria-label="Storage rate per day" style="width:70px;text-align:right" inputmode="decimal" placeholder="0.00" value="' +
+            (have.storage ? (have.storage.rateCents / 100).toFixed(2) : '') + '"> / day \u00d7 ' +
+          '<input id="ebDays" aria-label="Storage days" style="width:48px;text-align:right" inputmode="numeric" placeholder="0" value="' + (have.storage ? have.storage.days : '') + '"> days ' +
+          '<span id="ebStor" style="font-variant-numeric:tabular-nums;min-width:70px;text-align:right"></span></span></div>' +
+          '<div class="row" style="justify-content:space-between;font-weight:500;padding-top:6px;border-top:1px solid var(--line)"><span>Fee bill \u00b7 no tax</span><span id="ebTotal" style="font-variant-numeric:tabular-nums"></span></div>' +
+          '<span class="sub" style="text-transform:none;letter-spacing:0">Every fee is optional. The fee bill replaces the repair bill until this is lifted.</span></div>'
+        : '<span class="sub" style="text-transform:none;letter-spacing:0">Fees are priced by somebody who can see money. The bill is left as it is.</span>') +
+      (editOnly ? '' : '<input type="text" id="ebNote" aria-label="Note" placeholder="Anything worth recording" style="width:100%" value="' + esc(presetNote || '') + '">') +
+      '<div class="msg" id="ebMsg" role="status" aria-live="polite"></div>' +
+      '<div class="row" style="justify-content:flex-end"><button class="btn btn-ghost" data-x>Cancel</button>' +
+      '<button class="btn btn-danger" id="ebGo"></button></div></div>';
+    function shut() { ov.remove(); document.removeEventListener('keydown', key, true); if (back && back.focus) back.focus(); }
+    function key(ev) { if (ev.key === 'Escape') { ev.stopPropagation(); shut(); } }
+    ov.addEventListener('click', function (ev) { if (ev.target === ov || (ev.target.closest && ev.target.closest('[data-x]'))) shut(); });
+    document.addEventListener('keydown', key, true);
+    document.body.appendChild(ov);
+
+    function cur() { var k = ov.querySelector('input[name="ebKind"]:checked'); return k ? k.value : kind; }
+    function fees() {
+      var out = [];
+      Array.prototype.forEach.call(ov.querySelectorAll('[data-fee]'), function (i) {
+        var c = toCents(i.value); if (c) out.push({ key: i.dataset.fee, amountCents: c });
+      });
+      var rate = ov.querySelector('#ebRate'), days = ov.querySelector('#ebDays');
+      if (rate && days && toCents(rate.value) && Math.round(Number(days.value) || 0) > 0) {
+        out.push({ key: 'storage', rateCents: toCents(rate.value), days: Math.round(Number(days.value)) });
+      }
+      return out;
+    }
+    function paint() {
+      var k = cur(), tlk = k === 'total_loss';
+      ov.querySelector('#ebWhat').textContent = tlk
+        ? 'Goes to lane 00 and off the technicians\u2019 lists. No commission; the shop\u2019s total-loss amount pays instead.'
+        : 'Goes to lane 00 and off the technicians\u2019 lists. No commission, nothing paid, and the drop fee is recovered.';
+      ov.querySelector('#ebGo').textContent = editOnly ? 'Save fees' : tlk ? 'Mark a total loss' : 'Mark canceled';
+      if (priced) {
+        var rate = ov.querySelector('#ebRate'), days = ov.querySelector('#ebDays');
+        var stor = toCents(rate.value) * Math.max(0, Math.round(Number(days.value) || 0));
+        ov.querySelector('#ebStor').textContent = usd(stor);
+        ov.querySelector('#ebTotal').textContent = usd(fees().reduce(function (t, x) {
+          return t + (x.key === 'storage' ? x.rateCents * x.days : x.amountCents); }, 0));
+      }
+    }
+    ov.addEventListener('input', paint);
+    ov.addEventListener('change', paint);
+    paint();
+    var first = ov.querySelector('[data-fee]') || ov.querySelector('#ebNote') || ov.querySelector('#ebGo');
+    if (first) first.focus();
+
+    ov.querySelector('#ebGo').addEventListener('click', function () {
+      var btn = this, msg = ov.querySelector('#ebMsg'), k = cur();
+      var note = ov.querySelector('#ebNote');
+      btn.disabled = true;
+      var req = editOnly
+        ? api('/api/ro/' + id + '/end-fees', { method: 'PUT', body: JSON.stringify({ fees: fees() }) })
+        : api('/api/ro/' + id + (k === 'total_loss' ? '/total-loss' : '/cancel'), {
+            method: 'POST', body: JSON.stringify({ note: note && note.value.trim() || undefined, fees: priced ? fees() : undefined })
+          });
+      req.then(function (res) {
+        shut();
+        return Promise.resolve(done && done()).then(function () {
+          if (res && res.partsOnOrder) {
+            alert(res.partsOnOrder + ' part line' + (res.partsOnOrder === 1 ? ' is' : 's are') +
+              ' still on order on this file. Nothing was cancelled \u2014 the parts desk decides.');
+          }
+        });
+      }).catch(function (er) { btn.disabled = false; msg.textContent = er.message; msg.className = 'msg err'; });
+    });
+  }
+
+  /* Quick status: click the status on a row for a note or a status change and
+     nothing else. Same endpoint and same rules as the drawer's "Update this RO". */
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest ? e.target.closest('[data-qs]') : null;
+    if (!a) return;
+    e.preventDefault(); e.stopPropagation();
+    var id = Number(a.dataset.qs);
+    var f = FILES.filter(function (x) { return x.id === id; })[0] || {};
+    var back = document.activeElement;
+    var ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;z-index:300;background:rgba(10,14,24,.6);display:flex;align-items:flex-start;justify-content:center;padding:10vh 16px 16px';
+    ov.innerHTML = '<div role="dialog" aria-modal="true" aria-labelledby="qsTitle" style="width:min(520px,100%);background:var(--bg);border:1px solid var(--line);border-radius:8px;box-shadow:0 22px 56px rgba(0,0,0,.45);padding:16px 18px;display:flex;flex-direction:column;gap:10px">' +
+      '<div style="display:flex;align-items:baseline;gap:10px"><div id="qsTitle" style="font:500 14px var(--font)">' + esc(f.ro || '') + '</div>' +
+      '<div style="flex:1;min-width:0;color:var(--muted);font:400 12px var(--font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' +
+      esc([f.vehicle, f.customer].filter(Boolean).join(' \u00b7 ')) + '</div>' +
+      '<button class="btn btn-ghost" data-x style="padding:4px 9px" aria-label="Close">Close</button></div>' +
+      '<div class="sub" style="text-transform:none;letter-spacing:0">Now: <span style="color:' + tone(f) + '">' + esc(f.status || 'No status') + '</span>' +
+      (f.statusSince ? ' \u00b7 as of ' + shopDate(f.statusSince) : '') + '</div>' +
+      '<div id="qsBody"><div class="sub">Loading\u2026</div></div></div>';
+    function shut() { ov.remove(); document.removeEventListener('keydown', key, true); if (back && back.focus) back.focus(); }
+    function key(ev) {
+      if (ev.key !== 'Escape') return;
+      var tl = document.getElementById('qsTags');
+      if (tl && !tl.hidden) return;
+      ev.stopPropagation(); shut();
+    }
+    ov.addEventListener('click', function (ev) { if (ev.target === ov || (ev.target.closest && ev.target.closest('[data-x]'))) shut(); });
+    document.addEventListener('keydown', key, true);
+    document.body.appendChild(ov);
+
+    api('/api/ro/' + id).then(function (d) {
+      var body = document.getElementById('qsBody');
+      if (!body) return;
+      body.innerHTML = '<div class="stack"><select id="qsStatus" aria-label="New status" style="width:100%">' +
+        '<option value="">Keep the status as it is</option>' + statusOptions(null, canEnd(d)) + '</select>' +
+        (d.canAddNotes
+          ? '<div style="position:relative"><textarea id="qsNote" aria-label="Note" autocomplete="off" ' +
+            'aria-autocomplete="list" aria-controls="qsTags" aria-expanded="false" rows="4" ' +
+            'placeholder="Add a note \u2014 type @ to tag somebody, start with # and a space to make it internal"></textarea>' +
+            '<div id="qsTags" class="taglist" role="listbox" aria-label="People you can tag" hidden></div></div>'
+          : '') +
+        '<div class="row"><button class="btn btn-solid" id="qsSave">' +
+        (d.canAddNotes ? 'Save' : 'Change status') + '</button>' +
+        '<span class="sub" style="flex:1;min-width:120px">Notifies whoever owns the status it lands in.</span></div>' +
+        '<div class="msg" id="qsMsg" role="status" aria-live="polite"></div></div>';
+      wireTagPicker(document.getElementById('qsNote'), document.getElementById('qsTags'), d.taggable || []);
+      var first = document.getElementById('qsNote') || document.getElementById('qsStatus');
+      if (first) first.focus();
+      document.getElementById('qsSave').addEventListener('click', function () {
+        var btn = this, msg = document.getElementById('qsMsg');
+        var slot = document.getElementById('qsStatus').value;
+        var nn = document.getElementById('qsNote');
+        var note = nn ? nn.value.trim() : '';
+        if (slot.indexOf('__') === 0) {
+          shut();
+          return openEndBox(id, slot.slice(2), d, note, function () { Shell.refreshCount(); return load(); });
+        }
+        if (!slot && !note) { msg.textContent = nn ? 'Pick a status or write a note.' : 'Pick a status.'; msg.className = 'msg err'; return; }
+        btn.disabled = true;
+        api('/api/ro/' + id + '/status', {
+          method: 'POST', body: JSON.stringify({ slot: slot || undefined, note: note || undefined })
+        }).then(function () { shut(); Shell.refreshCount(); return load(); })
+          .catch(function (er) { btn.disabled = false; msg.textContent = er.message; msg.className = 'msg err'; });
+      });
+    }).catch(function (er) {
+      var body = document.getElementById('qsBody');
+      if (body) body.innerHTML = '<div class="msg err">' + esc(er.message) + '</div>';
+    });
   }, true);
 
   /* ---------------------------------------------------------------- drawer */
@@ -2442,7 +2646,7 @@
 
   var VOID_REASONS = ['Duplicate', 'Opened by mistake', 'Customer never showed'];
 
-  function statusOptions(sel) {
+  function statusOptions(sel, withEnd) {
     return GROUPS.map(function (g) {
       var o = STATUSES.filter(function (st) { return st.group_id === g.group_id; })
         .map(function (st) {
@@ -2450,7 +2654,10 @@
             (sel === st.slot_id ? ' selected' : '') + '>' + esc(st.label) + '</option>';
         }).join('');
       return o ? '<optgroup label="' + esc(g.label) + '">' + o + '</optgroup>' : '';
-    }).join('');
+    }).join('') + (withEnd
+      ? '<optgroup label="End of the road"><option value="__total_loss">Total loss\u2026</option>' +
+        '<option value="__cancelled">Canceled\u2026</option></optgroup>'
+      : '');
   }
 
   function f2(label, value, num) {
@@ -3045,7 +3252,7 @@
 
     R.push('<div class="sec">Update this RO</div>');
     R.push('<div class="stack"><select id="newStatus" style="width:100%">' +
-      '<option value="">Select a new status…</option>' + statusOptions(null) + '</select>' +
+      '<option value="">Select a new status…</option>' + statusOptions(null, canEnd(d)) + '</select>' +
       (d.canAddNotes
         ? '<div style="position:relative">' +
           '<textarea id="newNote" aria-label="Note" autocomplete="off" ' +
@@ -3099,6 +3306,7 @@
           '<input type="date" id="clDate" value="' + esc(String(r.close_date).slice(0, 10)) + '"></label>' +
           '</div>' +
           '<div class="row" style="justify-content:flex-end;gap:9px">' +
+          (ME.caps.viewPayPlans ? '<button class="btn" id="coReprint">Print close-out</button>' : '') +
           (d.canUnclose ? '<button class="btn" id="unClose">Reopen this file</button>' : '') +
           '<button class="btn btn-solid" id="saveClose">Save</button></div></div>');
       } else if ((d.closeBlockers || []).length) {
@@ -3130,30 +3338,49 @@
       }
     }
 
-    /* Total loss sits with the other end-of-road actions, above void: the car is
-       still here and still has to be handled, so it is not void \u2014 it just stops
-       being work. */
-    if (d.canTotalLoss && !r.voided_at) {
-      if (r.total_loss_at) {
-        LAST.push('<div class="sec">Total loss</div>');
+    /* Total loss and Canceled sit with the other end-of-road actions, above void:
+       the car is still here and still has to be handled, so it is not void \u2014 it
+       just stops being work. Either may carry a fee bill, which is the file's bill
+       until the flag is lifted. */
+    END_CTX = d;
+    if (canEnd(d)) {
+      var endKind = r.total_loss_at ? 'total_loss' : r.cancelled_at ? 'cancelled' : null;
+      if (endKind) {
+        var tlk = endKind === 'total_loss';
+        var fees = d.endFees || [];
+        var feeSum = fees.reduce(function (t, x) { return t + Number(x.amountCents || 0); }, 0);
+        LAST.push('<div class="sec">' + (tlk ? 'Total loss' : 'Canceled') + '</div>');
         LAST.push('<div class="stack">' +
-          '<span class="sub" style="text-transform:none;letter-spacing:0">Marked a total loss ' +
-          when(r.total_loss_at) + '. At the head of the board in lane 00, off the technicians\u2019 ' +
-          'lists, assignments untouched. No commission is paid on it \u2014 the shop\u2019s total-loss ' +
-          'amount pays instead.' +
-          (r.total_loss_note ? ' \u201c' + esc(r.total_loss_note) + '\u201d' : '') + '</span>' +
+          '<span class="sub" style="text-transform:none;letter-spacing:0">Marked ' + (tlk ? 'a total loss ' : 'canceled ') +
+          when(tlk ? r.total_loss_at : r.cancelled_at) + '. In lane 00, off the technicians\u2019 lists, assignments untouched. ' +
+          (tlk ? 'No commission \u2014 the shop\u2019s total-loss amount pays instead.'
+               : 'No commission, nothing paid, and the drop fee is recovered.') +
+          ((tlk ? r.total_loss_note : r.cancelled_note) ? ' \u201c' + esc(tlk ? r.total_loss_note : r.cancelled_note) + '\u201d' : '') + '</span>' +
+          (d.endFees
+            ? '<div style="border:1px solid rgba(224,103,90,.7);background:rgba(224,103,90,.08);border-radius:6px;padding:10px 12px;display:flex;flex-direction:column;gap:6px">' +
+              '<div class="sub" style="text-transform:none;letter-spacing:0;color:#f0bdb2">' + (tlk ? 'Total-loss' : 'Cancellation') + ' fee bill \u00b7 no tax</div>' +
+              (fees.length ? fees.map(function (x) {
+                return '<div class="row" style="justify-content:space-between"><span>' + esc(x.label) +
+                  (x.key === 'storage' ? ' \u00b7 $' + dollars(x.rateCents) + ' \u00d7 ' + x.days + ' days' : '') +
+                  '</span><span style="font-variant-numeric:tabular-nums">$' + dollars(x.amountCents) + '</span></div>';
+              }).join('') : '<div class="sub" style="text-transform:none;letter-spacing:0">No fees.</div>') +
+              '<div class="row" style="justify-content:space-between;font-weight:500"><span>Total</span><span style="font-variant-numeric:tabular-nums">$' + dollars(feeSum) + '</span></div>' +
+              (r.end_prior_amount_cents != null
+                ? '<div class="sub" style="text-transform:none;letter-spacing:0">Repair bill of $' + dollars(r.end_prior_amount_cents) +
+                  ' set aside; it comes back if this is lifted.</div>' : '') +
+              '</div>'
+            : '') +
           '<div class="row" style="justify-content:flex-end">' +
-          '<button class="btn" id="doTlUndo">Lift the total loss</button></div></div>');
+          (d.canPriceEndFees ? '<button class="btn" id="doEndFees" data-kind="' + endKind + '">Edit fees</button>' : '') +
+          '<button class="btn" id="doEndLift" data-kind="' + endKind + '">Lift the ' + (tlk ? 'total loss' : 'cancellation') + '</button></div></div>');
       } else {
-        LAST.push('<div class="sec">Total loss</div>');
+        LAST.push('<div class="sec">Total loss or canceled</div>');
         LAST.push('<div class="stack">' +
-          '<span class="sub" style="text-transform:none;letter-spacing:0">Sends it to the head of ' +
-          'the board and off the technicians\u2019 lists. Assignments stay as they are, and the pay ' +
-          'ledger swaps the commission for the total-loss amount.</span>' +
-          '<input type="text" id="tlNote" aria-label="Total loss note" placeholder="Anything worth recording" style="width:100%">' +
+          '<span class="sub" style="text-transform:none;letter-spacing:0">Sends it to lane 00 and off the technicians\u2019 ' +
+          'lists. Assignments stay as they are. ' + (d.canPriceEndFees ? 'Any fees become the file\u2019s bill until it is lifted.' : 'The office prices any fees.') + '</span>' +
           '<div class="row" style="justify-content:flex-end">' +
-          '<button class="btn btn-danger" id="doTl">Mark RO ' + esc(r.ro_number) +
-          ' a total loss</button></div></div>');
+          '<button class="btn btn-danger" id="doTl">Mark a total loss\u2026</button>' +
+          '<button class="btn btn-danger" id="doCx">Mark canceled\u2026</button></div></div>');
       }
     }
 
@@ -3387,6 +3614,9 @@
       var slot = $('newStatus').value;
       var nn = $('newNote');
       var note = nn ? nn.value.trim() : '';
+      if (slot.indexOf('__') === 0) {
+        return openEndBox(OPEN, slot.slice(2), END_CTX, note, function () { closeRo(); return load(); });
+      }
       if (!slot && !note) return say(nn ? 'Pick a status or write a note.' : 'Pick a status.', 'err');
       api('/api/ro/' + OPEN + '/status', {
         method: 'POST', body: JSON.stringify({ slot: slot || undefined, note: note || undefined })
@@ -3481,6 +3711,17 @@
       });
     });
 
+    var cr = $('coReprint');
+    if (cr) cr.addEventListener('click', function () {
+      cr.disabled = true;
+      var id = OPEN;
+      api('/api/ro/' + id + '/closeout/sheet').then(function (d) {
+        cr.disabled = false;
+        coPrint({ roId: id, date: d.closeDate, paid: d.paid, data: d, labor: d.labor,
+                  closedBy: d.closedBy, reprint: true }, d.profit);
+      }).catch(function (e) { cr.disabled = false; say(e.message, 'err'); });
+    });
+
     var uc = $('unClose');
     if (uc) uc.addEventListener('click', function () {
       if (!confirm('Reopen this file? It comes off the books and goes back on the production schedule.')) return;
@@ -3494,28 +3735,16 @@
         .catch(function (e) { uc.disabled = false; say(e.message, 'err'); });
     });
 
-    var dtl = $('doTl');
-    if (dtl) dtl.addEventListener('click', function () {
-      if (!confirm('Mark this a total loss? It goes to the head of the board and off the ' +
-        'technicians’ lists. No commission is paid on it.')) return;
-      api('/api/ro/' + OPEN + '/total-loss', {
-        method: 'POST', body: JSON.stringify({ note: $('tlNote').value.trim() || undefined })
-      }).then(function (res) {
-        closeRo();
-        return load().then(function () {
-          if (res.partsOnOrder) {
-            alert(res.partsOnOrder + ' part line' + (res.partsOnOrder === 1 ? '' : 's') +
-              ' are still on order on this file. Nothing was cancelled — the parts desk decides.');
-          }
-        });
-      }).catch(function (e) { say(e.message, 'err'); });
-    });
-
-    var dtu = $('doTlUndo');
-    if (dtu) dtu.addEventListener('click', function () {
-      api('/api/ro/' + OPEN + '/total-loss', { method: 'DELETE' })
-        .then(function () { closeRo(); return load(); })
-        .catch(function (e) { say(e.message, 'err'); });
+    var dtl = $('doTl'), dcx = $('doCx'), def = $('doEndFees'), dlift = $('doEndLift');
+    function endDone() { closeRo(); return load(); }
+    if (dtl) dtl.addEventListener('click', function () { openEndBox(OPEN, 'total_loss', END_CTX, '', endDone); });
+    if (dcx) dcx.addEventListener('click', function () { openEndBox(OPEN, 'cancelled', END_CTX, '', endDone); });
+    if (def) def.addEventListener('click', function () { openEndBox(OPEN, def.dataset.kind, END_CTX, '', reopen, true); });
+    if (dlift) dlift.addEventListener('click', function () {
+      var tlk = dlift.dataset.kind === 'total_loss';
+      if (!confirm('Lift the ' + (tlk ? 'total loss' : 'cancellation') + '? Any fee bill is dropped and the repair bill comes back.')) return;
+      api('/api/ro/' + OPEN + (tlk ? '/total-loss' : '/cancel'), { method: 'DELETE' })
+        .then(endDone).catch(function (er) { say(er.message, 'err'); });
     });
 
     var dv = $('doVoid');
@@ -4883,6 +5112,7 @@
     api('/api/ro/' + roId + '/closeout').then(function (d) {
       CO = {
         roId: roId, date: date, paid: paid,
+        approvalCents: d.approvalCents, partsCostCents: d.partsCostCents,
         labor: (d.labor || []).map(function (e) { return Object.assign({}, e); }),
         data: d, profit: d.profit
       };
@@ -5158,29 +5388,92 @@
   $('coScrim').addEventListener('click', coClose);
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && CO) coClose(); });
 
-  $('coDo').addEventListener('click', function () {
+  /* Closing, with or without the sheet on paper. The printout is what the
+     server settled at the close — its profit lines, not the screen's — so the
+     paper and the record agree. */
+  function coCloseFile(print) {
     if (!CO) return;
-    var btn = this;
-    btn.disabled = true;
+    var btns = [$('coDo'), $('coDoPrint')];
+    btns.forEach(function (b) { b.disabled = true; });
+    var snap = { roId: CO.roId, date: CO.date, paid: CO.paid, data: CO.data, labor: CO.labor, profit: CO.profit,
+                 approvalCents: CO.approvalCents, partsCostCents: CO.partsCostCents,
+                 closedBy: (ME.user && ME.user.name) || '' };
     api('/api/ro/' + CO.roId + '/close', {
       method: 'POST',
-      body: JSON.stringify({
-        paid: CO.paid, closeDate: CO.date, labor: CO.labor
-      })
+      body: JSON.stringify({ paid: CO.paid, closeDate: CO.date, labor: CO.labor })
     }).then(function (res) {
-      btn.disabled = false;
-      var when = CO.date;
+      btns.forEach(function (b) { b.disabled = false; });
       var made = res.profit ? ' Made ' + money(res.profit.profitCents) +
         ' at ' + res.profit.profitPct.toFixed(1) + '%.' : '';
       coClose();
-      say('Closed and booked to ' + when + '.' + made, 'ok');
+      say('Closed and booked to ' + snap.date + '.' + made, 'ok');
       closeRo();
+      if (print) coPrint(snap, res.profit || snap.profit);
       load();
     }).catch(function (e) {
-      btn.disabled = false;
+      btns.forEach(function (b) { b.disabled = false; });
       coSay(e.message, 'err');
     });
-  });
+  }
+  $('coDo').addEventListener('click', function () { coCloseFile(false); });
+  $('coDoPrint').addEventListener('click', function () { coCloseFile(true); });
+
+  function coPrint(s, p) {
+    p = p || { lines: [] };
+    var d = s.data || {};
+    var f = FILES.filter(function (x) { return x.id === s.roId; })[0] || {};
+    /* coCostOf and coBasisLine read the open sheet's CO, which is gone by the
+       time the paper is drawn. Lend them this file's figures for the drawing. */
+    var keepCO = CO;
+    CO = { approvalCents: d.approvalCents != null ? d.approvalCents : s.approvalCents,
+           partsCostCents: d.partsCostCents != null ? d.partsCostCents : s.partsCostCents, profit: p };
+    var row = function (l, n, v) {
+      return '<tr><td>' + esc(l) + (n ? '<div class="n">' + esc(n) + '</div>' : '') + '</td><td class="r">' + v + '</td></tr>';
+    };
+    var out = [];
+    out.push('<div class="cph"><div class="cps">' + esc(ME.company ? ME.company.name : 'Easy Shop') + '</div>' +
+      '<div class="cpm">Close-out · printed ' + new Date().toLocaleDateString('en-US',
+        { month: 'short', day: 'numeric', year: 'numeric' }) + ' by ' + esc((ME.user && ME.user.name) || '') + '</div></div>');
+    out.push('<div style="font:600 15pt Inter,sans-serif;margin-top:8pt">RO ' + esc(d.roNumber || f.ro || '') + '</div>');
+    out.push('<div class="cpm">' + esc([d.vehicle || f.vehicle, d.customer || f.customer].filter(Boolean).join(' · ')) + '</div>');
+    out.push('<div class="cpm">Closed' + (s.closedBy ? ' by ' + esc(s.closedBy) : '') +
+      ', booked to ' + esc(s.date) + ' · ' + (s.paid ? 'paid' : 'not paid') +
+      (d.totalLoss ? ' · total loss' : '') + (d.cancelled ? ' · canceled' : '') + '</div>');
+    if (s.reprint) {
+      out.push('<div class="cpm">Reprint. Labor as settled at the close; costs as the file stands today.' +
+        (d.settled && d.settled.profitCents !== p.profitCents
+          ? ' Profit at the close was ' + money(d.settled.profitCents) + '.' : '') + '</div>');
+    }
+
+    out.push('<div class="cpsec">Labor</div><table>');
+    if (!s.labor.length) out.push(row('Nobody assigned', '', '—'));
+    s.labor.forEach(function (e) {
+      var parts = String(e.displayName || 'Unassigned').split(/\s*\(also\s*/);
+      var also = parts[1] ? 'also ' + parts[1].replace(/\)\s*$/, '') : '';
+      var noRate = e.basis !== 'pct' && e.basis !== 'flat' && !e.rateCents;
+      out.push(row(parts[0].trim() + ' — ' + (e.label || ''), coBasisLine(e, also, noRate),
+        money(e.printCents != null ? e.printCents : coCostOf(e))));
+    });
+    CO = keepCO;
+    out.push('</table>');
+
+    out.push('<div class="cpsec">What we made</div><table>');
+    out.push(row('Approval', 'What the insurer approved', money(p.approvalCents)));
+    (p.lines || []).forEach(function (l) { out.push(row(l.label, l.note, '− ' + money(l.cents))); });
+    out.push('<tr class="tot"><td>Profit · ' + (p.profitPct || 0).toFixed(1) + '% of approval</td><td class="r">' +
+      money(p.profitCents) + '</td></tr></table>');
+
+    out.push('<div class="sign"><div>Closed by</div><div>Checked by</div></div>');
+    $('coPrint').innerHTML = out.join('');
+    document.body.classList.add('coprinting');
+    var done = function () {
+      document.body.classList.remove('coprinting');
+      $('coPrint').innerHTML = '';
+      window.removeEventListener('afterprint', done);
+    };
+    window.addEventListener('afterprint', done);
+    setTimeout(function () { window.print(); }, 60);
+  }
 
 })();
 </script>
