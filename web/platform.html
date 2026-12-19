@@ -475,6 +475,7 @@
 
     h.push(smsSection(d.sms || {}));
     h.push('<div class="sec">Locations</div><div id="locSec" style="padding:0 18px"><div class="sb">Loading\u2026</div></div>');
+    h.push('<div class="sec">Copy another shop into this one</div><div id="impSec" style="padding:0 18px"></div>');
     h.push('<div class="sec">Invoicing database</div><div id="invSrc" style="padding:0 18px;max-width:640px"><div class="sb">Loading\u2026</div></div>');
     h.push('<div class="sec">Statuses</div><div id="stSec" style="padding:0 18px;max-width:640px"><div class="sb">Loading\u2026</div></div>');
 
@@ -490,6 +491,7 @@
 
     wireSms(c, d.sms || {});
     loadLocations(c);
+    loadImports(c);
     loadStatuses(c);
     loadInvoiceSource(c);
     $('acSave').addEventListener('click', function () {
@@ -872,6 +874,79 @@
         }).catch(function (e) { btn.disabled = false; showErr(e); });
       });
     }).catch(function () { var el = $('locSec'); if (el) el.innerHTML = ''; });
+  }
+
+  /* Everything another shop has done, copied into this one. Both already exist. */
+  function loadImports(c) {
+    var el = $('impSec'); if (!el) return;
+    var note = 'font:400 11.5px/1.6 var(--font);color:var(--dim)';
+    var others = COS.filter(function (x) { return x.id !== c.id; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+    el.innerHTML = '<div style="max-width:620px"><div style="' + note + ';margin-bottom:10px">' +
+      'Copies the other shop\u2019s files, customers, leads, photos, schedule, texts, payments, payroll and sales pay history here. ' +
+      'The other shop stays open and its records are not changed. This shop keeps its own texting, roles, hours, wording and web form.</div>' +
+      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="imFrom" aria-label="Shop to copy from" style="padding:7px 9px;font:400 12.5px var(--font);color:var(--text);background:var(--surf);border:1px solid var(--line);border-radius:4px;max-width:100%">' +
+      '<option value="">Pick the shop to copy from</option>' +
+      others.map(function (x) { return '<option value="' + x.id + '">' + esc(x.name + (x.slug ? ' \u00b7 ' + x.slug : '')) + '</option>'; }).join('') +
+      '</select><button class="btn" id="imCheck" style="border:1px solid var(--acc);color:var(--acc);padding:6px 12px">Check first</button></div>' +
+      '<div id="imOut" style="margin-top:12px"></div><div id="imRuns" style="margin-top:12px"></div></div>';
+    var out = $('imOut');
+    function lines(list) {
+      return '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px 14px;margin:8px 0 12px">' + list.map(function (r) {
+        return '<div><div style="font:400 10.5px var(--font);color:var(--dim)">' + esc(r.label) + '</div><div style="font:600 13px var(--font)">' + esc(r.value) + '</div></div>';
+      }).join('') + '</div>';
+    }
+    function runs() {
+      return api('/api/platform/companies/' + c.id + '/imports').then(function (d) {
+        var box = $('imRuns'); if (!box || SEL !== c.id) return;
+        var busy = false;
+        box.innerHTML = d.imports.map(function (r) {
+          var res = typeof r.result === 'string' ? JSON.parse(r.result) : (r.result || {});
+          var when = new Date(r.finished_at || r.started_at).toLocaleString();
+          if (r.state === 'running') { busy = true; return '<div role="status" style="font:400 12.5px var(--font)">Copying ' + esc(r.source) + '. ' + esc(r.step || '') + '\u2026 You can leave this page.</div>'; }
+          if (r.state === 'failed') return '<div class="msg err" style="margin:6px 0">' + esc(r.source) + ', ' + esc(when) + ': the copy stopped. ' + esc(r.error) + '</div>';
+          var more = [];
+          if (res.customers && Number(res.customers.matched)) more.push(Number(res.customers.matched) + ' customers and accounts were already here and were not added again.');
+          if (res.renumbered && res.renumbered.files) more.push(res.renumbered.files + ' files got a new RO number.');
+          if (res.renumbered && res.renumbered.leads) more.push(res.renumbered.leads + ' leads got a new lead number.');
+          if (res.people) more.push(res.people + ' people were given access.');
+          if (res.files && res.files.missing) more.push(res.files.missing + ' photos or documents were already missing from the other shop\u2019s storage.');
+          (res.after || []).forEach(function (x) { more.push(x); });
+          return '<div style="padding:10px 0;border-top:1px solid var(--whisper)"><div style="font:600 12.5px var(--font)">' + esc(r.source) + ' copied ' + esc(when) + '</div>' +
+            '<div style="' + note + '">These totals were checked against the other shop and match.</div>' + lines(res.totals || []) +
+            (more.length ? '<div style="' + note + '">' + more.map(esc).join('<br>') + '</div>' : '') + '</div>';
+        }).join('');
+        $('imCheck').disabled = busy;
+        if (busy) setTimeout(runs, 2000);
+      }).catch(function (e) { var box = $('imRuns'); if (box) box.innerHTML = '<div class="msg err">' + esc(e.message) + '</div>'; });
+    }
+    $('imFrom').addEventListener('change', function () { out.innerHTML = ''; });
+    $('imCheck').addEventListener('click', function () {
+      var from = Number($('imFrom').value), btn = this;
+      if (!from) return;
+      btn.disabled = true; out.innerHTML = '<div class="sb">Checking\u2026</div>';
+      api('/api/platform/companies/' + c.id + '/imports/check?from=' + from).then(function (d) {
+        btn.disabled = false;
+        if (SEL !== c.id || Number($('imFrom').value) !== from) return;
+        var h = '<div style="font:600 12.5px var(--font)">From ' + esc(d.source.name) + ' into ' + esc(d.target.name) + '</div>' + lines(d.counts);
+        h += d.stop.map(function (x) { return '<div class="msg err" style="margin:6px 0">' + esc(x) + '</div>'; }).join('');
+        h += d.notes.length ? '<ul style="margin:0 0 12px;padding-left:18px;font:400 12px/1.6 var(--font)">' + d.notes.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '';
+        if (!d.stop.length) {
+          if (d.people.length) h += '<label style="display:flex;gap:8px;align-items:flex-start;font:400 12px/1.6 var(--font);margin-bottom:12px"><input type="checkbox" id="imPeople" checked style="margin-top:3px">' +
+            '<span>Give these people access here too, with the same roles: ' + esc(d.people.join(', ')) + '</span></label>';
+          h += '<div style="' + note + ';margin-bottom:8px">There is no undo button. Make a backup on the server first.</div>' +
+            '<button class="btn" id="imGo" style="border:1px solid var(--acc);color:var(--acc);padding:6px 12px">Copy into ' + esc(d.target.name) + '</button>';
+        }
+        out.innerHTML = h;
+        if ($('imGo')) $('imGo').addEventListener('click', function () {
+          if (!confirm('Copy everything from ' + d.source.name + ' into ' + d.target.name + '? This cannot be undone from here. Have you made a backup?')) return;
+          this.disabled = true;
+          api('/api/platform/companies/' + c.id + '/imports', { method: 'POST', body: JSON.stringify({ fromId: from, people: !!($('imPeople') && $('imPeople').checked) }) })
+            .then(function () { out.innerHTML = ''; return runs(); })
+            .catch(function (e) { out.innerHTML = '<div class="msg err">' + esc(e.message) + '</div>'; });
+        });
+      }).catch(function (e) { btn.disabled = false; out.innerHTML = '<div class="msg err">' + esc(e.message) + '</div>'; });
+    });
+    runs();
   }
 
   function planOptions(current, list) {

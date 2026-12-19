@@ -1,3 +1,42 @@
+# a0.8.14 — copy one shop into another — 19 Dec 2026
+
+Asked for by a shop taking on partners: all the old numbers in the new shop, the
+old shop left as it was, both shops already set up.
+
+**Platform admin, the new shop, "Copy another shop into this one".** Pick the
+old shop, *Check first*, then copy. The check changes nothing and lists what
+will come, what is in the way and what to know.
+
+- **Comes across**: files with everything on them, customers, vehicles, vendors,
+  referrers, leads, photos and documents, schedule, time off, website requests,
+  texts, consent, STOP list, estimate imports, payments, flags, payroll runs,
+  sales pay, the history of each record, and any added status the files use.
+- **Stays the new shop's own**: texting, roles, hours, wording, web form,
+  notification groups, lead routing, teams, calendar and invoice connection.
+  People's pay setup comes only where the new shop has none for that person.
+- **People** are offered access with the same roles, ticked by default.
+- **Customers already there are matched** (name plus phone or email; accounts and
+  insurers by name) and keep what the new shop had.
+- **A taken RO number gets -2**, a taken lead number gets the next free one. Both
+  get a line saying what it was.
+- **A payroll week both shops ran** becomes one run holding both. Paid at one and
+  not the other stops the copy.
+- **Photos are linked, not stored twice**, where the disk allows it. Either shop
+  can delete its own.
+- **Running it again** brings only new records. Changes to files already copied
+  do not come; the check names those files.
+
+`GET /api/platform/companies/:id/imports`, `GET .../imports/check?from=`,
+`POST .../imports { fromId, people }`.
+
+No undo. Take a full `mysqldump` first. (`scripts/backup.sh` reads
+`/srv/easyshop/server/.env`, and the live file is `/srv/easyshop/.env`, so check
+that the hourly backup is really running.)
+
+Files: `src/lib/shop-import.ts`, `src/routes/locations.ts`, `web/platform.html`,
+`db/migrations/tenant/050_shop_import_map.sql`,
+`db/migrations/master/014_shop_imports.sql`. **Two migrations.**
+
 # a0.8.13 — company directory, Leads tabs on a phone — 19 Dec 2026
 
 **Company directory** (Admin, for a shop in a group). Everybody at every

@@ -8,7 +8,8 @@ Built: the group, creating a location from the parent (copies + people), add
 people from another location, per-shop sales tax, the parent's read-only bill,
 combined-reports grants and a one-location-at-a-time picker on Reports.
 Still TO DO: **all locations at once** on Reports (rates recomputed from the
-combined rows), **vendors linked across the group**, the **group web form**.
+combined rows, and leaving out a shop whose records were copied into another in
+the group, or they count twice: see `shop_imports`), **vendors linked across the group**, the **group web form**.
 
 Came up with a shop opening a small pop-up. The pop-up is a **location** of the
 parent: its own shop in every way that holds data, joined to the parent for

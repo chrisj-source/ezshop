@@ -3,6 +3,7 @@ import { RowDataPacket } from 'mysql2/promise';
 import { mexec, mq, mqOne } from '../db/master';
 import { capsAt, requireCompany, requirePlatformOwner } from '../middleware/context';
 import { bringFromAnywhere, createLocation, directory, everyoneAt, groupBill, groupOf, joinGroup, leaveGroup, possibleParents, readBring, setGrant, shopsInGroup } from '../lib/locations';
+import { checkImport, importsFor, startImport } from '../lib/shop-import';
 import { saveTaxRule, STATE_PRESETS, TAX_PARTS, TaxPart, taxRule } from '../lib/tax';
 import { seatUse, seatWarning } from '../lib/billing';
 
@@ -106,6 +107,42 @@ export async function registerLocations(app: FastifyInstance): Promise<void> {
       }, ctx.user.id);
       await paudit(ctx.user.id, out.companyId, 'location.created', { parent: id, ...out });
       return out;
+    } catch (e) {
+      req.log.error(e);
+      return reply.code(400).send({ error: (e as Error).message });
+    }
+  });
+
+  /* ------------------------------------- another shop's records, copied in */
+
+  app.get('/api/platform/companies/:id/imports', async (req, reply) => {
+    const ctx = requirePlatformOwner(req, reply);
+    if (!ctx) return;
+    return { imports: await importsFor(Number((req.params as { id: string }).id)) };
+  });
+
+  /** What would come across, and anything in the way. Changes nothing. */
+  app.get('/api/platform/companies/:id/imports/check', async (req, reply) => {
+    const ctx = requirePlatformOwner(req, reply);
+    if (!ctx) return;
+    try {
+      return await checkImport(Number((req.query as { from?: string }).from), Number((req.params as { id: string }).id));
+    } catch (e) {
+      req.log.error(e);
+      return reply.code(400).send({ error: (e as Error).message });
+    }
+  });
+
+  app.post('/api/platform/companies/:id/imports', async (req, reply) => {
+    const ctx = requirePlatformOwner(req, reply);
+    if (!ctx) return;
+    const id = Number((req.params as { id: string }).id);
+    const b = req.body as { fromId?: number; people?: boolean };
+    try {
+      const r = await startImport(Number(b?.fromId), id, { people: b?.people === true },
+        { id: ctx.user.id, name: ctx.user.name }, e => req.log.error(e));
+      await paudit(ctx.user.id, id, 'shop.copied_in', { importId: r.id, fromId: b.fromId, people: b.people === true });
+      return { id: r.id };
     } catch (e) {
       req.log.error(e);
       return reply.code(400).send({ error: (e as Error).message });

@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.13**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.14**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -217,6 +217,25 @@ People go from any shop in the group to any other (`bringFromAnywhere`), by
 somebody who is an admin at the shop being joined. The directory is for admins.
 Sales tax is per shop: rate plus what it applies to (`lib/tax.ts`). Texas is
 parts and materials, not labor. Every reader of tax goes through `taxOn`.
+
+## Copying one shop into another
+
+Built 19 Dec 2026, a0.8.14 (`lib/shop-import.ts`, tenant 050, master 014).
+Platform admin only. Both shops already exist. The source stays open and its
+records are only read; the target keeps its own setup and gains the records.
+
+- **One transaction, totals compared before it commits.** Never split it up: a
+  half-copied shop cannot be told apart from a whole one.
+- **`shop_import_map` is the only record of old id to new id.** Every link is
+  worked out from it, and it is what makes a second run bring only new records.
+- **A new tenant table, or a new column pointing at another record, must be
+  added to `plans()` or to `LEFT`.** The check refuses to run until it is.
+- **Rows are written straight to the tables, never through the app's own
+  create routes**, because those send texts and notifications.
+- **A second run does not update files already copied.** It names the ones that
+  changed at the source. Do not make it sync.
+- Both shops hold the same history afterwards, so a report that adds locations
+  together must leave one of them out.
 
 ## Added statuses
 
