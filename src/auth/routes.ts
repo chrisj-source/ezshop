@@ -373,9 +373,11 @@ export async function registerAuth(app: FastifyInstance): Promise<void> {
 
     const hash = crypto.createHash('sha256').update(token).digest('hex');
     const row = await mqOne<RowDataPacket>(
-      `SELECT user_id, expires_at, used_at FROM password_resets WHERE token_hash = ?`, [hash]);
+      /* Compared in the database, which wrote it: NOW() there and the clock here
+         can be in different time zones. */
+      `SELECT user_id, used_at, expires_at > NOW() AS live FROM password_resets WHERE token_hash = ?`, [hash]);
 
-    if (!row || row.used_at || new Date(row.expires_at) < new Date()) {
+    if (!row || row.used_at || !Number(row.live)) {
       return reply.code(400).send({
         error: 'That link has expired or has already been used. Ask for another.'
       });
@@ -434,9 +436,12 @@ export async function registerAuth(app: FastifyInstance): Promise<void> {
  * Mint a one-use reset link and send it. The token is random, the database
  * keeps only its hash, and it is good for an hour — long enough to walk to a
  * computer, short enough that a link left in an inbox is not a spare key.
+ *
+ * `fromShop` is the shop sending it to one of its people. They did not ask for
+ * it and may not open it today, so it says who sent it and lasts three days.
  */
 export async function sendResetLink(
-  userId: number, name: string, email: string
+  userId: number, name: string, email: string, fromShop?: string
 ): Promise<{ ok: boolean; error?: string; suppressed?: boolean }> {
   /**
    * An unsubscribed address gets no reset link.
@@ -463,6 +468,7 @@ export async function sendResetLink(
     };
   }
 
+  const hours = fromShop ? 72 : config.mail.resetHours;
   const token = crypto.randomBytes(32).toString('base64url');
   const hash = crypto.createHash('sha256').update(token).digest('hex');
 
@@ -470,19 +476,24 @@ export async function sendResetLink(
   await mexec(
     `INSERT INTO password_resets (token_hash, user_id, expires_at)
      VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ? HOUR))`,
-    [hash, userId, config.mail.resetHours]);
+    [hash, userId, hours]);
 
   const url = `${config.appUrl}/reset.html?t=${token}`;
   const body = letter('Set a new password', [
     `Hello ${name.split(' ')[0] ?? name},`,
-    'Somebody asked to reset the password on your Easy Shop account.',
-    `The link below works once and expires in ${config.mail.resetHours === 1
-      ? 'an hour' : config.mail.resetHours + ' hours'}.`,
-    'If it was not you, nothing has changed and you can ignore this.'
-  ], { label: 'Set a new password', url });
+    fromShop
+      ? `${fromShop} sent you this so you can set your password for Easy Shop. You sign in with this email address.`
+      : 'Somebody asked to reset the password on your Easy Shop account.',
+    `The link below works once and expires in ${hours === 1 ? 'an hour' : hours + ' hours'}.`,
+    fromShop
+      ? 'If you already have a password, it keeps working until you set a new one.'
+      : 'If it was not you, nothing has changed and you can ignore this.'
+  ], { label: 'Set a new password', url }, null,
+  'You are getting this because a password link was requested for your Easy Shop account.');
 
   const sent = await sendMail({
-    to: email, subject: 'Set a new Easy Shop password', text: body.text, html: body.html
+    to: email, subject: fromShop ? 'Set your Easy Shop password' : 'Set a new Easy Shop password',
+    text: body.text, html: body.html, shopName: fromShop ?? null, context: 'password link'
   });
   return sent.ok ? { ok: true } : { ok: false, error: sent.error };
 }

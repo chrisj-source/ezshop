@@ -1103,6 +1103,7 @@
         '</div>' +
         '<div class="row" data-morebox="' + p.id + '" hidden ' +
           'style="grid-column:1/-1;gap:6px;justify-content:flex-end;padding:0 0 8px">' +
+          (p.email ? '<button class="visbtn" data-link="' + p.id + '">Email password link</button>' : '') +
           '<button class="visbtn" data-code="' + p.id + '">Sign-in code</button>' +
           '<button class="visbtn" data-reset="' + p.id + '">Reset password</button>' +
           (p.id === ME.user.id
@@ -1254,11 +1255,21 @@
       });
     });
 
+    Array.prototype.forEach.call($('mid').querySelectorAll('[data-link]'), function (b) {
+      b.addEventListener('click', function () {
+        b.disabled = true;
+        api('/api/admin/people/' + b.dataset.link + '/reset-link', { method: 'POST' })
+          .then(function (r) { b.disabled = false; say(r.note, 'ok'); })
+          .catch(function (e) { b.disabled = false; say(e.message, 'err'); });
+      });
+    });
+
     Array.prototype.forEach.call($('mid').querySelectorAll('[data-reset]'), function (b) {
       b.addEventListener('click', function () {
         var who = PEOPLE.people.filter(function (p) { return p.id === Number(b.dataset.reset); })[0];
         var chosen = prompt('Temporary password for ' + (who ? who.name : 'this person') +
-          '.\n\nType one to hand over, or leave blank and the app will generate one.\n' +
+          '.\n\nThis does not email them. To email them, use Email password link instead.\n\n' +
+          'Type one to hand over, or leave blank and the app will generate one.\n' +
           'Either way they must change it at first sign-in, and every session they have ends now.', '');
         if (chosen === null) return;
 
@@ -1387,7 +1398,7 @@
 
     $('shHint').textContent = s.tab === 'pay'
       ? 'Changes apply to files closed from here on'
-      : s.id ? '' : 'Leave the email blank and they get a sign-in code instead';
+      : s.id ? '' : 'With an email, they are sent a link to set their password. Without one, they get a sign-in code';
 
     Array.prototype.forEach.call($('sheet2').querySelectorAll('[data-shtab]'), function (b) {
       b.addEventListener('click', function () {
@@ -1587,7 +1598,9 @@
           : (r.loginCode || r.code) ? ' Sign-in code: ' + (r.loginCode || r.code)
           : r.tempPassword ? ' Temporary password: ' + r.tempPassword +
             ' — they must change it at first sign-in.' : '';
-        say('Added.' + extra + (r.seatWarning ? ' ' + r.seatWarning : ''), 'ok');
+        var mailed = r.emailed ? ' A link to set their password was emailed to ' + r.emailed + '.'
+          : r.emailError ? ' The email to them did not send: ' + r.emailError : '';
+        say('Added.' + mailed + extra + (r.seatWarning ? ' ' + r.seatWarning : ''), r.emailError ? 'err' : 'ok');
       });
     } else {
       var was = PEOPLE.people.filter(function (x) { return x.id === s.id; })[0] || {};

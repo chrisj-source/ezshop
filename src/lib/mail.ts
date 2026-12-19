@@ -311,10 +311,13 @@ export async function stampEmailed(userId: number): Promise<void> {
 export function letter(
   title: string, lines: string[],
   action?: { label: string; url: string },
-  unsubscribeUrl?: string | null
+  unsubscribeUrl?: string | null,
+  /** Why they got it, when neither standing footer is true. */
+  why?: string
 ): { text: string; html: string } {
   const foot = unsubscribeUrl
     ? 'Stop getting these: ' + unsubscribeUrl
+    : why ? why
     : 'You are getting this because email is switched on for your Easy Shop account. ' +
       'Turn it off under Account.';
 
@@ -325,6 +328,7 @@ export function letter(
     ? `You are getting this because your vehicle is with the shop named above.
        <a href="${esc(unsubscribeUrl)}" style="color:#d9a441">Unsubscribe</a> and nothing
        further will be sent to this address.`
+    : why ? esc(why)
     : `You are getting this because email is switched on for your Easy Shop account.
        Turn it off under Account.`;
 

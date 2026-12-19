@@ -157,7 +157,17 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
     /* Out of seats warns, never refuses — the person is already added. */
     const seatNote = seatWarning(await seatUse(ctx.company!.id));
 
-    return { ok: true, userId, existing: !!existing, code, tempPassword, roles: wanted, positionKeys: trades, seatWarning: seatNote };
+    /* A new account with an address is emailed a link to set its password. A
+       send that fails does not undo the person; the screen says so. */
+    let emailed: string | null = null;
+    let emailError: string | null = null;
+    if (email && !existing) {
+      const sent = await sendResetLink(userId, b.name, email, ctx.company!.name)
+        .catch(e => ({ ok: false, error: (e as Error).message }));
+      if (sent.ok) emailed = email; else emailError = sent.error ?? 'No reason given.';
+    }
+
+    return { ok: true, userId, existing: !!existing, emailed, emailError, code, tempPassword, roles: wanted, positionKeys: trades, seatWarning: seatNote };
   });
 
   app.patch('/api/admin/people/:userId', async (req, reply) => {
@@ -304,7 +314,7 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
   /**
    * Email somebody a reset link rather than reading a temporary password down
    * the phone. Better in every way that matters: nothing is said aloud, nothing
-   * is written on a card, and the link dies in an hour whether it is used or
+   * is written on a card, and the link dies in three days whether it is used or
    * not. The old path stays for anyone with no email address.
    */
   app.post('/api/admin/people/:userId/reset-link', async (req, reply) => {
@@ -314,18 +324,19 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
 
     const userId = Number((req.params as { userId: string }).userId);
     const who = await mqOne<RowDataPacket>(
-      'SELECT id, name, email FROM users WHERE id = ?', [userId]);
-    if (!who) return reply.code(404).send({ error: 'Nobody by that id.' });
+      `SELECT u.id, u.name, u.email FROM users u JOIN memberships m ON m.user_id = u.id
+        WHERE u.id = ? AND m.company_id = ?`, [userId, ctx.company!.id]);
+    if (!who) return reply.code(404).send({ error: 'Not on this shop' });
     if (!who.email) {
       return reply.code(400).send({
         error: 'They have no email address — give them a temporary password instead.'
       });
     }
 
-    const out = await sendResetLink(userId, String(who.name), String(who.email));
+    const out = await sendResetLink(userId, String(who.name), String(who.email), ctx.company!.name);
     if (!out.ok) return reply.code(502).send({ error: 'Could not send it: ' + out.error });
 
-    return { ok: true, note: `Link sent to ${who.email}. It works once and expires in an hour.` };
+    return { ok: true, note: `Link sent to ${who.email}. It works once and expires in 72 hours.` };
   });
 
   app.post('/api/admin/people/:userId/reset-password', async (req, reply) => {

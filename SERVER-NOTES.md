@@ -1,3 +1,22 @@
+# a0.8.5 — email somebody a link to set their password — 19 Dec 2026
+
+*Reset password* only ever showed a temporary password on the screen. The
+route that emails a link existed and no button called it.
+
+- **Admin → People → ⋯ → Email password link**, for anyone with an email. It
+  names the shop, works once and lasts 72 hours. Their current password keeps
+  working until they use it. Not tied to the email alerts switch.
+- **Adding somebody new with an email sends the same link on its own**, and so
+  does New shop for a new owner. The temporary password is still shown as a
+  fallback. If the send fails the person is still added and the screen says why.
+  Nobody who already has an account is emailed.
+- The route now refuses a person who is not on this shop.
+- A link's expiry is compared in the database. It was read as UTC, so on a box
+  whose MariaDB is not on UTC a link could be dead on arrival.
+
+Files: `src/auth/routes.ts`, `src/routes/admin.ts`, `src/routes/platform.ts`,
+`src/lib/mail.ts`, `web/admin.html`, `web/platform.html`. No migration.
+
 # a0.8.4 — custom roles save, one-click unsubscribe, test email — 19 Dec 2026
 
 **Custom roles** (master 013). `membership_roles.role_key` was an ENUM of the

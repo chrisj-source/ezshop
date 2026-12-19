@@ -8,6 +8,7 @@ import { revokeAllForUser } from '../auth/session';
 import { config } from '../config';
 import { demoCompany, resetDemo, setDemoTesterPassword } from '../lib/demo';
 import { letter, mailHealth, sendMail } from '../lib/mail';
+import { sendResetLink } from '../auth/routes';
 import { revokeAllForCompany, switchSessionCompany } from '../auth/session';
 import { forgetTenant } from '../db/tenant';
 import { ShopType } from '../db/status-template';
@@ -259,7 +260,11 @@ export async function registerPlatform(app: FastifyInstance): Promise<void> {
 
     try {
       const out = await provisionCompany({ ...b, actorUserId: ctx.user.id });
-      return out;
+      /* Same as adding a person: a new owner is emailed a link to set their password. */
+      if (out.ownerExisting) return out;
+      const sent = await sendResetLink(out.ownerUserId, b.ownerName, b.ownerEmail.trim().toLowerCase(), b.name)
+        .catch(e => ({ ok: false, error: (e as Error).message }));
+      return { ...out, emailed: sent.ok ? b.ownerEmail : null, emailError: sent.ok ? null : sent.error ?? 'No reason given.' };
     } catch (e) {
       req.log.error(e);
       return reply.code(400).send({ error: (e as Error).message });

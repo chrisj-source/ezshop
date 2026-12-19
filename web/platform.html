@@ -242,7 +242,9 @@
       }).then(function (r) {
         btn.disabled = false;
         paneMsg('Created. ' + (r.tempPassword
-          ? 'Owner password: ' + r.tempPassword + ' \u2014 shown once.'
+          ? (r.emailed ? 'A link to set their password was emailed to ' + r.emailed + '. '
+              : r.emailError ? 'The email to the owner did not send: ' + r.emailError + ' ' : '') +
+            'Owner password: ' + r.tempPassword + ' \u2014 shown once.'
           : r.ownerExisting ? 'The owner already has an account and signs in the way they do now.'
           : '') + ' ' + r.statusCount + ' statuses seeded.');
         return api('/api/platform/companies').then(function (d) {
