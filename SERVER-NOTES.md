@@ -1,3 +1,20 @@
+# a0.8.6 — sharp and @fastify/static upgraded — 19 Dec 2026
+
+`npm audit` is clean: sharp 0.33 to 0.35 (flaws in reading uploaded images),
+@fastify/static 8 to 11 (route guard bypasses), and an `overrides` entry that
+lifts semver under bullmq, which pins it.
+
+- sharp's types moved to its default export (`src/lib/media.ts`).
+- @fastify/static now refuses non-canonical addresses: `//admin.html`,
+  `/%2fadmin.html` and `/./admin.html` used to serve the page. `config.appUrl`
+  drops a trailing slash so an emailed link can never come out as `//reset.html`.
+- Old and new were run side by side: all 62 files in `web/` identical, JPEG,
+  PNG and GIF uploads the same size and picture. HEIC, PDF pages and the Redis
+  queue were not tested; that machine has none of the tools.
+
+Deploy: **npm install**, build, restart. Then check the log says
+`media tools — sharp: yes` — a sharp that cannot load is silent otherwise.
+
 # a0.8.5 — email somebody a link to set their password — 19 Dec 2026
 
 *Reset password* only ever showed a temporary password on the screen. The

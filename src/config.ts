@@ -11,7 +11,8 @@ export const config = {
   env: process.env.NODE_ENV ?? 'development',
   isProd: (process.env.NODE_ENV ?? 'development') === 'production',
   port: Number(process.env.PORT ?? 3000),
-  appUrl: process.env.APP_URL ?? 'http://localhost:3000',
+  /** No trailing slash: every link is built as appUrl + '/page', and `//page` is refused. */
+  appUrl: (process.env.APP_URL ?? 'http://localhost:3000').replace(/\/+$/, ''),
 
   db: {
     host: process.env.DB_HOST ?? '127.0.0.1',

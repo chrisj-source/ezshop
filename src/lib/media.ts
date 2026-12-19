@@ -34,14 +34,14 @@ function run(cmd: string, args: string[], timeoutMs = 30_000): Promise<string> {
 
 /* ------------------------------------------------------------------ sharp */
 
-type SharpModule = typeof import('sharp');
+type SharpModule = typeof import('sharp').default;
 let sharpMod: SharpModule | null | undefined;
 
 /** Loaded lazily so a box without sharp still starts. */
 async function sharp(): Promise<SharpModule | null> {
   if (sharpMod !== undefined) return sharpMod;
   try {
-    sharpMod = (await import('sharp')).default as unknown as SharpModule;
+    sharpMod = (await import('sharp')).default;
   } catch {
     sharpMod = null;
   }
