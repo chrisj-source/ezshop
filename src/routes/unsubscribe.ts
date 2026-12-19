@@ -1,4 +1,4 @@
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { RowDataPacket } from 'mysql2/promise';
 import { mqOne } from '../db/master';
 import { texec } from '../db/tenant';
@@ -43,7 +43,7 @@ export async function registerUnsubscribe(app: FastifyInstance): Promise<void> {
   });
 
   /** Stop. One click, no confirmation step, no preference maze. */
-  app.post('/api/unsubscribe', async (req, reply) => {
+  const stop = async (req: FastifyRequest, reply: FastifyReply) => {
     const link = readUnsubscribeLink(req.query as Record<string, unknown>);
     if (!link) return reply.code(400).send({ error: 'That link is not valid.' });
 
@@ -61,6 +61,19 @@ export async function registerUnsubscribe(app: FastifyInstance): Promise<void> {
       })]).catch(() => undefined);
 
     return { ok: true, state: 'unsubscribed' };
+  };
+  app.post('/api/unsubscribe', stop);
+
+  /**
+   * Gmail's and Outlook's own Unsubscribe button. They POST a form body to the
+   * List-Unsubscribe address, which is the page itself so that a mail client
+   * that opens it instead still lands somewhere readable. The parser is scoped
+   * to this route; nothing else here takes a form.
+   */
+  await app.register(async hook => {
+    hook.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' },
+      (_req, body, done) => done(null, body));
+    hook.post('/unsubscribe.html', stop);
   });
 
   /**

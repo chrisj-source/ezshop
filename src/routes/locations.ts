@@ -2,7 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { RowDataPacket } from 'mysql2/promise';
 import { mexec, mq, mqOne } from '../db/master';
 import { requireCompany, requirePlatformOwner } from '../middleware/context';
-import { bringPeople, createLocation, groupBill, groupOf, setGrant, shopsInGroup } from '../lib/locations';
+import { bringPeople, createLocation, groupBill, groupOf, joinGroup, leaveGroup, possibleParents, setGrant, shopsInGroup } from '../lib/locations';
 import { saveTaxRule, STATE_PRESETS, TAX_PARTS, TaxPart, taxRule } from '../lib/tax';
 import { seatUse, seatWarning } from '../lib/billing';
 
@@ -35,7 +35,39 @@ export async function registerLocations(app: FastifyInstance): Promise<void> {
       const ids = new Set(here.map(p => Number(p.id)));
       parentPeople = (await people(g!.parentId)).filter(p => !ids.has(Number(p.id)));
     }
-    return { group: g, shops: g ? await shopsInGroup(g.id) : [], isLocation, people: here, parentPeople };
+    const shops = g ? await shopsInGroup(g.id) : [];
+    /* Only a shop on its own can be made a location. */
+    const parents = shops.length > 1 || isLocation ? [] : await possibleParents(id);
+    return { group: g, shops, isLocation, people: here, parentPeople, parents };
+  });
+
+  /** Make a shop that already exists a location of another. */
+  app.put('/api/platform/companies/:id/group', async (req, reply) => {
+    const ctx = requirePlatformOwner(req, reply);
+    if (!ctx) return;
+    const id = Number((req.params as { id: string }).id);
+    const parentId = Number((req.body as { parentId?: number })?.parentId);
+    if (!parentId) return reply.code(400).send({ error: 'Pick the parent shop.' });
+    try {
+      const groupId = await joinGroup(id, parentId);
+      await paudit(ctx.user.id, id, 'location.joined', { parent: parentId, groupId });
+      return { ok: true };
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
+  });
+
+  app.delete('/api/platform/companies/:id/group', async (req, reply) => {
+    const ctx = requirePlatformOwner(req, reply);
+    if (!ctx) return;
+    const id = Number((req.params as { id: string }).id);
+    try {
+      const parent = await leaveGroup(id);
+      await paudit(ctx.user.id, id, 'location.left', { parent });
+      return { ok: true };
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
   });
 
   /** Pull people from the parent into this location after it was created. */

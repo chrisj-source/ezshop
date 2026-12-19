@@ -1,3 +1,56 @@
+# a0.8.4 — custom roles save, one-click unsubscribe, test email — 19 Dec 2026
+
+**Custom roles** (master 013). `membership_roles.role_key` was an ENUM of the
+eight original roles, so a custom role was stored blank and gave no
+permissions. Now VARCHAR(32). Blank rows are cleared: which role was meant is
+not recorded, so those people fall back to the role on their membership —
+**technician** if a custom role was all they had — and the custom role has to
+be ticked again. List them BEFORE migrating:
+
+```sql
+SELECT c.name AS shop, u.name, u.email FROM membership_roles mr
+  JOIN users u ON u.id = mr.user_id JOIN companies c ON c.id = mr.company_id
+ WHERE mr.role_key = '';
+```
+
+**One-click unsubscribe was a 404.** Gmail's and Outlook's own Unsubscribe
+button POSTs a form body to `/unsubscribe.html`, which only answered GET. It
+now unsubscribes, including from mail already sent.
+
+**Platform → Test email** sends one message to the signed-in admin's own
+address and shows the provider's reason if it is refused.
+
+Files: `db/migrations/master/013_custom_roles.sql`, `src/routes/unsubscribe.ts`,
+`src/routes/platform.ts`, `src/lib/mail.ts`, `web/platform.html`.
+Deploy: build, migrate, restart.
+
+**Still open**: *A file goes red* and *A part is late* are offered as emails on
+Account, but nothing raises either event, so they never send.
+
+# a0.8.3 — joining an existing shop to a group — 19 Dec 2026
+
+People can only be brought across between shops in one group, and only *Create
+the location* ever joined one. A shop made with New shop had no way in.
+
+- **Platform → shop → Locations → Make it a location** (`PUT` / `DELETE
+  /api/platform/companies/:id/group`). Writes the link only: roles, settings,
+  people and **plan** stay as they are, so change the plan by hand if it should
+  bill as an additional location. Refused for a shop that has locations or is
+  one. *Remove from the group* undoes it and keeps everybody.
+- **Bringing people into a shop with its own setup**: a role they hold that the
+  shop lacks is copied with its permissions; a trade it lacks is left off. A
+  missing trade used to lose the staff row silently.
+- **Add person with an email that already has an account** keeps their sign-in
+  and says so. It used to show a temporary password that was never set. No code
+  is issued either. An account switched off by removal is switched back on.
+- New shop says the same when the owner already has an account.
+
+Files: `src/lib/locations.ts`, `src/routes/locations.ts`, `src/routes/admin.ts`,
+`src/db/provision.ts`, `web/platform.html`, `web/admin.html`. No migration.
+Deploy: build and restart.
+
+Custom roles not saving was found here and fixed in a0.8.4.
+
 # a0.8.2 — external invoices — 2 Oct 2026
 
 **The shop's own invoicing database, read hourly.** For Extreme Hail & Collision;

@@ -1582,7 +1582,9 @@
           employeeCode: s.code || undefined
         })
       }).then(function (r) {
-        var extra = (r.loginCode || r.code) ? ' Sign-in code: ' + (r.loginCode || r.code)
+        var extra = r.existing ? ' They already have an Easy Shop account, so they sign in the way they do now and pick this shop.' +
+            (s.password ? ' The password you typed was not used.' : '')
+          : (r.loginCode || r.code) ? ' Sign-in code: ' + (r.loginCode || r.code)
           : r.tempPassword ? ' Temporary password: ' + r.tempPassword +
             ' — they must change it at first sign-in.' : '';
         say('Added.' + extra + (r.seatWarning ? ' ' + r.seatWarning : ''), 'ok');

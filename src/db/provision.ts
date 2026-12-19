@@ -36,6 +36,8 @@ export interface ProvisionResult {
   ownerUserId: number;
   statusCount: number;
   tempPassword: string | null;
+  /** The owner already had an account, so no password was set. */
+  ownerExisting: boolean;
 }
 
 const SLUG_OK = /^[a-z][a-z0-9]{1,30}$/;
@@ -124,6 +126,7 @@ export async function provisionCompany(input: ProvisionInput): Promise<Provision
 
     const statusCount = await seedTenant(admin, dbName, input.shopType);
 
+    const ownerExisting = !!await mqOne<RowDataPacket>('SELECT id FROM users WHERE email = ?', [input.ownerEmail]);
     const tempPassword = input.ownerPassword ?? randomPassword();
     const ownerUserId = await createOwner(
       companyId, input.ownerName, input.ownerEmail, tempPassword, !input.ownerPassword
@@ -144,7 +147,8 @@ export async function provisionCompany(input: ProvisionInput): Promise<Provision
 
     return {
       companyId, dbName, ownerUserId, statusCount,
-      tempPassword: input.ownerPassword ? null : tempPassword
+      tempPassword: input.ownerPassword || ownerExisting ? null : tempPassword,
+      ownerExisting
     };
   } catch (err) {
     try { await admin.query(`DROP DATABASE IF EXISTS \`${dbName}\``); } catch { /* nothing to undo */ }

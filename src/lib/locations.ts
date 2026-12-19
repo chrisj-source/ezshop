@@ -38,15 +38,17 @@ async function sharedColumns(admin: Awaited<ReturnType<typeof adminConnection>>,
 }
 
 async function copyTable(admin: Awaited<ReturnType<typeof adminConnection>>, from: string, to: string,
-  table: string, opts: { where?: string; params?: unknown[]; wipe?: string | boolean } = {}): Promise<number> {
+  table: string, opts: { where?: string; params?: unknown[]; wipe?: string | boolean; exprs?: Record<string, string> } = {}): Promise<number> {
   const cols = await sharedColumns(admin, from, to, table);
   if (!cols.length) return 0;
   const list = cols.map(c => `\`${c}\``).join(', ');
+  /* `exprs` swaps what is read for a column, where a plain copy would not fit. */
+  const read = cols.map(c => opts.exprs?.[c] ?? `\`${c}\``).join(', ');
   if (opts.wipe) {
     await admin.query(`DELETE FROM \`${to}\`.\`${table}\`${typeof opts.wipe === 'string' ? ` WHERE ${opts.wipe}` : ''}`, opts.params ?? []);
   }
   const [res] = await admin.query(
-    `REPLACE INTO \`${to}\`.\`${table}\` (${list}) SELECT ${list} FROM \`${from}\`.\`${table}\`${opts.where ? ` WHERE ${opts.where}` : ''}`,
+    `REPLACE INTO \`${to}\`.\`${table}\` (${list}) SELECT ${read} FROM \`${from}\`.\`${table}\`${opts.where ? ` WHERE ${opts.where}` : ''}`,
     opts.params ?? []);
   return Number((res as { affectedRows?: number }).affectedRows ?? 0);
 }
@@ -77,11 +79,49 @@ async function ensureGroup(parentId: number): Promise<number> {
     const g = await mqOne<RowDataPacket & { parent_company_id: number }>(
       'SELECT parent_company_id FROM company_groups WHERE id = ?', [p.group_id]);
     if (g && Number(g.parent_company_id) !== parentId) throw new Error('That shop is a location of another shop, so it cannot be a parent.');
-    return Number(p.group_id);
+    if (g) return Number(p.group_id);
+    /* The group went with a deleted parent; this shop starts its own. */
   }
   const r = await mexec('INSERT INTO company_groups (name, parent_company_id) VALUES (?, ?)', [p.name, parentId]);
   await mexec('UPDATE companies SET group_id = ? WHERE id = ?', [r.insertId, parentId]);
   return r.insertId;
+}
+
+/** Shops an existing shop could be made a location of: any that is not a location itself. */
+export async function possibleParents(companyId: number) {
+  return mq<RowDataPacket[]>(`
+    SELECT c.id, c.name, c.city FROM companies c LEFT JOIN company_groups g ON g.id = c.group_id
+     WHERE c.id <> ? AND c.status <> 'closed' AND (g.id IS NULL OR g.parent_company_id = c.id)
+     ORDER BY c.name`, [companyId]);
+}
+
+/**
+ * Make a shop that already exists a location of another. Only the link is
+ * written: its roles, settings, people and plan are its own and stay as they
+ * are. `cloneSetup` is for a new location and would wipe them.
+ */
+export async function joinGroup(childId: number, parentId: number): Promise<number> {
+  if (childId === parentId) throw new Error('A shop cannot be a location of itself.');
+  const child = await mqOne<RowDataPacket>('SELECT id FROM companies WHERE id = ?', [childId]);
+  if (!child) throw new Error('No such shop.');
+  const now = await groupOf(childId);
+  if (now && now.parentId !== childId) throw new Error('This shop is already a location. Remove it from that group first.');
+  if (now && (await shopsInGroup(now.id)).length > 1) {
+    throw new Error('This shop has locations of its own, so it cannot be a location of another shop.');
+  }
+  const groupId = await ensureGroup(parentId);
+  await mexec('UPDATE companies SET group_id = ? WHERE id = ?', [groupId, childId]);
+  /* A group this shop was alone in. */
+  if (now) await mexec('DELETE FROM company_groups WHERE id = ?', [now.id]);
+  return groupId;
+}
+
+/** Take a location out of its group. It keeps everything it has, people included. */
+export async function leaveGroup(childId: number): Promise<number> {
+  const g = await groupOf(childId);
+  if (!g || g.parentId === childId) throw new Error('This shop is not a location.');
+  await mexec('UPDATE companies SET group_id = NULL WHERE id = ?', [childId]);
+  return g.parentId;
 }
 
 /** The setup a location starts from. Idempotent: re-running overwrites the copies. */
@@ -109,6 +149,10 @@ async function cloneSetup(parentId: number, childId: number): Promise<Record<str
  * Bring people from one shop in the group to another: a membership with the
  * same roles, their profile and trades, and their pay setup. Each takes a seat
  * at the shop they join (seats warn, never refuse).
+ *
+ * A shop that joined the group after it was created has its own roles and
+ * trades. A role they hold that it lacks is copied over, or they would arrive
+ * with no permissions; a trade it lacks is left off.
  */
 export async function bringPeople(fromId: number, toId: number, userIds: number[]): Promise<number> {
   if (!userIds.length) return 0;
@@ -129,7 +173,22 @@ export async function bringPeople(fromId: number, toId: number, userIds: number[
   const from = await dbName(fromId), to = await dbName(toId);
   const admin = await adminConnection();
   try {
-    for (const t of ['staff', 'staff_positions', 'staff_pay_plans', 'pay_plans', 'pay_plan_deductions']) {
+    const held = await mq<RowDataPacket[]>(
+      'SELECT DISTINCT role_key FROM membership_roles WHERE company_id = ? AND user_id IN (?)', [toId, ids]).catch(() => []);
+    const [has] = await admin.query<RowDataPacket[]>(`SELECT role_key FROM \`${to}\`.roles`);
+    const known = new Set(has.map(r => String(r.role_key)));
+    const missing = held.map(r => String(r.role_key)).filter(k => !known.has(k));
+    if (missing.length) {
+      await copyTable(admin, from, to, 'roles', { where: 'role_key IN (?)', params: [missing] });
+      await copyTable(admin, from, to, 'role_caps', { where: 'role_key IN (?)', params: [missing] });
+    }
+
+    const trades = `SELECT position_key FROM \`${to}\`.positions`;
+    await copyTable(admin, from, to, 'staff', { where: 'user_id IN (?)', params: [ids],
+      exprs: { position_key: `IF(position_key IN (${trades}), position_key, NULL)` } }).catch(() => 0);
+    await copyTable(admin, from, to, 'staff_positions', {
+      where: `user_id IN (?) AND position_key IN (${trades})`, params: [ids] }).catch(() => 0);
+    for (const t of ['staff_pay_plans', 'pay_plans', 'pay_plan_deductions']) {
       await copyTable(admin, from, to, t, { where: 'user_id IN (?)', params: [ids] }).catch(() => 0);
     }
   } finally { await admin.end(); }

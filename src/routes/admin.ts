@@ -103,10 +103,17 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
       }
     }
 
+    const existing = email ? await mqOne<RowDataPacket & { id: number }>(
+      'SELECT id FROM users WHERE email = ?', [email]) : null;
+
     let code: string | null = null;
     let tempPassword: string | null = null;
 
-    if (b.useCode) {
+    /* Somebody with an account keeps the sign-in they have. A code or password
+       issued here would open every other shop they belong to. */
+    if (existing) {
+      /* nothing to issue */
+    } else if (b.useCode) {
       code = await uniqueCode();
     } else if (b.password && b.password.trim()) {
       tempPassword = b.password.trim();
@@ -117,13 +124,11 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
       tempPassword = randomPassword(12);
     }
 
-    const existing = email ? await mqOne<RowDataPacket & { id: number }>(
-      'SELECT id FROM users WHERE email = ?', [email]) : null;
-
     let userId: number;
     if (existing) {
       userId = existing.id;
-      if (code) await mexec('UPDATE users SET login_code = ? WHERE id = ?', [code, userId]);
+      /* Removal from their last shop switched the account off; this is the way back. */
+      await mexec("UPDATE users SET status = 'active' WHERE id = ? AND status = 'disabled'", [userId]);
     } else {
       const res = await mexec(
         `INSERT INTO users (email, password_hash, login_code, name, must_change_pw)
@@ -152,7 +157,7 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
     /* Out of seats warns, never refuses — the person is already added. */
     const seatNote = seatWarning(await seatUse(ctx.company!.id));
 
-    return { ok: true, userId, code, tempPassword, roles: wanted, positionKeys: trades, seatWarning: seatNote };
+    return { ok: true, userId, existing: !!existing, code, tempPassword, roles: wanted, positionKeys: trades, seatWarning: seatNote };
   });
 
   app.patch('/api/admin/people/:userId', async (req, reply) => {

@@ -77,6 +77,7 @@
     <div style="padding:10px 12px;border-bottom:1px solid var(--line);display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn" id="newShop" style="border:1px solid var(--acc);color:var(--acc);padding:5px 10px">New shop</button>
       <button class="btn" id="demoBtn" style="border:1px solid var(--line);color:var(--dim);padding:5px 10px">Demo</button>
+      <button class="btn" id="mailBtn" style="border:1px solid var(--line);color:var(--dim);padding:5px 10px">Test email</button>
       <button class="btn" id="peopleBtn" hidden style="border:1px solid var(--line);color:var(--dim);padding:5px 10px">Platform people</button>
     </div>
     <div id="listrows"></div>
@@ -242,10 +243,30 @@
         btn.disabled = false;
         paneMsg('Created. ' + (r.tempPassword
           ? 'Owner password: ' + r.tempPassword + ' \u2014 shown once.'
+          : r.ownerExisting ? 'The owner already has an account and signs in the way they do now.'
           : '') + ' ' + r.statusCount + ' statuses seeded.');
         return api('/api/platform/companies').then(function (d) {
           COS = d.companies; renderList();
         });
+      }).catch(function (e) { btn.disabled = false; paneMsg(e.message, true); });
+    });
+  }
+
+  function mailPane() {
+    SEL = null;
+    renderList();
+    $('pane').innerHTML =
+      '<div style="padding:18px;max-width:560px">' +
+      '<div style="font:500 15px var(--font);margin-bottom:4px">Test email</div>' +
+      '<div style="font:400 11.5px/1.6 var(--font);color:var(--dim);margin-bottom:16px">Sends one message to the email address on your own account. ' +
+        'If it is refused, the reason from the mail provider is shown here.</div>' +
+      '<button class="btn" id="mtGo" style="border:1px solid var(--acc);color:var(--acc);padding:6px 12px">Send me a test email</button>' +
+      '<div id="paneMsg" style="font:400 11.5px/1.6 var(--font);margin-top:12px"></div></div>';
+    $('mtGo').addEventListener('click', function () {
+      var btn = this; btn.disabled = true;
+      api('/api/platform/mail/test', { method: 'POST' }).then(function (r) {
+        btn.disabled = false;
+        paneMsg('Accepted for delivery to ' + r.to + ', from ' + r.from + '. Check the inbox and the spam folder. Links in emails open ' + r.links + '.');
       }).catch(function (e) { btn.disabled = false; paneMsg(e.message, true); });
     });
   }
@@ -368,6 +389,7 @@
 
   $('newShop').addEventListener('click', newShopPane);
   $('demoBtn').addEventListener('click', demoPane);
+  $('mailBtn').addEventListener('click', mailPane);
   $('peopleBtn').addEventListener('click', peoplePane);
 
   function renderList() {
@@ -740,7 +762,15 @@
               '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:2px 12px;margin-bottom:10px">' +
               pp.map(function (x) { return personTick('lbp', x, x.role === 'owner'); }).join('') + '</div>' +
               '<button class="btn" id="lbGo" style="border:1px solid var(--acc);color:var(--acc);padding:6px 12px">Add the ticked people</button>'
-            : '<div class="sb">Everybody at the parent is already here.</div>');
+            : '<div class="sb">Everybody at the parent is already here.</div>') +
+          '<div style="margin-top:12px"><button class="btn" id="lvGo" style="border:1px solid var(--line);color:var(--muted);padding:6px 12px">Remove from the group</button></div>';
+        $('lvGo').addEventListener('click', function () {
+          if (!confirm('Remove ' + c.name + ' from the group? It keeps its people, files and settings.')) return;
+          var btn = this; btn.disabled = true;
+          api('/api/platform/companies/' + c.id + '/group', { method: 'DELETE' })
+            .then(function () { return select(c.id); })
+            .catch(function (e) { btn.disabled = false; showErr(e); });
+        });
         var go = $('lbGo');
         if (go) go.addEventListener('click', function () {
           var ids = Array.prototype.filter.call(el.querySelectorAll('[data-lbp]'), function (x) { return x.checked; })
@@ -777,7 +807,24 @@
           return personTick('lcp', p, p.role === 'owner');
         }).join('') + '</div>' +
         '<button class="btn" id="lcGo" style="border:1px solid var(--acc);color:var(--acc);padding:6px 12px">Create the location</button></div>');
+      if (g.parents && g.parents.length) {
+        h.push('<div style="max-width:620px;margin-top:18px;padding-top:14px;border-top:1px solid var(--whisper)">' +
+          '<div style="font:400 11.5px/1.6 var(--font);color:var(--dim);margin-bottom:8px">Already created this shop on its own? Make it a location of another shop. ' +
+          'You can then add people from that shop here. Its files, people, roles, settings and plan do not change.</div>' +
+          '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="jgParent" style="padding:7px 9px;font:400 12.5px var(--font);color:var(--text);background:var(--surf);border:1px solid var(--line);border-radius:4px">' +
+          '<option value="">Pick the parent shop</option>' +
+          g.parents.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name + (p.city ? ' \u00b7 ' + p.city : '')) + '</option>'; }).join('') +
+          '</select><button class="btn" id="jgGo" style="border:1px solid var(--acc);color:var(--acc);padding:6px 12px">Make it a location</button></div></div>');
+      }
       el.innerHTML = h.join('');
+      if ($('jgGo')) $('jgGo').addEventListener('click', function () {
+        var parentId = Number($('jgParent').value), btn = this;
+        if (!parentId) return;
+        btn.disabled = true;
+        api('/api/platform/companies/' + c.id + '/group', { method: 'PUT', body: JSON.stringify({ parentId: parentId }) })
+          .then(function () { return select(c.id); })
+          .catch(function (e) { btn.disabled = false; showErr(e); });
+      });
       $('lcGo').addEventListener('click', function () {
         var btn = this; btn.disabled = true;
         var ids = Array.prototype.filter.call(el.querySelectorAll('[data-lcp]'), function (x) { return x.checked; })

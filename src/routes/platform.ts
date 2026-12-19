@@ -7,7 +7,7 @@ import { hashPassword, randomPassword } from '../auth/password';
 import { revokeAllForUser } from '../auth/session';
 import { config } from '../config';
 import { demoCompany, resetDemo, setDemoTesterPassword } from '../lib/demo';
-import { mailHealth } from '../lib/mail';
+import { letter, mailHealth, sendMail } from '../lib/mail';
 import { revokeAllForCompany, switchSessionCompany } from '../auth/session';
 import { forgetTenant } from '../db/tenant';
 import { ShopType } from '../db/status-template';
@@ -34,6 +34,24 @@ export async function registerPlatform(app: FastifyInstance): Promise<void> {
         resetAt: demo.demo_reset_at ?? null
       } : null
     };
+  });
+
+  /**
+   * One real message, to whoever asked for it and nobody else. The provider's
+   * own reason comes back, because a key being set does not mean it is accepted.
+   */
+  app.post('/api/platform/mail/test', async (req, reply) => {
+    const ctx = requirePlatformOwner(req, reply);
+    if (!ctx) return;
+    const me = await mqOne<RowDataPacket>('SELECT email FROM users WHERE id = ?', [ctx.user.id]);
+    if (!me?.email) return reply.code(400).send({ error: 'Your account has no email address.' });
+    const body = letter('Test email', ['Easy Shop sent this from the platform screen. Email is working.'],
+      { label: 'Open Easy Shop', url: `${config.appUrl}/signin.html` });
+    const sent = await sendMail({ to: String(me.email), subject: 'Easy Shop test email',
+      text: body.text, html: body.html, context: 'platform test' });
+    await audit(ctx.user.id, null, 'mail.test', { to: me.email, ok: sent.ok, error: sent.error ?? null });
+    if (!sent.ok) return reply.code(502).send({ error: `Not sent from ${config.mail.from}: ${sent.error}` });
+    return { ok: true, to: me.email, from: config.mail.from, id: sent.id, links: config.appUrl };
   });
 
   /* ------------------------------------------------- platform people (root) */

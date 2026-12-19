@@ -136,7 +136,7 @@ export async function sendMail(m: Mail): Promise<MailResult> {
          * Outlook draw their own Unsubscribe control from these two headers,
          * and a message that offers one is far less likely to be marked as
          * spam than one where the only way out is the footer link. The POST
-         * target is the same endpoint the page uses.
+         * lands on `/unsubscribe.html` itself — see routes/unsubscribe.ts.
          */
         ...(m.companyId ? { headers: {
           'List-Unsubscribe': `<${unsubscribeUrl(m.companyId, 'email', m.to)}>`,
