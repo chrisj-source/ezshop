@@ -82,6 +82,7 @@
   C.highlight = function () { if (VIEW === 'pipe' && PIPE) paintPipe(document.getElementById('crmBody')); };
   C.refreshToolbar = function () {
     var bar = document.getElementById('crmBar');
+    bar.dataset.view = VIEW;
     var w = C.webState && C.webState.D ? C.webState.D.waiting : null;
     var subs = [['pipe', 'Pipeline'], ['tasks', 'Tasks'], ['refs', 'Referrers'], ['web', 'Web requests' + (w ? ' ' + w : '')]];
     var mid = VIEW === 'tasks' ? C.tasksToolbar() : VIEW === 'refs' ? C.refsToolbar() : VIEW === 'web' ? C.webToolbar() : pipeToolbar();

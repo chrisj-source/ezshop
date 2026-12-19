@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.12**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.13**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -213,6 +213,8 @@ roles, permissions, routing and settings at creation and owns them afterwards �
 do not add syncing. Seats are per location; a grant takes none.
 A shop that already exists is joined from platform admin (`joinGroup`), which
 writes the link only — never run `cloneSetup` on it, that wipes its roles.
+People go from any shop in the group to any other (`bringFromAnywhere`), by
+somebody who is an admin at the shop being joined. The directory is for admins.
 Sales tax is per shop: rate plus what it applies to (`lib/tax.ts`). Texas is
 parts and materials, not labor. Every reader of tax goes through `taxOn`.
 

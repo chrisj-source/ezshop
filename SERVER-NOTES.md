@@ -1,3 +1,31 @@
+# a0.8.13 — company directory, Leads tabs on a phone — 19 Dec 2026
+
+**Company directory** (Admin, for a shop in a group). Everybody at every
+location once, with where they work and as what, email and phone. Search, filter
+by location, tick people and add them to any location where you are an admin.
+`GET /api/locations/directory`, `POST /api/locations/bring { toId, people:
+[{ userId, fromId }] }`. `fromId` is the shop whose roles, trades and pay setup
+are copied; somebody at more than one location gets a choice.
+
+- **Platform admin offered the parent's people only.** Adding to a location,
+  adding to the parent and creating a location now all offer the whole group.
+- Every add is in the audit log of the shop that was joined.
+- `/api/locations/people` is gone; the directory replaces it.
+
+**Leads on a phone**: Web requests and Referrers are laid out for one. A
+referrer opens over the list with a way back.
+
+**Found on the way**: Web requests said *No name* for everybody (it read `name`,
+the column is `customer_name`) and showed appointment times shifted by the time
+zone. Admin was zoomed out on a phone by its own tab row, and Statuses had no
+room for the status name. Schedule did the same, with *Book* off the side of
+the screen. The *Signed in as root* banner showed for every
+platform admin, because an inline `display` beats `hidden`.
+
+Files: `src/lib/locations.ts`, `src/routes/locations.ts`, `web/admin.html`,
+`web/platform.html`, `web/crm.html`, `web/crm.js`, `web/crm-web.js`,
+`web/crm-refs.js`, `web/schedule.html`. No migration.
+
 # a0.8.12 — switch shop from the header — 19 Dec 2026
 
 The only way to another shop was the list on Account: three taps and a scroll

@@ -13,6 +13,7 @@
   #crmBody { flex:1; min-height:0; display:flex; flex-direction:column; }
   #crmBody input:focus, #crmBar input:focus, #crmModal input:focus, #crmModal select:focus, #crmModal textarea:focus { outline:2px solid var(--acc); outline-offset:1px; }
   a { color:var(--acc2); } a:hover { color:var(--acc); }
+  .rback { display:none; }
   /* A phone shows one lane at a time and swipes between them. Side by side they
      were 60px each, too narrow for a name. */
   @media (max-width:760px) {
@@ -22,6 +23,37 @@
       overflow-x:auto; scroll-snap-type:x proximity; -webkit-overflow-scrolling:touch;
     }
     #pipeGrid > div { scroll-snap-align:start; }
+
+    /* These two have few enough controls to wrap where they can be seen. */
+    #crmBar[data-view=web], #crmBar[data-view=refs] { flex-wrap:wrap; padding:10px 12px; overflow:visible; }
+    #crmBar[data-view=web] > div, #crmBar[data-view=refs] > div { max-width:100%; overflow-x:auto !important; flex:0 1 auto !important; }
+    #crmBar[data-view=refs] > input { flex:1 1 130px; width:auto !important; min-width:0; }
+
+    /* A web request: who and what, when and how long is left, then the answer. */
+    .wrhead { display:none !important; }
+    .wrrow { grid-template-columns:1fr 1fr !important; padding-bottom:12px; }
+    .wrrow > div { padding:0 14px !important; }
+    .wrrow > div:nth-child(1) { grid-column:1 / -1; padding:13px 14px 9px !important; }
+    .wrrow > div:nth-child(4) { grid-column:1 / -1; justify-content:stretch !important; padding-top:11px !important; gap:8px !important; }
+    .wrrow > div:nth-child(4) > [data-wact], .wrrow > div:nth-child(4) > [data-wlead] {
+      flex:1 1 auto; min-height:44px; display:grid; place-items:center; font-size:13px !important;
+    }
+
+    /* Referrers: the list, and one of them over the top of it. */
+    .rkpi { overflow-x:auto; scrollbar-width:none; }
+    .rkpi > div { flex:none; padding:10px 14px !important; }
+    .rsplit { grid-template-columns:minmax(0,1fr) !important; position:relative; }
+    .rrow { grid-template-columns:minmax(0,1fr) 44px 44px 84px !important; min-height:52px; }
+    .rrow.rhead { min-height:0; }
+    .rrow > :nth-child(2), .rrow > :nth-child(5), .rrow > :nth-child(7), .rrow > :nth-child(8) { display:none !important; }
+    .rrow > :first-child { padding-left:14px !important; padding-right:8px !important; }
+    .rrow > :nth-child(6) { padding-right:14px !important; }
+    #rdet { display:none; position:absolute; inset:0; border-left:none !important; z-index:3; }
+    #rdet.open { display:block; }
+    .rback {
+      display:block; position:sticky; top:0; z-index:1; width:100%; min-height:46px; padding:0 14px; text-align:left;
+      background:var(--bg); border:none; border-bottom:1px solid var(--line); color:var(--acc2); font:500 13px var(--font);
+    }
   }
 </style>
 </head>
@@ -37,12 +69,12 @@
 <div id="crmModal"></div>
 <div id="crmToast"></div>
 <script src="/shell.js?v=10"></script>
-<script src="/crm.js?v=2"></script>
+<script src="/crm.js?v=3"></script>
 <script src="/crm-tasks.js?v=1"></script>
-<script src="/crm-refs.js?v=1"></script>
+<script src="/crm-refs.js?v=2"></script>
 <script src="/crm-clients.js?v=1"></script>
 <script src="/crm-lead.js?v=1"></script>
-<script src="/crm-web.js?v=1"></script>
+<script src="/crm-web.js?v=2"></script>
 <script>
   window.addEventListener('hashchange', function () {
     var h = location.hash.replace('#', '');

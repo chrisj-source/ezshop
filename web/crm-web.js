@@ -22,7 +22,7 @@
   function tag(t, c) { return '<span style="font:600 9px var(--font);letter-spacing:.05em;padding:1px 6px;border-radius:3px;color:' + c + ';border:1px solid ' + c + ';white-space:nowrap">' + t + '</span>'; }
   function paint(el) {
     var D = S.D;
-    var h = '<div style="flex:1;min-height:0;overflow-y:auto"><div style="' + GRID + 'position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);z-index:2">' +
+    var h = '<div style="flex:1;min-height:0;overflow-y:auto"><div class="wrhead" style="' + GRID + 'position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);z-index:2">' +
       '<span style="' + TH + ';padding-left:18px">Customer</span><span style="' + TH + '">Asked for</span><span style="' + TH + '">Hold</span><span style="' + TH + ';text-align:right;padding-right:18px">Answer</span></div>';
     if (!D.requests.length) h += '<div style="padding:28px 18px;font:400 12px var(--font);color:var(--dim)">' + (S.tab === 'waiting' ? 'Nothing waiting. Requests arrive the moment somebody submits the form on your website.' : 'Nothing here.') + '</div>';
     h += D.requests.map(function (r) {
@@ -45,11 +45,11 @@
       else act = '<span data-wact="confirm" data-wid="' + r.id + '" style="font:500 11px var(--font);color:var(--bg);background:var(--acc);border-radius:4px;padding:6px 12px;cursor:pointer">Confirm</span>' +
         '<span data-wact="decline" data-wid="' + r.id + '" style="font:500 11px var(--font);color:var(--stopped);border:1px solid var(--stopped);border-radius:4px;padding:6px 11px;cursor:pointer">Decline</span>' +
         (r.ro_number ? '<span data-wact="note" data-wid="' + r.id + '" style="font:500 11px var(--font);color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:6px 11px;cursor:pointer">Just answered it</span>' : '');
-      return '<div style="' + GRID + 'align-items:start;border-bottom:1px solid var(--whisper);box-shadow:inset 3px 0 0 ' + tone + ';opacity:' + (r.state === 'lapsed' ? '.65' : '1') + '">' +
+      return '<div class="wrrow" style="' + GRID + 'align-items:start;border-bottom:1px solid var(--whisper);box-shadow:inset 3px 0 0 ' + tone + ';opacity:' + (r.state === 'lapsed' ? '.65' : '1') + '">' +
         '<div style="padding:11px 12px 11px 18px;display:flex;flex-direction:column;gap:4px;min-width:0">' +
-          '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span' + (r.lead_id ? ' data-wlead="' + r.lead_id + '"' : '') + ' style="font:500 12.5px var(--font);' + (r.lead_id ? 'cursor:pointer' : '') + '">' + C.esc(r.name || 'No name') + '</span>' + tags.join('') + '</div>' +
+          '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span' + (r.lead_id ? ' data-wlead="' + r.lead_id + '"' : '') + ' style="font:500 12.5px var(--font);' + (r.lead_id ? 'cursor:pointer' : '') + '">' + C.esc(r.customer_name || 'No name') + '</span>' + tags.join('') + '</div>' +
           '<span style="font:400 10.5px var(--font);color:var(--dim)">' + C.esc([r.vehicle_text || 'Vehicle not given', C.phone(r.phone), r.email].filter(Boolean).join(' · ')) + '</span>' + lines.join('') + '</div>' +
-        '<div style="padding:11px 12px;display:flex;flex-direction:column;gap:3px"><span style="font:500 12px var(--font);color:' + tone + '">' + (r.purpose === 'drop' ? 'Drop-off' : 'Estimate') + '</span><span style="font:400 11.5px var(--font);color:var(--muted)">' + C.esc(C.when(new Date(String(r.starts_at).replace(' ', 'T')))) + '</span></div>' +
+        '<div style="padding:11px 12px;display:flex;flex-direction:column;gap:3px"><span style="font:500 12px var(--font);color:' + tone + '">' + (r.purpose === 'drop' ? 'Drop-off' : 'Estimate') + '</span><span style="font:400 11.5px var(--font);color:var(--muted)">' + C.esc(C.when(C.wall(r.starts_at))) + '</span></div>' +
         '<div style="padding:11px 12px;display:flex;flex-direction:column;gap:3px"><span style="font:500 12px var(--font);color:' + (expiring ? 'var(--stopped)' : 'var(--muted)') + '">' + C.esc(hold) + '</span><span style="font:400 10.5px var(--font);color:var(--dim)">' + C.esc(r.campaign || 'no campaign tag') + '</span></div>' +
         '<div style="padding:10px 18px 10px 12px;display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">' + act + '</div></div>';
     }).join('');

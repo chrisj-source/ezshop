@@ -128,8 +128,24 @@
   .capline { font:400 11px/1.5 var(--font); border-radius:5px; padding:8px 10px; margin-top:12px; }
   @media (max-width:1000px) {
     .week { grid-template-columns:1fr; }
-    .daycol { min-height:0; }
+    /* One list of days that scrolls, not six short panes that each do. */
+    .week { overflow-y:auto; align-content:start; grid-auto-rows:max-content; -webkit-overflow-scrolling:touch; }
+    .daycol { min-height:auto; }
+    .daybody { overflow:visible; }
     .bookgrid { grid-template-columns:1fr; }
+  }
+  /* The row of controls was wider than a phone, which put Book off the side. */
+  @media (max-width:760px) {
+    .navrow { flex-wrap:wrap; gap:8px; padding:10px 14px; }
+    .navrow > .vdiv, .navrow > .spacer { display:none; }
+    .navrow .arrow { width:44px; }
+    .weeklabel { flex:1; }
+    .navrow > .btn { white-space:nowrap; }
+    #typeFilters { order:1; flex:1 1 100%; min-width:0; overflow-x:auto; scrollbar-width:none; }
+    #typeFilters::-webkit-scrollbar { display:none; }
+    .typefilter { flex:none; white-space:nowrap; }
+    #offBtn, #limitsBtn, #bookBtn { order:2; flex:1 1 0; }
+    .summaryrow { padding:0 14px 10px; }
   }
 </style>
 </head>

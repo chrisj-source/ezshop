@@ -1,8 +1,8 @@
 import { FastifyInstance } from 'fastify';
 import { RowDataPacket } from 'mysql2/promise';
 import { mexec, mq, mqOne } from '../db/master';
-import { requireCompany, requirePlatformOwner } from '../middleware/context';
-import { bringPeople, createLocation, groupBill, groupOf, joinGroup, leaveGroup, possibleParents, setGrant, shopsInGroup } from '../lib/locations';
+import { capsAt, requireCompany, requirePlatformOwner } from '../middleware/context';
+import { bringFromAnywhere, createLocation, directory, everyoneAt, groupBill, groupOf, joinGroup, leaveGroup, possibleParents, readBring, setGrant, shopsInGroup } from '../lib/locations';
 import { saveTaxRule, STATE_PRESETS, TAX_PARTS, TaxPart, taxRule } from '../lib/tax';
 import { seatUse, seatWarning } from '../lib/billing';
 
@@ -17,6 +17,13 @@ async function people(companyId: number) {
      WHERE m.company_id = ? AND m.status = 'active' ORDER BY u.name`, [companyId]);
 }
 
+/** An admin there; here, what this session already may do. */
+async function mayAddAt(
+  ctx: { user: { id: number }; caps: { admin: boolean }; company: { id: number } | null }, shopId: number
+): Promise<boolean> {
+  return ctx.company?.id === shopId ? ctx.caps.admin : (await capsAt(ctx.user.id, shopId)).admin;
+}
+
 export async function registerLocations(app: FastifyInstance): Promise<void> {
 
   /* ------------------------------------------------------ platform admin */
@@ -27,18 +34,15 @@ export async function registerLocations(app: FastifyInstance): Promise<void> {
     const id = Number((req.params as { id: string }).id);
     const g = await groupOf(id);
     const isLocation = !!g && g.parentId !== id;
-    const here = await people(id);
-    /* At a location: the parent's people who are not here yet, owners included,
-       so anybody missed at creation can be pulled over afterwards. */
-    let parentPeople: RowDataPacket[] = [];
-    if (isLocation) {
-      const ids = new Set(here.map(p => Number(p.id)));
-      parentPeople = (await people(g!.parentId)).filter(p => !ids.has(Number(p.id)));
-    }
+    /* Everybody in the group, wherever they work, so a person can go from any
+       shop in it to any other. A shop on its own has only its own people. */
+    const me = await mqOne<RowDataPacket>('SELECT name FROM companies WHERE id = ?', [id]);
+    const everyone = g ? await directory(g.id) : await everyoneAt([{ id, name: String(me?.name ?? '') }]);
+    const owners = (await people(id)).filter(p => p.role === 'owner').map(p => Number(p.id));
     const shops = g ? await shopsInGroup(g.id) : [];
     /* Only a shop on its own can be made a location. */
     const parents = shops.length > 1 || isLocation ? [] : await possibleParents(id);
-    return { group: g, shops, isLocation, people: here, parentPeople, parents };
+    return { group: g, shops, isLocation, everyone, owners, parents };
   });
 
   /** Make a shop that already exists a location of another. */
@@ -70,17 +74,17 @@ export async function registerLocations(app: FastifyInstance): Promise<void> {
     }
   });
 
-  /** Pull people from the parent into this location after it was created. */
+  /** Bring people into this shop from any other in its group. */
   app.post('/api/platform/companies/:id/bring', async (req, reply) => {
     const ctx = requirePlatformOwner(req, reply);
     if (!ctx) return;
     const id = Number((req.params as { id: string }).id);
     const g = await groupOf(id);
-    if (!g || g.parentId === id) return reply.code(400).send({ error: 'This shop is not a location.' });
-    const { userIds } = req.body as { userIds?: number[] };
+    if (!g) return reply.code(400).send({ error: 'This shop is not in a group.' });
+    const items = readBring((req.body as { people?: unknown })?.people);
     try {
-      const n = await bringPeople(g.parentId, id, (userIds ?? []).map(Number));
-      await paudit(ctx.user.id, id, 'location.people_added', { from: g.parentId, userIds });
+      const n = await bringFromAnywhere(id, items, { id: ctx.user.id, name: ctx.user.name });
+      await paudit(ctx.user.id, id, 'location.people_added', { people: items });
       return { ok: true, added: n, seatWarning: seatWarning(await seatUse(id)) };
     } catch (e) {
       return reply.code(400).send({ error: (e as Error).message });
@@ -93,12 +97,12 @@ export async function registerLocations(app: FastifyInstance): Promise<void> {
     if (!ctx) return;
     const id = Number((req.params as { id: string }).id);
     const b = req.body as { name?: string; slug?: string; city?: string; state?: string;
-      extraSeatBlocks?: number; bringUserIds?: number[] };
+      extraSeatBlocks?: number; people?: unknown };
     if (!b.name || !b.slug) return reply.code(400).send({ error: 'Name and slug are required.' });
     try {
       const out = await createLocation(id, {
         name: b.name, slug: b.slug, city: b.city, state: b.state,
-        extraSeatBlocks: b.extraSeatBlocks, bringUserIds: b.bringUserIds
+        extraSeatBlocks: b.extraSeatBlocks, bring: readBring(b.people)
       }, ctx.user.id);
       await paudit(ctx.user.id, out.companyId, 'location.created', { parent: id, ...out });
       return out;
@@ -112,8 +116,7 @@ export async function registerLocations(app: FastifyInstance): Promise<void> {
 
   /**
    * The group as this shop sees it. The parent's admins see the bill and the
-   * combined-reports grants; a location's admins see the shops they can bring
-   * people from.
+   * combined-reports grants.
    */
   app.get('/api/locations', async (req, reply) => {
     const ctx = requireCompany(req, reply);
@@ -147,28 +150,37 @@ export async function registerLocations(app: FastifyInstance): Promise<void> {
     return { ok: true };
   });
 
-  /** People at another shop in the group who are not here yet. */
-  app.get('/api/locations/people', async (req, reply) => {
+  /**
+   * The company directory: everybody at every shop in the group. For admins.
+   * `targets` are the shops this person may add somebody to, which is wherever
+   * they are an admin themselves, not only the shop they are signed in to.
+   */
+  app.get('/api/locations/directory', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
     if (!ctx.caps.admin) return reply.code(403).send({ error: 'Owner only' });
-    const cid = ctx.company!.id;
-    const from = Number((req.query as { from?: string }).from);
-    const a = await groupOf(cid), b = await groupOf(from);
-    if (!a || !b || a.id !== b.id || from === cid) return reply.code(400).send({ error: 'Pick another shop in the group.' });
-    const here = new Set((await people(cid)).map(p => Number(p.id)));
-    return { people: (await people(from)).filter(p => !here.has(Number(p.id))) };
+    const g = await groupOf(ctx.company!.id);
+    if (!g) return { group: null, shops: [], targets: [], people: [] };
+    const shops = (await shopsInGroup(g.id)).map(s => ({
+      id: Number(s.id), name: String(s.name), seats: Number(s.seats), seatsUsed: Number(s.seats_used) }));
+    const may = await Promise.all(shops.map(s => mayAddAt(ctx, s.id)));
+    return { group: g, shops, targets: shops.filter((_, i) => may[i]).map(s => s.id), people: await directory(g.id) };
   });
 
   app.post('/api/locations/bring', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
     if (!ctx.caps.admin) return reply.code(403).send({ error: 'Owner only' });
-    const cid = ctx.company!.id;
-    const { fromId, userIds } = req.body as { fromId: number; userIds: number[] };
+    const b = req.body as { toId?: number; people?: unknown };
+    const toId = Number(b.toId ?? ctx.company!.id);
+    const items = readBring(b.people);
+    if (!items.length) return reply.code(400).send({ error: 'Tick somebody to add.' });
+    const here = await groupOf(ctx.company!.id), there = await groupOf(toId);
+    if (!here || !there || here.id !== there.id) return reply.code(400).send({ error: 'Pick a shop in the group.' });
+    if (!await mayAddAt(ctx, toId)) return reply.code(403).send({ error: 'You are not an admin at that shop.' });
     try {
-      const n = await bringPeople(Number(fromId), cid, (userIds ?? []).map(Number));
-      return { ok: true, added: n, seatWarning: seatWarning(await seatUse(cid)) };
+      const n = await bringFromAnywhere(toId, items, { id: ctx.user.id, name: ctx.user.name });
+      return { ok: true, added: n, seatWarning: seatWarning(await seatUse(toId)) };
     } catch (e) {
       return reply.code(400).send({ error: (e as Error).message });
     }

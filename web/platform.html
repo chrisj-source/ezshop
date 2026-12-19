@@ -66,8 +66,8 @@
   </div>
 </div>
 
-<div id="rootbar" hidden style="background:rgba(208,126,111,.16);border-bottom:1px solid rgba(208,126,111,.5);
-  padding:9px 16px;font:500 11.5px var(--font);color:#f0bdb2;display:flex;align-items:center;gap:10px">
+<div id="rootbar" hidden style="display:none;background:rgba(208,126,111,.16);border-bottom:1px solid rgba(208,126,111,.5);
+  padding:9px 16px;font:500 11.5px var(--font);color:#f0bdb2;align-items:center;gap:10px">
   <span>Signed in as <strong>root</strong> — the break-glass account. Every sign-in is in the platform log.</span>
   <span style="margin-left:auto;color:#f0bdb2;opacity:.8">Set ROOT_ENABLED=0 and restart when you are done.</span>
 </div>
@@ -135,6 +135,8 @@
     }
     if (p) {
       $('rootbar').hidden = p.role !== 'root';
+      /* Its inline display beats `hidden`, so say it both ways. */
+      $('rootbar').style.display = p.role === 'root' ? 'flex' : 'none';
       $('peopleBtn').hidden = p.role !== 'root';
       $('who').textContent = $('who').textContent
         .replace('platform', p.role === 'root' ? 'ROOT' : 'platform admin');
@@ -414,7 +416,7 @@
     SEL = id;
     renderList();
     $('pane').innerHTML = '<div class="empty">Loading…</div>';
-    api('/api/platform/companies/' + id).then(renderPane);
+    return api('/api/platform/companies/' + id).then(renderPane);
   }
 
   function renderPane(d) {
@@ -621,8 +623,52 @@
   function personTick(key, p, on) {
     return '<label style="display:flex;gap:7px;align-items:center;font:400 12px var(--font);padding:3px 0;cursor:pointer">' +
       '<input type="checkbox" data-' + key + '="' + p.id + '"' + (on ? ' checked' : '') + '>' + esc(p.name) +
+      (p.where ? ' <span style="color:var(--dim);font-size:11px">' + esc(p.where) + '</span>' : '') +
       (p.role === 'owner' ? ' <span style="font:500 9px var(--font);letter-spacing:.08em;text-transform:uppercase;color:var(--acc2)">owner</span>' : '') +
       '</label>';
+  }
+
+  /** The group's people as tick rows: who, where they work, and whose setup is copied. */
+  function groupPeople(g, shopId) {
+    return (g.everyone || []).map(function (p) {
+      var here = p.shops.filter(function (s) { return s.id === shopId; })[0];
+      return { id: p.id, name: p.name, here: !!here, fromId: (here || p.shops[0]).id,
+        role: here && g.owners.indexOf(p.id) >= 0 ? 'owner' : '',
+        where: g.shops.length > 1 ? p.shops.map(function (s) { return s.name; }).join(', ') : '' };
+    });
+  }
+  function ticked(el, key, list) {
+    return Array.prototype.filter.call(el.querySelectorAll('[data-' + key + ']'), function (x) { return x.checked; })
+      .map(function (x) {
+        var id = Number(x.dataset[key]);
+        return { userId: id, fromId: list.filter(function (p) { return p.id === id; })[0].fromId };
+      });
+  }
+  /** People at the group's other shops who are not at this one. */
+  function bringHtml(list) {
+    return list.length
+      ? '<div style="font:400 11.5px/1.6 var(--font);color:var(--dim);margin-bottom:6px">Add people from the other locations. ' +
+          'They keep the same sign-in, and their roles and pay setup are copied. Each takes a seat here.</div>' +
+        '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:2px 12px;margin-bottom:10px">' +
+        list.map(function (x) { return personTick('lbp', x, false); }).join('') + '</div>' +
+        '<button class="btn" id="lbGo" style="border:1px solid var(--acc);color:var(--acc);padding:6px 12px">Add the ticked people</button>'
+      : '<div class="sb">Everybody in the group is already here.</div>';
+  }
+  function wireBring(el, c, list) {
+    var go = $('lbGo');
+    if (go) go.addEventListener('click', function () {
+      var people = ticked(el, 'lbp', list);
+      if (!people.length) return;
+      go.disabled = true;
+      api('/api/platform/companies/' + c.id + '/bring', { method: 'POST', body: JSON.stringify({ people: people }) })
+        .then(function (r) {
+          /* After the pane is redrawn, or the seat warning goes with the old one. */
+          return select(c.id).then(function () {
+            var m = $('pmsg'); if (!m) return;
+            m.textContent = 'Added ' + r.added + '.' + (r.seatWarning ? ' ' + r.seatWarning : ''); m.className = 'msg ok';
+          });
+        }).catch(function (e) { go.disabled = false; showErr(e); });
+    });
   }
 
   /* Adding a status for a shop, as support. One shop only; the shop owns it afterwards. */
@@ -756,15 +802,9 @@
       var h = [];
       if (g.isLocation) {
         var parent = g.shops.filter(function (s) { return Number(s.is_parent); })[0];
-        var pp = g.parentPeople || [];
+        var away = groupPeople(g, c.id).filter(function (p) { return !p.here; });
         el.innerHTML = '<div style="font:400 12px var(--font);color:var(--muted);margin-bottom:10px">A location of ' + esc(parent ? parent.name : 'another shop') + '.</div>' +
-          (pp.length
-            ? '<div style="font:400 10.5px var(--font);color:var(--dim);margin-bottom:6px">Add people from ' + esc(parent ? parent.name : 'the parent') +
-                ' \u2014 same sign-in, same roles and pay setup, a seat each here</div>' +
-              '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:2px 12px;margin-bottom:10px">' +
-              pp.map(function (x) { return personTick('lbp', x, x.role === 'owner'); }).join('') + '</div>' +
-              '<button class="btn" id="lbGo" style="border:1px solid var(--acc);color:var(--acc);padding:6px 12px">Add the ticked people</button>'
-            : '<div class="sb">Everybody at the parent is already here.</div>') +
+          bringHtml(away) +
           '<div style="margin-top:12px"><button class="btn" id="lvGo" style="border:1px solid var(--line);color:var(--muted);padding:6px 12px">Remove from the group</button></div>';
         $('lvGo').addEventListener('click', function () {
           if (!confirm('Remove ' + c.name + ' from the group? It keeps its people, files and settings.')) return;
@@ -773,26 +813,17 @@
             .then(function () { return select(c.id); })
             .catch(function (e) { btn.disabled = false; showErr(e); });
         });
-        var go = $('lbGo');
-        if (go) go.addEventListener('click', function () {
-          var ids = Array.prototype.filter.call(el.querySelectorAll('[data-lbp]'), function (x) { return x.checked; })
-            .map(function (x) { return Number(x.dataset.lbp); });
-          if (!ids.length) return;
-          go.disabled = true;
-          api('/api/platform/companies/' + c.id + '/bring', { method: 'POST', body: JSON.stringify({ userIds: ids }) })
-            .then(function (r) {
-              var m = $('pmsg'); m.textContent = 'Added ' + r.added + '.' + (r.seatWarning ? ' ' + r.seatWarning : ''); m.className = 'msg ok';
-              return select(c.id);
-            }).catch(function (e) { go.disabled = false; showErr(e); });
-        });
+        wireBring(el, c, away);
         return;
       }
+      var everyone = groupPeople(g, c.id), away = everyone.filter(function (p) { return !p.here; });
       var locs = g.shops.filter(function (s) { return !Number(s.is_parent); });
       if (locs.length) {
         h.push('<div style="margin-bottom:10px">' + locs.map(function (s) {
           return '<div style="font:400 12px var(--font);padding:4px 0">' + esc(s.name) +
             ' <span class="sb" style="display:inline">\u00b7 ' + esc([s.city, s.plan_code, s.seats_used + ' of ' + s.seats + ' seats'].filter(Boolean).join(' \u00b7 ')) + '</span></div>';
         }).join('') + '</div>');
+        h.push('<div style="margin-bottom:18px;padding-bottom:16px;border-bottom:1px solid var(--whisper)">' + bringHtml(away) + '</div>');
       }
       h.push('<div style="max-width:620px"><div style="font:400 11.5px/1.6 var(--font);color:var(--dim);margin-bottom:10px">' +
         'A new location is its own shop on the Additional location plan. It starts with copies of this shop\u2019s roles and permissions, ' +
@@ -805,7 +836,7 @@
         '<div style="font:400 10.5px var(--font);color:var(--dim);margin:4px 0 6px">People to bring across</div>' +
         '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:2px 12px;margin-bottom:10px">' +
         /* Owners first and ticked: an owner of the parent is nearly always an owner here. */
-        g.people.slice().sort(function (a, b) { return (b.role === 'owner') - (a.role === 'owner'); }).map(function (p) {
+        everyone.slice().sort(function (a, b) { return (b.role === 'owner') - (a.role === 'owner'); }).map(function (p) {
           return personTick('lcp', p, p.role === 'owner');
         }).join('') + '</div>' +
         '<button class="btn" id="lcGo" style="border:1px solid var(--acc);color:var(--acc);padding:6px 12px">Create the location</button></div>');
@@ -827,14 +858,14 @@
           .then(function () { return select(c.id); })
           .catch(function (e) { btn.disabled = false; showErr(e); });
       });
+      wireBring(el, c, away);
       $('lcGo').addEventListener('click', function () {
         var btn = this; btn.disabled = true;
-        var ids = Array.prototype.filter.call(el.querySelectorAll('[data-lcp]'), function (x) { return x.checked; })
-          .map(function (x) { return Number(x.dataset.lcp); });
+        var people = ticked(el, 'lcp', everyone);
         api('/api/platform/companies/' + c.id + '/locations', { method: 'POST', body: JSON.stringify({
           name: $('lcName').value.trim(), slug: $('lcSlug').value.trim().toLowerCase(),
           city: $('lcCity').value.trim(), state: $('lcState').value.trim().toUpperCase(),
-          extraSeatBlocks: Math.max(0, Math.floor(Number($('lcBlocks').value) || 0)), bringUserIds: ids
+          extraSeatBlocks: Math.max(0, Math.floor(Number($('lcBlocks').value) || 0)), people: people
         }) }).then(function (r) {
           var m = $('pmsg'); m.textContent = 'Location created. ' + r.brought + ' people brought across; ' + r.owner + ' is its owner.'; m.className = 'msg ok';
           return api('/api/platform/companies').then(function (d2) { COS = d2.companies; select(c.id); });

@@ -3,7 +3,7 @@
 (function () {
   var C = window.CRM;
   var KINDS = { agent: 'Insurance agent', adjuster: 'Adjuster / carrier', dealer: 'Dealer', past_customer: 'Past customer' };
-  var S = { type: 'all', q: '', sort: 'owed', sel: null, D: null, det: null };
+  var S = { type: 'all', q: '', sort: 'owed', sel: null, open: false, D: null, det: null };
   C.refsState = S;
 
   C.refsToolbar = function () {
@@ -44,15 +44,15 @@
     var kp = [['Referrers', k.referrers, 'var(--text)'], ['Leads sent', k.sent, 'var(--text)'], ['Became ROs', k.won, 'var(--text)'], ['Close rate', k.rate + '%', 'var(--text)']];
     if (D.money) kp.push(['Owed', C.money(k.owedCents), k.owedCents ? 'var(--acc)' : 'var(--dim)'], ['Paid this year', C.money(k.paidCents), 'var(--text)']);
     kp.push(['W-9 needed', k.w9, k.w9 ? 'var(--stopped)' : 'var(--dim)']);
-    var h = '<div style="display:flex;align-items:stretch;flex:none;background:var(--surf);border-bottom:1px solid var(--line)">' + kp.map(function (x) {
+    var h = '<div class="rkpi" style="display:flex;align-items:stretch;flex:none;background:var(--surf);border-bottom:1px solid var(--line)">' + kp.map(function (x) {
       return '<div style="display:flex;flex-direction:column;justify-content:center;padding:10px 18px;border-right:1px solid var(--whisper)"><div style="font:600 8.5px var(--font);letter-spacing:.13em;text-transform:uppercase;color:var(--acc2);margin-bottom:5px;white-space:nowrap">' + x[0] + '</div><div style="font:500 16px/1 var(--font);font-variant-numeric:tabular-nums;color:' + x[2] + '">' + x[1] + '</div></div>';
     }).join('') + '</div>' +
-      '<div style="flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 440px">' +
-      '<div style="overflow-y:auto;min-width:0"><div style="' + GRID + 'position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);font:600 8.5px var(--font);letter-spacing:.13em;text-transform:uppercase;color:var(--dim)">' +
+      '<div class="rsplit" style="flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 440px">' +
+      '<div class="rlist" style="overflow-y:auto;min-width:0"><div class="rrow rhead" style="' + GRID + 'position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);font:600 8.5px var(--font);letter-spacing:.13em;text-transform:uppercase;color:var(--dim)">' +
       '<span style="padding:9px 18px">Referrer</span><span style="padding:9px 8px">Type</span><span style="padding:9px 8px;text-align:right">Sent</span><span style="padding:9px 8px;text-align:right">Won</span><span style="padding:9px 8px;text-align:right">On leads</span><span style="padding:9px 8px;text-align:right">Owed</span><span style="padding:9px 8px;text-align:right">Paid</span><span style="padding:9px 18px 9px 8px;text-align:right">Last</span></div>' +
       (list.length ? list.map(function (r) {
         var on = r.id === S.sel;
-        return '<div data-rsel="' + r.id + '" style="' + GRID + 'align-items:center;border-bottom:1px solid var(--whisper);cursor:pointer;background:' + (on ? 'var(--surf)' : 'transparent') + ';box-shadow:inset 3px 0 0 ' + (on ? 'var(--acc)' : r.w9Warn ? 'var(--stopped)' : 'transparent') + '">' +
+        return '<div class="rrow" data-rsel="' + r.id + '" style="' + GRID + 'align-items:center;border-bottom:1px solid var(--whisper);cursor:pointer;background:' + (on ? 'var(--surf)' : 'transparent') + ';box-shadow:inset 3px 0 0 ' + (on ? 'var(--acc)' : r.w9Warn ? 'var(--stopped)' : 'transparent') + '">' +
           '<div style="padding:9px 18px;display:flex;flex-direction:column;gap:2px;min-width:0"><span style="font:500 12.5px var(--font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + C.esc(r.name) + (r.clientId ? ' <span style="font:600 8px var(--font);letter-spacing:.08em;color:var(--acc2);border:1px solid var(--acc2);border-radius:3px;padding:1px 4px">CLIENT</span>' : '') + '</span><span style="font:400 10.5px var(--font);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + C.esc(r.company || r.phone || '') + '</span></div>' +
           '<span style="padding:0 8px;font:400 11px var(--font);color:var(--muted)">' + C.esc(KINDS[r.kind] || r.kind) + '</span>' +
           '<span style="padding:0 8px;text-align:right;font:500 12px var(--font);font-variant-numeric:tabular-nums">' + r.sent + '</span>' +
@@ -62,9 +62,11 @@
           '<span style="padding:0 8px;text-align:right;font:400 12px var(--font);font-variant-numeric:tabular-nums;color:var(--muted)">' + (r.paidCents == null ? '—' : C.money(r.paidCents)) + '</span>' +
           '<span style="padding:0 18px 0 8px;text-align:right;font:400 11px var(--font);color:var(--dim);white-space:nowrap">' + (r.last ? C.day(r.last) : '—') + '</span></div>';
       }).join('') : '<div style="padding:28px 18px;font:400 12px var(--font);color:var(--dim)">No referrer matches. Referrers are added from a referral lead.</div>') +
-      '</div><div id="rdet" style="border-left:1px solid var(--line);background:var(--surf);overflow-y:auto"></div></div>';
+      '</div><div id="rdet"' + (S.open ? ' class="open"' : '') + ' style="border-left:1px solid var(--line);background:var(--surf);overflow-y:auto"></div></div>';
+    var was = el.querySelector('.rlist'), top = was ? was.scrollTop : 0;
     el.innerHTML = '<div style="flex:1;min-height:0;display:flex;flex-direction:column">' + h + '</div>';
-    C.each(el, '[data-rsel]', function (b) { b.addEventListener('click', function () { S.sel = Number(b.dataset.rsel); paint(el); }); });
+    el.querySelector('.rlist').scrollTop = top;
+    C.each(el, '[data-rsel]', function (b) { b.addEventListener('click', function () { S.sel = Number(b.dataset.rsel); S.open = true; paint(el); }); });
     if (S.sel) detail(el.querySelector('#rdet'), S.sel);
   }
   function detail(box, id) {
@@ -75,7 +77,8 @@
       var lab = 'font:600 8.5px var(--font);letter-spacing:.13em;text-transform:uppercase;color:var(--acc2)';
       var fees = money ? [['Owed', C.money(d.totals.owedCents), d.totals.owedCents ? 'var(--acc)' : 'var(--dim)'], ['Paid this year', C.money(d.totals.paidCents), 'var(--text)'],
         ['Usual fee', f.default_fee_cents != null ? C.money(f.default_fee_cents) : 'None set', 'var(--text)'], ['W-9', f.w9_on_file ? 'On file' : (d.w9Warn ? 'Needed — over $600' : 'Not on file'), f.w9_on_file ? 'var(--done)' : d.w9Warn ? 'var(--stopped)' : 'var(--dim)']] : [];
-      var h = '<div style="padding:18px 20px 16px;display:flex;flex-direction:column;gap:5px;border-bottom:1px solid var(--line)">' +
+      /* On a phone this covers the list; on a desktop the button is not shown. */
+      var h = '<button type="button" class="rback">\u2039 All referrers</button><div style="padding:18px 20px 16px;display:flex;flex-direction:column;gap:5px;border-bottom:1px solid var(--line)">' +
         '<span style="font:500 18px var(--font)">' + C.esc(f.name) + '</span>' +
         '<span style="font:400 12px var(--font);color:var(--muted)">' + C.esc([KINDS[f.kind], f.company].filter(Boolean).join(' · ')) + '</span>' +
         '<div style="display:flex;gap:14px;flex-wrap:wrap;font:400 11.5px var(--font);color:var(--muted);padding-top:4px"><span>' + C.esc(C.phone(f.phone)) + '</span><span>' + C.esc(f.email || '') + '</span>' +
@@ -108,6 +111,7 @@
               (l.payee && f.payee_default && l.payee !== f.payee_default ? '<span>not the usual</span>' : '') + '</div>' : '') + '</div>';
         }).join('') : '<div style="padding:10px 0;font:400 12px var(--font);color:var(--dim)">Nothing sent yet.</div>') + '</div>';
       box.innerHTML = h;
+      box.querySelector('.rback').addEventListener('click', function () { S.open = false; box.classList.remove('open'); });
       C.each(box, '[data-stop]', function (b) { b.addEventListener('click', function (e) { e.stopPropagation(); }); });
       C.each(box, '[data-open]', function (b) { b.addEventListener('click', function () { C.openLead(Number(b.dataset.open)); }); });
       C.each(box, '[data-client]', function (b) { b.addEventListener('click', function () { C.go('clients', { client: Number(b.dataset.client) }); }); });

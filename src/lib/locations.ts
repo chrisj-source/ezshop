@@ -4,6 +4,7 @@ import { provisionCompany } from '../db/provision';
 import { forgetTenant } from '../db/tenant';
 import { audit } from './audit';
 import { activePlans, monthlyCentsOf } from './billing';
+import { ROLE_LABEL } from '../permissions';
 
 /**
  * Locations. A parent shop and the shops under it (QUEUE, "Locations",
@@ -196,9 +197,83 @@ export async function bringPeople(fromId: number, toId: number, userIds: number[
   return ids.length;
 }
 
+/* ------------------------------------------------------------- directory */
+
+export interface DirectoryShop { id: number; name: string; roles: string }
+export interface DirectoryPerson {
+  id: number; name: string; email: string | null; phone: string | null; shops: DirectoryShop[];
+}
+
+/**
+ * Everybody who works at any shop in the group, once each, with where they
+ * work and as what. Master records only; nothing is read from a shop's own
+ * database.
+ */
+export async function directory(groupId: number): Promise<DirectoryPerson[]> {
+  return everyoneAt((await shopsInGroup(groupId)).map(s => ({ id: Number(s.id), name: String(s.name) })));
+}
+
+/** The same shape for any set of shops, in the order given. */
+export async function everyoneAt(shops: Array<{ id: number; name: string }>): Promise<DirectoryPerson[]> {
+  if (!shops.length) return [];
+  const ids = shops.map(s => s.id);
+  const members = await mq<RowDataPacket[]>(`
+    SELECT u.id, u.name, u.email, u.phone, m.company_id, m.role
+      FROM memberships m JOIN users u ON u.id = m.user_id
+     WHERE m.company_id IN (?) AND m.status = 'active' AND u.status = 'active'
+     ORDER BY u.name, u.id`, [ids]);
+  const held = await mq<RowDataPacket[]>(
+    'SELECT user_id, company_id, role_key FROM membership_roles WHERE company_id IN (?)', [ids]).catch(() => []);
+  const label = (k: string) => ROLE_LABEL[k] ?? k.replace(/_/g, ' ');
+
+  const out = new Map<number, DirectoryPerson>();
+  for (const shop of shops) {
+    for (const m of members) {
+      if (Number(m.company_id) !== shop.id) continue;
+      const id = Number(m.id);
+      const keys = held.filter(h => Number(h.user_id) === id && Number(h.company_id) === shop.id).map(h => String(h.role_key));
+      const p: DirectoryPerson = out.get(id) ?? { id, name: String(m.name), email: m.email ?? null, phone: m.phone ?? null, shops: [] };
+      p.shops.push({ id: shop.id, name: shop.name, roles: (keys.length ? keys : [String(m.role)]).map(label).join(', ') });
+      out.set(id, p);
+    }
+  }
+  return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Who to bring, and which shop's roles, trades and pay setup to copy. */
+export interface Bring { userId: number; fromId: number }
+
+export function readBring(v: unknown): Bring[] {
+  return (Array.isArray(v) ? v : [])
+    .map(x => ({ userId: Number(x?.userId), fromId: Number(x?.fromId) }))
+    .filter(x => x.userId > 0 && x.fromId > 0);
+}
+
+/** People from any shops in the group into one of them, in one go. */
+export async function bringFromAnywhere(
+  toId: number, items: Bring[], actor: { id: number; name: string }
+): Promise<number> {
+  const byShop = new Map<number, number[]>();
+  for (const i of items) {
+    if (i.fromId !== toId) byShop.set(i.fromId, [...(byShop.get(i.fromId) ?? []), i.userId]);
+  }
+  let n = 0;
+  for (const [fromId, userIds] of byShop) {
+    const added = await bringPeople(fromId, toId, userIds);
+    if (!added) continue;
+    n += added;
+    const from = await mqOne<RowDataPacket>('SELECT name FROM companies WHERE id = ?', [fromId]);
+    await audit(toId, { user: actor, source: 'group' }, {
+      entity: 'staff', action: 'people_added_from_location', area: 'Access', sensitive: true,
+      label: `${added} ${added === 1 ? 'person' : 'people'} added from ${from?.name ?? 'another location'}`,
+      detail: { fromId, userIds } });
+  }
+  return n;
+}
+
 export interface NewLocation {
   name: string; slug: string; city?: string; state?: string; timezone?: string;
-  extraSeatBlocks?: number; bringUserIds?: number[];
+  extraSeatBlocks?: number; bring?: Bring[];
 }
 
 export async function createLocation(parentId: number, input: NewLocation, actorUserId: number) {
@@ -220,7 +295,7 @@ export async function createLocation(parentId: number, input: NewLocation, actor
   } as never);
   await mexec('UPDATE companies SET group_id = ? WHERE id = ?', [groupId, res.companyId]);
   const copied = await cloneSetup(parentId, res.companyId);
-  const brought = await bringPeople(parentId, res.companyId, (input.bringUserIds ?? []).map(Number));
+  const brought = await bringFromAnywhere(res.companyId, input.bring ?? [], { id: actorUserId, name: 'Easy Shop' });
   return { companyId: res.companyId, groupId, copied, brought, owner: owner.email };
 }
 

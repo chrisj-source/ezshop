@@ -17,6 +17,14 @@
     color:var(--dim); border-bottom:2px solid transparent;
   }
   .atab:hover { color:var(--muted); }
+  /* One row that slides. Wider than the phone, it made the browser zoom the
+     whole page out until it fitted. */
+  @media (max-width:760px) {
+    #tabs { overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
+    #tabs::-webkit-scrollbar { display:none; }
+    .atab { flex:none; white-space:nowrap; }
+    .dirbar > .btn { flex:1 1 100%; min-height:46px; }
+  }
   .atab.sel { color:var(--text); border-bottom-color:var(--acc); }
   .abarline { height:1px; background:var(--line); flex:none; }
 
@@ -160,6 +168,24 @@
     padding:4px 10px; font:400 11.5px var(--font); color:var(--muted); background:transparent;
     border:1px solid var(--line); border-radius:99px; cursor:pointer; min-height:28px;
   }
+  /* The company directory. */
+  .dirbar { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; margin-top:12px; }
+  .dirbar > input { flex:1 1 220px; min-width:0; }
+  .dirbar label { display:flex; flex-direction:column; gap:4px; flex:1 1 220px; min-width:0; }
+  .dirbar select { width:100%; }
+  .dirrow { border-top:1px solid var(--whisper); padding:0 16px; }
+  .dirrow.on { background:var(--whisper); }
+  .dirrow label { display:flex; gap:12px; align-items:flex-start; padding:12px 0; cursor:pointer; }
+  .dirrow input[type=checkbox] { flex:none; width:18px; height:18px; margin:1px 0 0; }
+  .dirrow label > span { min-width:0; }
+  .dirrow b { display:block; font:500 13px var(--font); }
+  .dirrow i { font:400 11px var(--font); color:var(--done); margin-left:6px; }
+  .dirrow small { display:block; margin-top:2px; font:400 11.5px var(--font); color:var(--dim); overflow-wrap:anywhere; }
+  .dirrow em { display:flex; flex-wrap:wrap; gap:5px; margin-top:7px; font-style:normal; }
+  .dirrow em span { font:500 11px var(--font); border:1px solid var(--line); border-radius:3px; padding:3px 7px; }
+  .dirrow u { font-weight:400; color:var(--dim); text-decoration:none; margin-left:3px; }
+  .dirfrom { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:0 0 12px 30px; }
+  .dirfrom select { max-width:100%; }
   .pfilter.on { background:var(--acc); border-color:var(--acc); color:var(--bg); font-weight:500; }
 
   /* The person sheet: one person, three tabs, everything editable in one place. */
@@ -226,6 +252,13 @@
   @media (max-width:820px) {
     .three { grid-template-columns:1fr; }
     .rail { display:none; }
+  }
+  /* The fixed columns add up to more than a phone, which left none for the
+     name of the status. Owner and ages go; the name, kind and switch stay. */
+  @media (max-width:760px) {
+    .srow, .shead { grid-template-columns:3px minmax(0,1fr) 86px 64px; }
+    .srow > :nth-child(5), .srow > :nth-child(6), .shead > :nth-child(5), .shead > :nth-child(6) { display:none; }
+    .srow { height:auto; min-height:52px; }
   }
 </style>
 </head>
@@ -428,11 +461,15 @@
       api('/api/admin/roles'),
       /* Pay, so it is allowed to fail — an admin who is not the owner or
          accounting simply gets the page without rates. */
-      api('/api/staff/rates').catch(function () { return null; })
+      api('/api/staff/rates').catch(function () { return null; }),
+      api('/api/locations').catch(function () { return null; })
     ]);
   }).then(function (r) {
     if (!r) return;
     CFG = r[0]; PEOPLE = r[1]; GROUPS = r[2]; ROLES = r[3].roles; RATES = r[4];
+    /* Only a shop with other locations has a directory. */
+    if (r[5] && r[5].group) TABS.splice(4, 0, { k: 'directory', t: 'Company directory' });
+    else if (TAB === 'directory') TAB = 'people';
     renderTabs();
     render();
   }).catch(function (e) { if (e.message !== 'signed out') console.error(e); });
@@ -460,7 +497,7 @@
   function render() {
     ({
       statuses: renderStatuses, lanes: renderLanes, notify: renderNotify,
-      people: renderPeople, vendors: renderVendors,
+      people: renderPeople, vendors: renderVendors, directory: renderDirectory,
       settings: renderSettings, storage: renderStorage, webform: renderWebForm,
       texts: renderTexts
     }[TAB])();
@@ -2499,13 +2536,8 @@
               (p.granted ? ' checked' : '') + '>' + esc(p.name) + '</label>';
           }).join('') + '</div>');
       }
-      var others = d.shops.filter(function (s) { return s.id !== ME.company.id; });
-      if (others.length) {
-        h.push('<div class="dlbl" style="margin:14px 0 4px">Add people from another location</div>' +
-          '<div class="row" style="gap:8px;align-items:center;margin-bottom:8px"><select id="bringFrom">' +
-          others.map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + '</option>'; }).join('') +
-          '</select><button class="btn btn-ghost" id="bringLoad">Show people</button></div><div id="bringList"></div>');
-      }
+      h.push('<div style="margin-top:14px"><button class="btn btn-ghost" id="toDir">Open the company directory</button>' +
+        '<div class="sub" style="margin-top:6px">See everybody at every location, and add people from one to another.</div></div>');
       h.push('</div></div>');
       el.innerHTML = h.join('');
 
@@ -2515,29 +2547,106 @@
         api('/api/locations/grants', { method: 'PUT', body: JSON.stringify({ userId: Number(c.dataset.grant), on: c.checked }) })
           .then(function () { say('Saved.', 'ok'); }).catch(function (er) { c.checked = !c.checked; say(er.message); });
       });
-      var bl = $('bringLoad');
-      if (bl) bl.addEventListener('click', function () {
-        var from = Number($('bringFrom').value);
-        api('/api/locations/people?from=' + from).then(function (p) {
-          if (!p.people.length) { $('bringList').innerHTML = '<div class="sub">Everybody there is already here.</div>'; return; }
-          $('bringList').innerHTML = '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:4px 16px">' +
-            p.people.map(function (x) {
-              return '<label style="display:flex;gap:8px;align-items:center;cursor:pointer;padding:4px 0"><input type="checkbox" data-bring="' + x.id + '">' +
-                esc(x.name) + ' <span class="sub" style="text-transform:none;letter-spacing:0">' + esc(String(x.role).replace(/_/g, ' ')) + '</span></label>';
-            }).join('') + '</div>' +
-            '<div class="sub" style="margin:6px 0">They keep one sign-in, get the same roles and pay setup here, and take a seat at this shop.</div>' +
-            '<button class="btn" id="bringGo">Add the ticked people</button>';
-          $('bringGo').addEventListener('click', function () {
-            var ids = Array.prototype.filter.call($('bringList').querySelectorAll('[data-bring]'), function (c) { return c.checked; })
-              .map(function (c) { return Number(c.dataset.bring); });
-            if (!ids.length) return;
-            api('/api/locations/bring', { method: 'POST', body: JSON.stringify({ fromId: from, userIds: ids }) })
-              .then(function (r) { say('Added ' + r.added + '.' + (r.seatWarning ? ' ' + r.seatWarning : ''), 'ok'); return reloadPeople(); })
-              .then(drawLocations).catch(function (e) { say(e.message); });
-          });
-        }).catch(function (e) { say(e.message); });
-      });
+      $('toDir').addEventListener('click', function () { TAB = 'directory'; RAIL = null; renderTabs(); render(); });
     }).catch(function () { el.innerHTML = ''; });
+  }
+
+  /* ============================================= company directory */
+
+  var DIR = null, DQ = '', DTO = null, DTICK = {};
+
+  function renderDirectory() {
+    detail('Company directory', '<div style="font:400 11.5px/1.6 var(--font);color:var(--muted);padding:12px 0">' +
+      'Everybody at every location, once each.<br><br>To add people to a location, choose it under <b>Add to</b>, ' +
+      'tick them and press Add. They keep one sign-in. Their roles, trades and pay setup are copied and can be changed ' +
+      'there afterwards. Each person takes a seat at that location.<br><br>You can add people to any location where ' +
+      'you are an admin.</div>');
+    if (DIR) return drawDirectory();
+    $('mid').innerHTML = '<div class="empty">Loading\u2026</div>';
+    api('/api/locations/directory').then(function (d) {
+      DIR = d;
+      if (DTO === null || d.targets.indexOf(DTO) < 0) {
+        DTO = d.targets.indexOf(ME.company.id) >= 0 ? ME.company.id : d.targets[0];
+      }
+      if (TAB === 'directory') drawDirectory();
+    }).catch(function (e) { $('mid').innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; });
+  }
+
+  function dirAt(p, id) { return p.shops.some(function (s) { return s.id === id; }); }
+
+  function drawDirectory() {
+    rail('Locations', DIR.shops.map(function (s) {
+      return { k: String(s.id), t: s.name, c: DIR.people.filter(function (p) { return dirAt(p, s.id); }).length };
+    }));
+    $('mid').innerHTML = '<div class="pad" style="padding-bottom:12px">' +
+      '<div class="row" style="gap:11px;align-items:center;flex-wrap:wrap">' +
+        '<div class="dlbl" style="margin:0">Company directory</div>' +
+        '<span class="sub">' + DIR.people.length + ' people at ' + DIR.shops.length + ' locations</span></div>' +
+      '<div class="dirbar">' +
+        '<input class="dinput" id="dirQ" aria-label="Search the directory" placeholder="Search name, email, phone or role" value="' + esc(DQ) + '">' +
+        '<label><span class="sub">Add to</span><select class="dinput" id="dirTo">' +
+          DIR.targets.map(function (id) {
+            var s = DIR.shops.filter(function (x) { return x.id === id; })[0];
+            return '<option value="' + id + '"' + (id === DTO ? ' selected' : '') + '>' + esc(s.name) +
+              ' (' + s.seatsUsed + ' of ' + s.seats + ' seats used)</option>';
+          }).join('') + '</select></label>' +
+        '<button class="btn btn-solid" id="dirGo"></button></div>' +
+      '<div class="msg" id="dMsg"></div></div><div id="dirList"></div>';
+    $('dirQ').addEventListener('input', function () { DQ = this.value; drawDirList(); });
+    $('dirTo').addEventListener('change', function () { DTO = Number(this.value); DTICK = {}; drawDirList(); });
+    $('dirGo').addEventListener('click', addFromDirectory);
+    drawDirList();
+  }
+
+  function drawDirList() {
+    var q = DQ.trim().toLowerCase(), digits = q.replace(/\D/g, '');
+    var list = DIR.people.filter(function (p) {
+      if (RAIL && !dirAt(p, Number(RAIL))) return false;
+      if (!q) return true;
+      var text = [p.name, p.email].concat(p.shops.map(function (s) { return s.name + ' ' + s.roles; })).join(' ').toLowerCase();
+      return text.indexOf(q) >= 0 || (digits.length > 2 && String(p.phone || '').replace(/\D/g, '').indexOf(digits) >= 0);
+    });
+    $('dirList').innerHTML = list.length ? list.map(function (p) {
+      var there = dirAt(p, DTO), on = !!DTICK[p.id];
+      return '<div class="dirrow' + (on ? ' on' : '') + '"><label>' +
+        '<input type="checkbox" data-dir="' + p.id + '"' + (on ? ' checked' : '') + (there ? ' disabled' : '') + '>' +
+        '<span><b>' + esc(p.name) + (there ? ' <i>Already there</i>' : '') + '</b>' +
+        '<small>' + esc([p.email || 'Signs in with a code', p.phone].filter(Boolean).join(' \u00b7 ')) + '</small>' +
+        '<em>' + p.shops.map(function (s) { return '<span>' + esc(s.name) + ' <u>' + esc(s.roles) + '</u></span>'; }).join('') + '</em></span></label>' +
+        (on && p.shops.length > 1 ? '<div class="dirfrom"><span class="sub">Copy roles and pay from</span><select class="dinput" data-dirfrom="' + p.id + '">' +
+          p.shops.map(function (s) {
+            return '<option value="' + s.id + '"' + (DTICK[p.id] === s.id ? ' selected' : '') + '>' + esc(s.name + ' (' + s.roles + ')') + '</option>';
+          }).join('') + '</select></div>' : '') + '</div>';
+    }).join('') : '<div class="empty">Nobody matches that.</div>';
+    Array.prototype.forEach.call($('dirList').querySelectorAll('[data-dir]'), function (c) {
+      c.addEventListener('change', function () {
+        var id = Number(c.dataset.dir), p = DIR.people.filter(function (x) { return x.id === id; })[0];
+        if (c.checked) DTICK[id] = p.shops[0].id; else delete DTICK[id];
+        drawDirList();
+        var again = $('dirList').querySelector('[data-dir="' + id + '"]'); if (again) again.focus();
+      });
+    });
+    Array.prototype.forEach.call($('dirList').querySelectorAll('[data-dirfrom]'), function (s) {
+      s.addEventListener('change', function () { DTICK[Number(s.dataset.dirfrom)] = Number(s.value); });
+    });
+    var n = Object.keys(DTICK).length;
+    $('dirGo').textContent = n ? 'Add ' + n + (n === 1 ? ' person' : ' people') : 'Add';
+    $('dirGo').disabled = !n;
+  }
+
+  function addFromDirectory() {
+    var people = Object.keys(DTICK).map(function (id) { return { userId: Number(id), fromId: DTICK[id] }; });
+    var name = DIR.shops.filter(function (s) { return s.id === DTO; })[0].name;
+    $('dirGo').disabled = true;
+    api('/api/locations/bring', { method: 'POST', body: JSON.stringify({ toId: DTO, people: people }) }).then(function (r) {
+      DTICK = {};
+      return Promise.all([api('/api/locations/directory'), api('/api/config/people')]).then(function (x) {
+        DIR = x[0]; PEOPLE = x[1];
+        if (TAB !== 'directory') return;
+        drawDirectory();
+        say('Added ' + r.added + ' to ' + name + '.' + (r.seatWarning ? ' ' + r.seatWarning : ''), 'ok');
+      });
+    }).catch(function (e) { $('dirGo').disabled = false; say(e.message, 'err'); });
   }
 
   /* ================================================= text updates */
