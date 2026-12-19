@@ -7,6 +7,7 @@ import { reconcile } from '../lib/pay';
 import { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { mq } from '../db/master';
 import { tq, texec, tqOne, withTenantTx } from '../db/tenant';
+import { consentToFile, releaseFromFile } from '../lib/consent';
 import { requireCompany, requireFeature } from '../middleware/context';
 import { notify } from '../notify';
 import { daysBetweenSql, shopToday, tzOffset, wallClock } from '../lib/shoptime';
@@ -991,6 +992,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       wantRo
         ? [ctx.user.id, ctx.user.name, note, wantRo, ctx.user.id, id]
         : [ctx.user.id, ctx.user.name, note, id]);
+    if (wantRo) await consentToFile(cid, id, wantRo);
 
     const body = (file
       ? `Marked won by hand and linked to RO ${file.ro_number}, which was already open.`
@@ -1061,6 +1063,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       UPDATE leads
       SET ro_id = ?, ro_link_kind = 'linked', ro_linked_at = NOW(), ro_linked_by = ?
       WHERE id = ?`, [roId, ctx.user.id, id]);
+    await consentToFile(cid, id, roId);
 
     if (rename) {
       await texec(cid, 'UPDATE clients SET name = ? WHERE id = ?', [rename.to, rename.clientId]);
@@ -1124,6 +1127,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     await texec(cid,
       `UPDATE leads SET ro_id = NULL, ro_link_kind = NULL, ro_linked_at = NULL, ro_linked_by = NULL
        WHERE id = ?`, [id]);
+    await releaseFromFile(cid, id, lead.ro_id);
     await texec(cid,
       `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name)
        VALUES (?, 'auto', ?, ?, ?)`,
@@ -1205,6 +1209,8 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
            `Quoted ${q} on lead ${lead.lead_number}. Not an approval figure — the approval is whatever the file is written for.`,
            ctx.user.id, ctx.user.name]);
       }
+
+      await consentToFile(cid, id, r.insertId, c);
 
       await c.query(
         `UPDATE leads SET state = 'won', ro_id = ?, settled_at = NOW(),

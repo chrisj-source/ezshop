@@ -13,6 +13,16 @@
   #crmBody { flex:1; min-height:0; display:flex; flex-direction:column; }
   #crmBody input:focus, #crmBar input:focus, #crmModal input:focus, #crmModal select:focus, #crmModal textarea:focus { outline:2px solid var(--acc); outline-offset:1px; }
   a { color:var(--acc2); } a:hover { color:var(--acc); }
+  /* A phone shows one lane at a time and swipes between them. Side by side they
+     were 60px each, too narrow for a name. */
+  @media (max-width:760px) {
+    #pipeGrid {
+      grid-template-columns:none !important; grid-template-rows:minmax(0,1fr);
+      grid-auto-flow:column; grid-auto-columns:82vw;
+      overflow-x:auto; scroll-snap-type:x proximity; -webkit-overflow-scrolling:touch;
+    }
+    #pipeGrid > div { scroll-snap-align:start; }
+  }
 </style>
 </head>
 <body>
@@ -27,7 +37,7 @@
 <div id="crmModal"></div>
 <div id="crmToast"></div>
 <script src="/shell.js?v=10"></script>
-<script src="/crm.js?v=1"></script>
+<script src="/crm.js?v=2"></script>
 <script src="/crm-tasks.js?v=1"></script>
 <script src="/crm-refs.js?v=1"></script>
 <script src="/crm-clients.js?v=1"></script>

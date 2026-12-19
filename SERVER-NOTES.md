@@ -1,3 +1,68 @@
+# a0.8.12 — switch shop from the header — 19 Dec 2026
+
+The only way to another shop was the list on Account: three taps and a scroll
+on a phone, on a page that could not scroll to its end.
+
+- **The shop's name in the header opens the list**, on every signed-in screen
+  that uses the shell, at every width. Also *More, Switch shop* on a phone.
+  Somebody with one shop sees the plain name.
+- Sales, check-in, schedule, parts and leads stay on the same screen after a
+  switch when the new shop has that feature; everything else goes to the board.
+- `Shell.unsaved` lets a page say it holds something half written, and the
+  switch asks first. Sales and check-in set it.
+
+Files: `web/shell.js`, `web/shell.css`, `web/sales.html`, `web/checkin.html`.
+Web files only.
+
+# a0.8.11 — buttons under the phone menu — 19 Dec 2026
+
+On an iPhone the button at the foot of each sales step sat under the tab bar and
+could not be scrolled to.
+
+- **Sales**: the document scrolls, as check-in already did, and the buttons are
+  in the flow. *Write one / Mine* were pinned under the menu as well, because
+  the page reused the shell's `.tabbar` class; they are `.saletabs` now. The
+  photo step has one large button with a camera on it.
+- **Account**: same fix. The email switch was under the menu.
+- **An open file on a phone** is one scroll instead of two stacked panes, and
+  ends above the menu. *Void* was under it.
+- **Every `.drawer`** has room at the foot for the menu (`shell.css`).
+- **Leads board on a phone**: one lane at a time, swiped. They were 60px each.
+
+Found by trying every visible button, link and field at 375 x 600 with a 34px
+bottom inset. Files: `web/sales.html`, `web/account.html`, `web/board.html`,
+`web/crm.html`, `web/crm.js`, `web/checkin.html`, `web/shell.css`. Web files
+only; no build needed for these.
+
+**Still open**: *Web requests* and *Referrers* on the Leads screen are laid out
+for a desktop and do not fit a phone.
+
+# a0.8.10 — text message updates in the sales app — 19 Dec 2026
+
+Numbered after a0.8.9, which code from October already uses. The entries below
+marked a0.8.3 to a0.8.6 are also from 19 Dec.
+
+**The toggle sits under the phone number on the first step**, shown once the
+shop has saved its consent wording (Admin, Web form). The rep states that the
+customer agreed. On writes one transactional `consents` row with the shop's
+wording copied in, `source = 'sales_app'`; off writes nothing.
+
+- **Tenant 049 adds `consents.lead_id`.** Consent given on a lead covers no file
+  until the lead converts or is linked, then covers that file only
+  (`consentToFile`). Unlinking takes it off. Without this it would have covered
+  every file that number was ever on.
+- A number that replied STOP is saved on the lead with no consent, and the rep
+  and the lead history are both told why.
+- A phone that is not ten digits is refused while the toggle is on.
+- *Write another* clears the toggle and the address.
+
+Files: `049_consent_lead.sql`, `db/tenant.sql`, `src/lib/consent.ts`,
+`src/routes/sales.ts`, `src/routes/leads.ts`, `web/sales.html`.
+Deploy: build, **migrate**, restart.
+
+**Still open**: the same toggle at check-in and on a new RO off the board. The
+drawer's toggle accepts unapproved draft wording; the sales app does not.
+
 # a0.8.6 — sharp and @fastify/static upgraded — 19 Dec 2026
 
 `npm audit` is clean: sharp 0.33 to 0.35 (flaws in reading uploaded images),

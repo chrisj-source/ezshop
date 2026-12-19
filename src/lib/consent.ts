@@ -130,6 +130,8 @@ export interface RecordConsent {
   submission?: unknown;
   funnelRequestId?: number | null;
   roId?: number | null;
+  /** The lead it was given on, before there is a file. See `consentToFile`. */
+  leadId?: number | null;
   appointmentId?: number | null;
 }
 
@@ -150,8 +152,8 @@ export async function recordConsent(
   const sql = `
     INSERT INTO consents
       (kind, channel, destination, granted, source, wording_shown, boxes_ticked,
-       page_url, submit_ip, user_agent, submission, funnel_request_id, ro_id, appointment_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+       page_url, submit_ip, user_agent, submission, funnel_request_id, ro_id, lead_id, appointment_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
   const vals = [
     c.kind, c.channel, dest, c.granted ? 1 : 0, c.source ?? 'web_form',
     /* Copied, never referenced. The shop will reword this over the years and a
@@ -163,7 +165,7 @@ export async function recordConsent(
     c.ip ?? null,
     (c.userAgent ?? '').slice(0, 255) || null,
     c.submission ? JSON.stringify(c.submission).slice(0, 8000) : null,
-    c.funnelRequestId ?? null, c.roId ?? null, c.appointmentId ?? null
+    c.funnelRequestId ?? null, c.roId ?? null, c.leadId ?? null, c.appointmentId ?? null
   ];
 
   if (conn) {
@@ -172,6 +174,20 @@ export async function recordConsent(
   }
   const r = await texec(companyId, sql, vals).catch(() => null);
   return r ? r.insertId : null;
+}
+
+/**
+ * A lead became a file, so consent given on the lead now covers that file.
+ * Called on a conversion and on a link; `releaseFromFile` undoes a link.
+ */
+export async function consentToFile(companyId: number, leadId: number, roId: number, conn?: PoolConnection): Promise<void> {
+  const sql = 'UPDATE consents SET ro_id = ? WHERE lead_id = ? AND ro_id IS NULL';
+  if (conn) await conn.query(sql, [roId, leadId]);
+  else await texec(companyId, sql, [roId, leadId]);
+}
+
+export async function releaseFromFile(companyId: number, leadId: number, roId: number): Promise<void> {
+  await texec(companyId, 'UPDATE consents SET ro_id = NULL WHERE lead_id = ? AND ro_id = ?', [leadId, roId]);
 }
 
 /* ----------------------------------------------------------------- the gate */
@@ -210,7 +226,7 @@ export async function mayContact(
   }
 
   const rows = await tq<RowDataPacket[]>(companyId, `
-    SELECT kind, granted, ro_id, revoked_at, revoked_reason, created_at
+    SELECT kind, granted, ro_id, lead_id, revoked_at, revoked_reason, created_at
       FROM consents
      WHERE channel = ? AND destination = ?
      ORDER BY created_at DESC`, [channel, dest]).catch(() => [] as RowDataPacket[]);
@@ -244,7 +260,8 @@ export async function mayContact(
    */
   const trans = live.find(r =>
     r.kind === 'transactional' && Number(r.granted) === 1 &&
-    (!r.ro_id || !roId || Number(r.ro_id) === Number(roId)));
+    /* Given on a lead that is not on a file yet: it covers no file. */
+    (!roId || (r.ro_id ? Number(r.ro_id) === Number(roId) : !r.lead_id)));
 
   if (!trans) {
     return {

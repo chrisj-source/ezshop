@@ -128,7 +128,7 @@ reports, billing, the web form and the vendor list.
 - What a location keeps when it leaves a group: everything — it already has its
   own copies. Only the vendor link is cut.
 
-## Text message updates toggle — decided 18 Sep 2026, TO DO
+## Text message updates toggle — decided 18 Sep 2026, PARTLY BUILT (sales app and drawer done)
 
 Settles the consent question left open by the TCPA entry below, and closes it
 rather than widening it.
@@ -746,7 +746,8 @@ customer-facing email, so those ship together.
 STOP/START webhook, the send gate. a0.8.0: status update texts (Admin › Text
 updates), the drawer's Customer communication thread, replies matched to the
 file and notified. Mockup: `Customer Texts.dc.html`. Still open: the text
-updates toggle at check-in and in the sales app (it is on the file drawer now).
+updates toggle at check-in and on a new RO (it is on the file drawer and, since
+a0.8.10, in the sales app).
 
 **Before it can go live** Twilio wants published consent language: how a number is
 collected, what messages it will receive, STOP/HELP handling, and a privacy and

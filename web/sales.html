@@ -9,7 +9,11 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/shell.css?v=9">
 <style>
-  body { overflow:auto; }
+  /* The document scrolls, not an inner pane, for the reason written out in
+     checkin.html: a one-viewport body leaves the button at the foot of a step
+     under the tab bar, and on an iPhone there is no scrolling to it. */
+  html, body { height:auto; min-height:100%; }
+  body { display:block; overflow:visible; }
   .phone { max-width:520px; margin:0 auto; width:100%; }
   .step { padding:18px 16px 0; }
   .steptitle { font:500 17px var(--font); }
@@ -25,20 +29,27 @@
   .crumb.done { background:var(--acc); }
   .fields { display:grid; gap:13px; margin-top:16px; }
   .fields.two { grid-template-columns:1fr 1fr; }
-  .fields input, .fields select { width:100%; padding:11px 12px; font-size:14px; min-height:46px; }
+  .fields input, .fields select { width:100%; padding:11px 12px; font-size:16px; min-height:46px; }
+  .fields textarea { width:100%; font-size:16px; }
   .shots { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:14px; }
   .thumb { position:relative; aspect-ratio:1; border-radius:5px; overflow:hidden; background:var(--surf); }
   .thumb img { width:100%; height:100%; object-fit:cover; }
   .thumb button {
-    position:absolute; top:3px; right:3px; width:24px; height:24px; border-radius:50%;
-    background:rgba(11,16,25,.8); border:none; color:#fff; font-size:14px; line-height:1;
+    position:absolute; top:4px; right:4px; width:30px; height:30px; min-height:0; padding:0; border-radius:50%;
+    background:rgba(11,16,25,.8); border:none; color:#fff; font-size:17px; line-height:1;
   }
   .addshot {
-    position:relative; cursor:pointer; min-height:88px; -webkit-tap-highlight-color:transparent; touch-action:manipulation;
-    aspect-ratio:1; border:1px dashed var(--line); border-radius:5px; background:transparent;
-    color:var(--dim); font:400 11px var(--font); display:grid; place-items:center; text-align:center;
+    position:relative; cursor:pointer; touch-action:manipulation; margin-top:16px; min-height:150px;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px;
+    border:1px solid var(--line); border-radius:8px; background:var(--surf);
+    color:var(--text); font:500 15px var(--font); text-align:center;
   }
-  .addshot:hover { border-color:var(--acc); color:var(--acc); }
+  .addshot svg { width:34px; height:34px; color:var(--acc); }
+  .addshot small { font:400 12px var(--font); color:var(--dim); }
+  /* Once there is one, the photos are the thing to look at. */
+  .addshot.more { flex-direction:row; min-height:52px; margin-top:12px; font-size:14px; }
+  .addshot.more svg { width:20px; height:20px; }
+  .addshot:active, .addshot:focus-within { border-color:var(--acc); }
   .dayrow { display:grid; gap:8px; margin-top:14px; }
   .daybtn {
     display:flex; align-items:center; gap:12px; background:transparent; text-align:left;
@@ -56,10 +67,11 @@
     display:flex; gap:12px; align-items:flex-start;
   }
   .footbar {
-    position:sticky; bottom:0; background:var(--bg); border-top:1px solid var(--line);
-    padding:12px 16px calc(12px + var(--safe-b)); display:flex; gap:10px; margin-top:22px;
+    /* In the flow, so it can always be scrolled clear of the tab bar and the
+       keyboard. The body's own padding leaves room for the tab bar. */
+    padding:12px 16px 20px; display:flex; gap:10px; margin-top:14px;
   }
-  .footbar .btn { flex:1; min-height:48px; font-size:13px; }
+  .footbar .btn { flex:1; min-height:50px; font-size:15px; }
   .finished { padding:56px 20px; text-align:center; }
   .finishednum { font:600 24px var(--font); font-variant-numeric:tabular-nums; margin:10px 0 6px; }
   .hint { font:400 11px var(--font); color:var(--dim); margin-top:6px; line-height:1.5; }
@@ -69,12 +81,14 @@
   }
   .state { font:500 9px var(--font); letter-spacing:.07em; text-transform:uppercase;
            padding:3px 7px; border-radius:3px; white-space:nowrap; }
-  .tabbar { display:flex; gap:2px; padding:12px 16px 0; }
-  .tabbar button {
+  /* Not `.tabbar`: that is the shell's menu, and sharing the name pinned these
+     to the bottom of the phone underneath it. */
+  .saletabs { display:flex; gap:2px; padding:12px 16px 0; }
+  .saletabs button {
     flex:1; font:500 12px var(--font); color:var(--dim); background:transparent;
     border:1px solid var(--line); border-radius:4px; padding:10px; min-height:44px;
   }
-  .tabbar button.sel { color:var(--acc); border-color:var(--acc); background:rgba(217,164,65,.09); }
+  .saletabs button.sel { color:var(--acc); border-color:var(--acc); background:rgba(217,164,65,.09); }
 
   /* This is a phone screen. It was drawn as one, the tab bar is thumb-height and
      sits at the bottom, and the photo steps expect a camera — so on a desktop
@@ -123,7 +137,7 @@
 </div>
 
 <div class="phone">
-  <div class="tabbar">
+  <div class="saletabs">
     <button id="tabNew" class="sel">Write one</button>
     <button id="tabMine">Mine</button>
   </div>
@@ -140,11 +154,20 @@
   var D = {
     firstName: '', lastName: '', phone: '', email: '',
     address: '', city: '', addrState: '', zip: '',
-    vehicleText: '', note: '', dropDay: '', selfDeliver: false
+    vehicleText: '', note: '', dropDay: '', selfDeliver: false, textUpdates: false
   };
   /* The shop's rules, read from the capacity call. Defaults match the server's:
      both required until somebody turns them off. */
   var RULES = { address: true, drop: true };
+
+  /* Asked by the shell before it switches shops. */
+  Shell.unsaved = function () {
+    if (VIEW !== 'new' || document.getElementById('again')) return false;
+    collect();
+    return !!(SHOTS.length || D.dropDay || D.selfDeliver ||
+      ['firstName', 'lastName', 'phone', 'email', 'address', 'city', 'zip', 'vehicleText', 'note']
+        .some(function (k) { return (D[k] || '').trim(); }));
+  };
 
   var STEPS = ['Who', 'Contract', 'Drop off', 'Done'];
 
@@ -193,6 +216,7 @@
         f('firstName', 'First name') + f('lastName', 'Last name') +
         '</div><div class="fields">' +
         f('phone', 'Phone', 'tel') +
+        textsField() +
         f('email', 'Email', 'email') +
         f('address', 'Street address' + (RULES.address ? ' *' : '')) +
         '</div><div class="fields two">' +
@@ -205,28 +229,33 @@
         '<div class="fields"><div><label class="fl" for="note">What is wrong with it</label>' +
         '<textarea id="note" placeholder="Hail on the hood, roof and both quarters">' +
         esc(D.note) + '</textarea></div></div>' +
-        '</div>' + foot(null, 'Contract photo');
+        '</div>' + foot(null, 'Next: contract photo');
     }
 
     if (STEP === 1) {
       h += '<div class="step"><div class="steptitle">Photograph the contract</div>' +
         '<div class="stepnote">The signed authorization. It files against the lead and follows the ' +
         'car onto its repair order.</div>' +
-        '<div class="shots">' +
+        (SHOTS.length ? '<div class="shots">' : '') +
         SHOTS.map(function (s, i) {
           return '<div class="thumb"><img src="' + s.url + '" alt="">' +
             '<button data-rm="' + i + '" aria-label="Remove">&times;</button></div>';
-        }).join('') +
+        }).join('') + (SHOTS.length ? '</div>' : '') +
         /* A label wrapping the input, not a button that clicks a hidden one: iOS
            Safari and some Android browsers ignore a scripted click on a
            display:none file input, and capture + multiple together stop some
            phones opening anything. The phone offers camera or library itself. */
-        '<label class="addshot" id="addShot">Add<br>photo' +
+        '<label class="addshot' + (SHOTS.length ? ' more' : '') + '" id="addShot">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" ' +
+        'stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l1.6-2.5h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"></path>' +
+        '<circle cx="12" cy="13" r="3.6"></circle></svg>' +
+        (SHOTS.length ? 'Add another photo'
+          : '<span>Take a photo of the contract</span><small>or choose one already on your phone</small>') +
         '<input type="file" id="shotInput" accept="image/*" multiple ' +
-        'style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none"></label></div>' +
+        'style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none"></label>' +
         '<div class="hint">' + SHOTS.length + ' photo' + (SHOTS.length === 1 ? '' : 's') +
         ' attached. Photos are shrunk on the phone before they upload.</div>' +
-        '</div>' + foot('Back', 'Drop off');
+        '</div>' + foot('Back', 'Next: drop-off');
     }
 
     if (STEP === 2) {
@@ -270,6 +299,22 @@
     return '<div><label class="fl" for="' + key + '">' + esc(label) + '</label>' +
       '<input id="' + key + '" type="' + (type || 'text') + '" value="' + esc(D[key]) + '"></div>';
   }
+  /** The rep states the customer agreed. The wording is the shop's, from the server. */
+  function textsField() {
+    var t = CAP.texts || {};
+    if (!t.ready) {
+      return t.smsOn
+        ? '<div class="hint">Text updates cannot be turned on until the shop saves its consent wording in Admin, under Web form.</div>'
+        : '';
+    }
+    return '<label class="selfdrive" for="textUpdates" style="cursor:pointer;margin-top:0">' +
+      '<input type="checkbox" id="textUpdates"' + (D.textUpdates ? ' checked' : '') +
+      ' style="flex:none;width:20px;height:20px;min-height:0;padding:0;margin-top:1px">' +
+      '<span><span style="display:block;font:500 12.5px var(--font)">Text message updates</span>' +
+      '<span class="hint" style="display:block;margin-top:3px">Turning this on states that the customer agreed to receive ' +
+      'text messages about this repair. Read them this:</span>' +
+      '<span class="hint" style="display:block;margin-top:5px;color:var(--muted)">' + esc(t.wording) + '</span></span></label>';
+  }
   function foot(back, next) {
     return '<div class="footbar">' +
       (back ? '<button class="btn btn-ghost" data-back="1">' + esc(back) + '</button>' : '') +
@@ -280,6 +325,9 @@
   function whoMissing() {
     if (!D.firstName.trim() && !D.lastName.trim()) return 'A name is needed.';
     if (!D.phone.trim()) return 'A phone number is needed.';
+    if (D.textUpdates && D.phone.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '').length !== 10) {
+      return 'Text updates need a ten-digit phone number.';
+    }
     if (RULES.address && !D.address.trim()) return 'The street address is needed.';
     if (RULES.address && !D.city.trim()) return 'The city is needed.';
     if (RULES.address && !D.zip.trim()) return 'The ZIP is needed.';
@@ -295,6 +343,8 @@
     });
     var self = $('selfDeliver');
     if (self) D.selfDeliver = self.checked;
+    var tu = $('textUpdates');
+    if (tu) D.textUpdates = tu.checked;
   }
 
   function wire() {
@@ -305,11 +355,11 @@
         var missing = whoMissing();
         if (missing) return alert(missing);
       }
-      STEP++; render();
+      STEP++; render(); window.scrollTo(0, 0);
     });
 
     Array.prototype.forEach.call(document.querySelectorAll('[data-back]'), function (b) {
-      b.addEventListener('click', function () { collect(); STEP--; render(); });
+      b.addEventListener('click', function () { collect(); STEP--; render(); window.scrollTo(0, 0); });
     });
 
     var add = $('addShot');
@@ -379,6 +429,7 @@
     });
     if (D.dropDay) fd.append('dropDay', D.dropDay);
     if (D.selfDeliver) fd.append('selfDeliver', '1');
+    if (D.textUpdates) fd.append('textUpdates', '1');
 
     Photos.prepareAll(SHOTS.map(function (s) { return s.file; })).then(function (items) {
       items.forEach(function (it, i) { Photos.appendTo(fd, i, it.file, it.prepared); });
@@ -399,6 +450,9 @@
           ? 'Drop off booked for ' + esc(D.dropDay) + '. The shop has it.'
           : 'You are bringing it in. The shop has the lead.') +
         (res.j.photos ? '<br>' + res.j.photos + ' photo' + (res.j.photos === 1 ? '' : 's') + ' filed.' : '') +
+        (res.j.textUpdates === 'on' ? '<br>Text updates are on.' : '') +
+        (res.j.textUpdates === 'stopped'
+          ? '<br>Text updates are off. This number replied STOP, and only the customer can undo that by texting START.' : '') +
         '</div>' +
         '<div class="row" style="justify-content:center;margin-top:22px">' +
         '<button class="btn" id="again">Write another</button>' +
@@ -406,7 +460,8 @@
 
       $('again').addEventListener('click', function () {
         D = { firstName: '', lastName: '', phone: '', email: '', vehicleText: '', note: '',
-              dropDay: '', selfDeliver: false };
+              address: '', city: '', addrState: '', zip: '',
+              dropDay: '', selfDeliver: false, textUpdates: false };
         SHOTS = [];
         STEP = 0;
         api('/api/sales/capacity?days=10').then(function (c) { CAP = c; render(); });

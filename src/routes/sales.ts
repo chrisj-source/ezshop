@@ -4,6 +4,10 @@ import { tq, texec, tqOne, withTenantTx } from '../db/tenant';
 import { requireCompany, requireFeature } from '../middleware/context';
 import { extensionOf, storageKey, writeStream } from '../lib/storage';
 import { notify } from '../notify';
+import { consentReady, consentText, normalise, recordConsent } from '../lib/consent';
+import { isSuppressed } from '../lib/suppression';
+import { audit } from '../lib/audit';
+import { actorFrom } from './audit';
 
 /**
  * The mobile sales app.
@@ -76,8 +80,18 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
     const rl: Record<string, string> = {};
     for (const x of ruleRows) rl[x.setting_key] = x.setting_value;
 
+    /* The text updates toggle. Offered once the shop has saved its own consent
+       wording; before that there is nothing to record it against. */
+    const ready = await consentReady(cid);
+    const texts = {
+      ready,
+      wording: ready ? (await consentText(cid))?.body ?? null : null,
+      smsOn: ctx.features.has('sms')
+    };
+
     return {
       capacity: cap,
+      texts,
       days: out,
       // If nothing is open in the window, the rep drives it in themselves —
       // better than promising a slot the shop cannot take.
@@ -182,6 +196,30 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
       });
     }
 
+    /**
+     * Text message updates: the rep stating that the customer agreed. Off
+     * writes nothing, because off only means nobody confirmed it.
+     *
+     * The wording is read here and never from the phone. A number that replied
+     * STOP is carried without consent; only the customer can undo that.
+     */
+    const wantsTexts = fields.textUpdates === '1';
+    let wording: string | null = null;
+    let stopped = false;
+    if (wantsTexts) {
+      if (normalise('sms', phone).length !== 10) {
+        return reply.code(400).send({ error: 'Text updates need a ten-digit phone number.', field: 'phone' });
+      }
+      wording = await consentReady(cid) ? (await consentText(cid))?.body ?? null : null;
+      if (!wording) {
+        return reply.code(400).send({
+          error: 'Text updates cannot be turned on until the shop saves its consent wording in Admin, under Web form.',
+          field: 'textUpdates'
+        });
+      }
+      stopped = await isSuppressed('sms', phone, cid);
+    }
+
     const result = await withTenantTx(cid, async (c) => {
       const [seq] = await c.query<RowDataPacket[]>(
         `SELECT COALESCE(MAX(CAST(SUBSTRING(lead_number, 2) AS UNSIGNED)), 0) + 1 AS n FROM leads`);
@@ -242,8 +280,33 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
            ctx.user.id, ctx.user.name]);
       }
 
-      return { leadId, leadNumber: num, appointmentId };
+      if (wantsTexts) {
+        if (!stopped) {
+          await recordConsent(cid, {
+            kind: 'transactional', channel: 'sms', destination: phone, granted: true,
+            source: 'sales_app', wordingShown: wording,
+            boxesTicked: `confirmed by shop — ${ctx.user.name}, sales app`,
+            ip: req.ip, userAgent: String(req.headers['user-agent'] ?? ''), leadId, appointmentId
+          }, c);
+        }
+        await c.query(
+          `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
+          [leadId, stopped
+            ? 'Text updates were not turned on: this number replied STOP.'
+            : `Text updates on. ${ctx.user.name} confirmed the customer agreed.`,
+           ctx.user.id, ctx.user.name]);
+      }
+
+      return { leadId, leadNumber: num, appointmentId,
+        textUpdates: wantsTexts ? (stopped ? 'stopped' : 'on') : 'off' };
     });
+
+    if (result.textUpdates === 'on') {
+      await audit(cid, actorFrom(req), {
+        entity: 'consents', entityId: result.leadId, action: 'consent_confirmed', area: 'Messages',
+        label: `Text updates confirmed by the shop on lead ${result.leadNumber} — the customer agreed`,
+        detail: { channel: 'sms', captured_by: 'sales app' } });
+    }
 
     // The contract photo is filed against the lead, not a repair order — there
     // is no RO yet. It moves across on conversion.

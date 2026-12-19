@@ -213,7 +213,7 @@ window.Shell = (function () {
     }
 
     var co = document.getElementById('coName');
-    if (co && ME.company) co.textContent = ME.company.name;
+    if (co) mountShopName(co);
 
     var out = document.getElementById('signout');
     if (out) out.addEventListener('click', function () {
@@ -230,6 +230,83 @@ window.Shell = (function () {
         ' as the platform owner. Everything you do is recorded.';
       document.body.insertBefore(banner, document.body.firstChild);
     }
+  }
+
+  /* ---------------------------------------------------------- which shop */
+
+  /** Screens worth staying on after a switch, and the feature each one needs. */
+  var STAY = {
+    '/sales.html': 'msales', '/checkin.html': 'mcheck', '/schedule.html': 'sched',
+    '/parts.html': 'parts', '/crm.html': 'leads'
+  };
+
+  function otherShops() {
+    return (ME.companies || []).filter(function (c) { return !ME.company || c.id !== ME.company.id; });
+  }
+
+  /**
+   * The shop's name, and the way to another one for anybody who works at more
+   * than one. It is in the header because that is the one thing on every screen
+   * at every width; the list on Account was the only way before, and on a phone
+   * that was three taps and a scroll away.
+   */
+  function mountShopName(co) {
+    var name = ME.company ? ME.company.name : 'Choose a shop';
+    if (!otherShops().length) { if (ME.company) co.textContent = name; return; }
+    co.innerHTML = '<button type="button" class="coswitch" id="coSwitch" aria-haspopup="dialog" ' +
+      'title="Switch shop"><span>' + esc(name) + '</span>' +
+      '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>';
+    document.getElementById('coSwitch').addEventListener('click', openShops);
+  }
+
+  function openShops() {
+    if (document.getElementById('shopSheet')) return;
+    var back = document.createElement('div');
+    back.className = 'shopsheet';
+    back.id = 'shopSheet';
+    back.innerHTML = '<div class="shopcard" role="dialog" aria-modal="true" aria-label="Switch shop">' +
+      '<div class="shophead">Switch shop</div><div class="shoplist">' +
+      (ME.companies || []).map(function (c) {
+        var here = ME.company && c.id === ME.company.id;
+        return '<button type="button" class="shoprow" data-shop="' + c.id + '"' +
+          (here || c.suspended ? ' disabled' : '') + (here ? ' aria-current="true"' : '') + '>' +
+          '<span><b>' + esc(c.name) + '</b><small>' + esc(c.roleLabel) + '</small></span>' +
+          (here ? '<i>You are here</i>' : c.suspended ? '<i>Switched off</i>' : '') + '</button>';
+      }).join('') + '</div><div class="shopmsg" role="alert"></div>' +
+      '<button type="button" class="shopclose">Cancel</button></div>';
+    document.body.appendChild(back);
+
+    function close() {
+      back.remove();
+      document.removeEventListener('keydown', onKey);
+      var b = document.getElementById('coSwitch');
+      if (b) b.focus();
+    }
+    function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); close(); } }
+    document.addEventListener('keydown', onKey);
+    back.addEventListener('click', function (e) { if (e.target === back) close(); });
+    back.querySelector('.shopclose').addEventListener('click', close);
+
+    var rows = back.querySelectorAll('.shoprow:not([disabled])');
+    if (rows[0]) rows[0].focus();
+    Array.prototype.forEach.call(rows, function (b) {
+      b.addEventListener('click', function () {
+        /* A page holding something half written says so; a switch reloads it. */
+        var f = window.Shell.unsaved;
+        if (f && f() && !confirm('Switch shops? What you have entered on this screen will be lost.')) return;
+        Array.prototype.forEach.call(rows, function (x) { x.disabled = true; });
+        api('/api/auth/switch-company', {
+          method: 'POST', body: JSON.stringify({ companyId: Number(b.dataset.shop) })
+        }).then(function (r) {
+          var need = STAY[location.pathname];
+          location.href = need && (r.features || []).indexOf(need) >= 0 ? location.pathname : '/board.html';
+        }).catch(function (e) {
+          Array.prototype.forEach.call(rows, function (x) { x.disabled = false; });
+          back.querySelector('.shopmsg').textContent = e.message;
+        });
+      });
+    });
   }
 
   /**
@@ -289,6 +366,7 @@ window.Shell = (function () {
     sheet.innerHTML = '<div class="sheetcard">' +
       '<div class="sheethead">' + esc(ME.company ? ME.company.name : 'Easy Shop') +
       '<span>' + esc(ME.user.name) + (ME.roleLabel ? ' · ' + esc(ME.roleLabel) : '') + '</span></div>' +
+      (otherShops().length ? '<button class="sheetrow" id="sheetShops">Switch shop</button>' : '') +
       rest.map(function (n) {
         return '<a class="sheetrow" href="' + n.href + '">' + esc(n.label) + '</a>';
       }).join('') +
@@ -305,6 +383,8 @@ window.Shell = (function () {
       sheet.hidden = !sheet.hidden;
     });
     sheet.addEventListener('click', function (e) { if (e.target === sheet) sheet.hidden = true; });
+    var ss = document.getElementById('sheetShops');
+    if (ss) ss.addEventListener('click', function () { sheet.hidden = true; openShops(); });
     document.getElementById('sheetOut').addEventListener('click', function () {
       api('/api/auth/logout', { method: 'POST' }).then(function () { location.href = '/signin.html'; });
     });

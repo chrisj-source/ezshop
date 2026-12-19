@@ -8,7 +8,9 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/shell.css?v=9">
 <style>
-  body { overflow:auto; }
+  /* The document scrolls, as on check-in: the last card has to clear the tab bar. */
+  html, body { height:auto; min-height:100%; }
+  body { display:block; overflow:visible; }
   .page { max-width:620px; margin:0 auto; width:100%; padding:0 18px 48px; }
   .card3 {
     border:1px solid var(--line); border-radius:6px; padding:16px 18px; margin-top:16px;

@@ -71,7 +71,7 @@
   .thumb { position:relative; aspect-ratio:1; border-radius:5px; overflow:hidden; background:var(--surf); }
   .thumb img { width:100%; height:100%; object-fit:cover; }
   .thumb button {
-    position:absolute; top:3px; right:3px; width:24px; height:24px; border-radius:50%;
+    position:absolute; top:3px; right:3px; width:30px; height:30px; min-height:0; padding:0; border-radius:50%;
     background:rgba(11,16,25,.8); border:none; color:#fff; font-size:14px; line-height:1;
   }
   .addphoto {
@@ -225,6 +225,13 @@
     insurerName: '', claimNumber: '', dateOfLoss: '',
     damageNote: '', amount: '',
     _derivedRo: ''
+  };
+
+  /* Asked by the shell before it switches shops. */
+  Shell.unsaved = function () {
+    if (document.querySelector('.finished')) return false;
+    collect();
+    return !!(PHOTOS.length || Object.keys(D).some(function (k) { return String(D[k] || '').trim(); }));
   };
 
   /* getUserMedia needs a secure origin; only phones have a rear camera worth

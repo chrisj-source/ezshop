@@ -510,6 +510,12 @@
       display:grid; grid-template-columns:auto auto 1fr auto; grid-auto-rows:min-content;
       align-items:center; gap:4px 9px; height:auto; padding:9px 12px;
     }
+    /* The tab bar sits over the foot of the file, so the columns stop above it. */
+    /* And one scroll for the whole file. Two stacked columns each scrolling on
+       their own left a couple of inches for each. */
+    #drawer .mbody { overflow-y:auto; -webkit-overflow-scrolling:touch; align-content:start; }
+    #drawer .mcol { overflow:visible; }
+    body.has-tabbar #drawer .mbody { padding-bottom:calc(58px + var(--safe-b)); }
     .mhead > * { min-width:0; }
     #dVeh, #dSub {
       grid-column:1 / -1; margin-left:0;
@@ -5086,7 +5092,10 @@
       var sec = body.previousElementSibling;
       if (sec && sec.classList.contains('sec')) sec.click();
     }
-    $('dLeft').scrollTop = drop.offsetTop - 60;
+    /* The left column scrolls on a desktop, the whole file on a phone. */
+    var pane = $('dLeft');
+    if (getComputedStyle(pane).overflowY === 'visible') pane = pane.parentElement;
+    pane.scrollTop += drop.getBoundingClientRect().top - pane.getBoundingClientRect().top - 60;
   });
   /* ------------------------------------------------------- close-out sheet
    *

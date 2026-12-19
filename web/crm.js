@@ -127,7 +127,9 @@
       return true;
     });
     var scrollTops = {}; C.each(el, '[data-lanebody]', function (b) { scrollTops[b.dataset.lanebody] = b.scrollTop; });
-    el.innerHTML = '<div style="flex:1;min-height:0;display:grid;grid-template-columns:repeat(' + PIPE.lanes.length + ',minmax(0,1fr))">' + PIPE.lanes.map(function (ln) {
+    /* Which lane a phone is swiped to survives the repaint too. */
+    var was = document.getElementById('pipeGrid'), left = was ? was.scrollLeft : 0;
+    el.innerHTML = '<div id="pipeGrid" style="flex:1;min-height:0;display:grid;grid-template-columns:repeat(' + PIPE.lanes.length + ',minmax(0,1fr))">' + PIPE.lanes.map(function (ln) {
       var list = rows.filter(function (l) { return l.lane === ln.key; }), od = list.filter(function (l) { return l.overdue; }).length;
       return '<div style="display:flex;flex-direction:column;min-height:0;min-width:0;border-right:1px solid var(--line)">' +
         '<div style="flex:none;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--surf);display:flex;flex-direction:column;gap:3px">' +
@@ -147,6 +149,7 @@
             '<span style="font:500 11px var(--font);color:' + fc + ';white-space:nowrap;align-self:flex-end;padding-bottom:1px">' + C.esc(flag) + '</span></div>';
         }).join('') : '<div style="padding:14px 12px;font:400 11.5px var(--font);color:var(--dim)">Nothing here.</div>') + '</div></div>';
     }).join('') + '</div>';
+    document.getElementById('pipeGrid').scrollLeft = left;
     C.each(el, '[data-lanebody]', function (b) { if (scrollTops[b.dataset.lanebody]) b.scrollTop = scrollTops[b.dataset.lanebody]; });
     C.each(el, '[data-lead]', function (b) { b.addEventListener('click', function () { C.openLead(Number(b.dataset.lead)); }); });
   }

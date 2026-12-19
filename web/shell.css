@@ -339,6 +339,44 @@ tbody tr.clickable:hover td:first-child { box-shadow:inset 2px 0 0 var(--acc); }
 .log-b { font:400 12px var(--font); line-height:1.5; }
 .log-m { font:400 10px var(--font); color:var(--dim); margin-top:3px; }
 
+/* ------------------------------------------------------- switching shop */
+.coswitch {
+  display:inline-flex; align-items:center; gap:6px; max-width:100%; min-height:0;
+  padding:6px 4px; background:transparent; border:none; border-radius:4px;
+  color:inherit; font:inherit; text-align:left;
+}
+.coswitch span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.coswitch svg { flex:none; color:var(--acc2); }
+.coswitch:hover { color:var(--text); background:var(--whisper); }
+.shopsheet {
+  position:fixed; inset:0; z-index:95; background:rgba(9,13,20,.72);
+  display:grid; place-items:center; padding:16px;
+}
+.shopcard {
+  width:100%; max-width:400px; max-height:100%; display:flex; flex-direction:column;
+  background:var(--bg); border:1px solid var(--line); border-radius:8px; overflow:hidden;
+}
+.shophead { flex:none; padding:15px 16px; font:500 15px var(--font); border-bottom:1px solid var(--line); }
+.shoplist { overflow-y:auto; -webkit-overflow-scrolling:touch; }
+.shoprow {
+  display:flex; align-items:center; gap:12px; width:100%; min-height:58px; padding:10px 16px;
+  background:transparent; border:none; border-bottom:1px solid var(--whisper);
+  color:var(--text); text-align:left;
+}
+.shoprow span { flex:1; min-width:0; }
+.shoprow b { display:block; font:500 14px var(--font); overflow-wrap:anywhere; }
+.shoprow small { display:block; margin-top:3px; font:400 11.5px var(--font); color:var(--dim); }
+.shoprow i { flex:none; font:500 11px var(--font); color:var(--dim); }
+.shoprow[aria-current] { background:var(--surf); }
+.shoprow[aria-current] i { color:var(--done); }
+.shoprow:disabled { cursor:default; }
+.shoprow:not(:disabled):hover { background:var(--whisper); }
+.shopmsg:not(:empty) { padding:10px 16px; font:400 12px var(--font); color:var(--stopped); }
+.shopclose {
+  flex:none; min-height:50px; background:transparent; border:none; border-top:1px solid var(--line);
+  color:var(--muted); font:500 13px var(--font);
+}
+
 /* ------------------------------------------------------- mobile tab bar */
 /* Built for phones; hidden on anything wider than a phone. */
 .tabbar { display:none; }
@@ -361,6 +399,9 @@ tbody tr.clickable:hover td:first-child { box-shadow:inset 2px 0 0 var(--acc); }
   .head { padding:14px 14px 0; }
   th:nth-child(n+5), td:nth-child(n+5) { display:none; }
   .drawer { width:100vw; border-left:none; }
+  /* The tab bar sits over the foot of an open drawer, so its last button needs
+     room to scroll clear. */
+  body.has-tabbar .drawer .dbody { padding-bottom:calc(58px + var(--safe-b) + 24px); }
   .grid3 { grid-template-columns:1fr 1fr; }
   button, .btn, .navlink { min-height:44px; }
   .bellbtn { min-height:40px; }
@@ -414,6 +455,15 @@ tbody tr.clickable:hover td:first-child { box-shadow:inset 2px 0 0 var(--acc); }
     font:400 13px var(--font); color:var(--text); text-align:left; text-decoration:none;
   }
   .sheetrow:active { background:var(--whisper); }
+
+  /* The whole height of the header is the target, and the list comes up from
+     the bottom where a thumb is. */
+  .coswitch { min-height:44px; }
+  .shopsheet { place-items:end stretch; padding:0; }
+  .shopcard {
+    max-width:none; max-height:82%; border-width:1px 0 0; border-radius:10px 10px 0 0;
+    padding-bottom:var(--safe-b);
+  }
 }
 
 /* The phone screens' nav links. Hidden at the width their own screens stop at,

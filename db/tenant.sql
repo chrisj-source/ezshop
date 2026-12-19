@@ -1651,13 +1651,15 @@ CREATE TABLE consents (
   submission     TEXT         NULL COMMENT 'JSON copy of what was submitted alongside, so the record stands alone after a purge',
   funnel_request_id BIGINT UNSIGNED NULL,
   ro_id          BIGINT UNSIGNED NULL COMMENT 'transactional scope',
+  lead_id        BIGINT UNSIGNED NULL COMMENT 'transactional scope while the car is still a lead',
   appointment_id BIGINT UNSIGNED NULL,
   created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   revoked_at     DATETIME     NULL,
   revoked_reason VARCHAR(64)  NULL COMMENT 'stop, unsubscribe, delivered, desk',
   KEY ix_consent_dest (channel, destination, kind, revoked_at),
   KEY ix_consent_req (funnel_request_id),
-  KEY ix_consent_ro (ro_id, kind)
+  KEY ix_consent_ro (ro_id, kind),
+  KEY ix_consent_lead (lead_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- The shop writes the wording. Their liability, their words, their shop name in
