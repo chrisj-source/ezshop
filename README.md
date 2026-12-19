@@ -334,29 +334,28 @@ sudo systemctl restart easyshop
 
 ### 7. Backups — do this before Monday, not after
 
-```bash
-sudo mkdir -p /var/backups/easyshop && sudo chown easyshop:easyshop /var/backups/easyshop
-```
-
-Create the backup script — `nano /srv/easyshop/server/scripts/backup.sh`, then `chmod +x` it:
+The script is in the repo. It runs as root, so it needs no password: MariaDB lets
+root in over the local socket. Try it once by hand and look for `BACKUP OK`:
 
 ```bash
-#!/usr/bin/env bash
-set -euo pipefail
-source /srv/easyshop/server/.env
-STAMP=$(date +%F-%H%M)
-DEST=/var/backups/easyshop/$STAMP
-mkdir -p "$DEST"
-for DB in $(mysql -u es_app -p"$DB_PASSWORD" -N -e "SHOW DATABASES LIKE 'es\\_%'") easyshop_master; do
-  mysqldump -u es_app -p"$DB_PASSWORD" --single-transaction --quick "$DB" | gzip > "$DEST/$DB.sql.gz"
-done
-find /var/backups/easyshop -maxdepth 1 -type d -mtime +14 -exec rm -rf {} +
+sudo bash /srv/easyshop/scripts/backup.sh
 ```
 
-Hourly, via cron as `easyshop` (`crontab -e`):
+Then every night at 2:15, in root's crontab (`sudo crontab -e`):
 
 ```
-0 * * * * /srv/easyshop/server/scripts/backup.sh >> /var/log/easyshop-backup.log 2>&1
+15 2 * * * /bin/bash /srv/easyshop/scripts/backup.sh >> /var/log/easyshop-backup.log 2>&1
+```
+
+Each night is a folder in `/srv/backups` with one dump per database and the
+photos. 14 are kept. `.env` is **not** in it: keep its keys in a password
+manager, because a restored server needs them.
+
+To look at one shop's backup without touching the live one:
+
+```bash
+sudo mysql -e 'CREATE DATABASE restore_test'
+sudo sh -c 'gzip -dc /srv/backups/<night>/es_<slug>.sql.gz | mysql restore_test'
 ```
 
 Per-database dumps are the whole point of this tenancy model — restoring one shop never touches another. **Copy these off the box.** A backup on the same disk as the database is not a backup; add `rclone` to Backblaze B2 or S3 once the rest is running.

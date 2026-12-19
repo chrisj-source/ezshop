@@ -286,38 +286,28 @@ what is still waiting.
 
 ## 10. Backups, before Monday
 
-```bash
-sudo mkdir -p /srv/backups && sudo chown easyshop:easyshop /srv/backups
-nano /srv/easyshop/backup.sh
-```
+The script is in the repo. It runs as root, so it needs no password: MariaDB lets
+root in over the local socket. Try it once by hand and look for `BACKUP OK`:
 
 ```bash
-#!/usr/bin/env bash
-set -euo pipefail
-source /srv/easyshop/server/.env
-STAMP=$(date +%F)
-OUT=/srv/backups/$STAMP
-mkdir -p "$OUT"
-
-# One dump per database, so a single shop can be restored on its own.
-for DB in $(mysql -u"$DB_USER" -p"$DB_PASSWORD" -N -e \
-  "SHOW DATABASES LIKE 'easyshop_master'; SHOW DATABASES LIKE 'es\\_%'"); do
-  mysqldump -u"$DB_USER" -p"$DB_PASSWORD" --single-transaction "$DB" | gzip > "$OUT/$DB.sql.gz"
-done
-
-# Documents and photos. Rendered PDF pages are a cache and are skipped.
-tar -czf "$OUT/storage.tar.gz" -C /srv easyshop-storage
-
-find /srv/backups -maxdepth 1 -type d -mtime +14 -exec rm -rf {} +
+sudo bash /srv/easyshop/scripts/backup.sh
 ```
+
+Then every night at 2:15, in root's crontab (`sudo crontab -e`):
+
+```
+15 2 * * * /bin/bash /srv/easyshop/scripts/backup.sh >> /var/log/easyshop-backup.log 2>&1
+```
+
+Each night is a folder in `/srv/backups` with one dump per database and the
+photos. 14 are kept. `.env` is **not** in it: keep its keys in a password
+manager, because a restored server needs them.
+
+To look at one shop's backup without touching the live one:
 
 ```bash
-chmod +x /srv/easyshop/backup.sh
-crontab -e
-```
-
-```
-15 2 * * * /srv/easyshop/backup.sh >> /srv/backups/backup.log 2>&1
+sudo mysql -e 'CREATE DATABASE restore_test'
+sudo sh -c 'gzip -dc /srv/backups/<night>/es_<slug>.sql.gz | mysql restore_test'
 ```
 
 Then get those off the box — rclone to object storage, or a pull from somewhere

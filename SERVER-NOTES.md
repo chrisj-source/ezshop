@@ -1,3 +1,19 @@
+# a0.8.15 — a backup that runs — 19 Dec 2026
+
+The live server had no scheduled backup: no crontab for `easyshop` or root, and
+neither backup folder existed. The script in the repo read its settings from a
+folder the live server does not have, and never saved photos.
+
+- **`scripts/backup.sh` rewritten.** Runs as root over the local socket, one dump
+  per database plus the photos, into `/srv/backups/<night>`. 14 kept.
+- **A folder without `.part` is whole.** Every dump is read back for its last
+  line, and old backups are deleted only after a new one finishes.
+- **Photos that have not changed are linked** to the night before (`rsync`).
+- `.env` is not in the backup. Whether it should be is still undecided (QUEUE).
+- Still the same disk as the app. An offsite copy is still queued.
+
+Files: `scripts/backup.sh`, `DEPLOY.md`, `README.md`. No migration.
+
 # a0.8.14 — copy one shop into another — 19 Dec 2026
 
 Asked for by a shop taking on partners: all the old numbers in the new shop, the
@@ -29,9 +45,7 @@ will come, what is in the way and what to know.
 `GET /api/platform/companies/:id/imports`, `GET .../imports/check?from=`,
 `POST .../imports { fromId, people }`.
 
-No undo. Take a full `mysqldump` first. (`scripts/backup.sh` reads
-`/srv/easyshop/server/.env`, and the live file is `/srv/easyshop/.env`, so check
-that the hourly backup is really running.)
+No undo. Take a full `mysqldump` first.
 
 Files: `src/lib/shop-import.ts`, `src/routes/locations.ts`, `web/platform.html`,
 `db/migrations/tenant/050_shop_import_map.sql`,
