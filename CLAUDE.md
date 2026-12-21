@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.16**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.18**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -262,6 +262,41 @@ shop's own invoicing tool database hourly for generated / sent / paid.
 - **Feature `extinv` is off by default** and switched on per shop by platform. The
   owner may set the connection once it is on.
 - A manual tie (`match_how = 'manual'`) is never moved by a later read.
+
+## Sign-ins and access
+
+Built 21 Dec 2026, a0.8.17, after a security audit.
+
+- **A person has one login across every shop.** A shop's admin may set a password,
+  code or email only when `lib/people-guard.ts:loginProblem` returns null: never a
+  platform admin, never somebody who also works at a shop the admin does not run,
+  never somebody whose sign-in existed before this shop added them
+  (`staff.own_login = 0`). Everybody else gets a reset link. Any new route that
+  changes a login has to call it.
+- **Only an owner makes, changes or removes an owner**, and nobody gives a role a
+  permission they do not hold (`exceeds` in `routes/roles.ts`).
+- **A locked account answers the same as a wrong password.** Do not add a separate
+  message: it tells somebody guessing when they are right.
+- **Hiding a menu item is not access control.** A list route checks a `may…` helper
+  in `permissions.ts`; anything on one file checks `mayTouch`.
+- **Uploads go through `extAllowed` and come back through `serveAs`.** Never serve
+  `mime_type`: it is whatever the sender claimed.
+- **Packages install with `npm ci`** from the committed `package-lock.json`.
+
+## Sales manager overrides
+
+Built 21 Dec 2026, a0.8.18 (`lib/pay.ts:overrideTerms`, tenant 052). Set on Sales pay,
+on the manager: on or off, a percentage, the costs taken out first, and who is under them.
+
+- **The shop pays it on top.** It never comes out of the salesperson's commission.
+- **It is its own ledger line**, `kind = 'override'`, with `source_user_id` for whose
+  sale it was. It is earned when that salesperson's commission is, on their share of a split.
+- **A paid override keeps the manager, percentage and costs it was paid on.** Moving
+  somebody to another manager must not take back money already paid.
+- **A job whose commission was already paid gets no override** when one is set up later.
+- One manager per salesperson, one level. No override on a manager's own sales.
+- No commission means no override: no pay plan, total loss, cancelled, not payable.
+- Set per shop. Bringing a person to another location does not bring it.
 
 ## Retention
 

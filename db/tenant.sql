@@ -61,6 +61,7 @@ CREATE TABLE staff (
   rate_pct        DECIMAL(6,3)  NOT NULL DEFAULT 0 COMMENT 'PDR only: a share of the job',
   commission_rate DECIMAL(5,2)  NULL,
   active          TINYINT(1)    NOT NULL DEFAULT 1,
+  own_login       TINYINT(1)    NOT NULL DEFAULT 1 COMMENT '0 = had a sign-in before this shop added them',
   created_at      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   KEY ix_staff_position (position_key, active),
   CONSTRAINT fk_staff_position FOREIGN KEY (position_key) REFERENCES positions(position_key)
@@ -927,11 +928,26 @@ CREATE TABLE pay_plan_deductions (
 
 -- A paid line is never rewritten; what changes after payment lands as an
 -- 'adjustment' against the next period.
+CREATE TABLE sales_overrides (
+  user_id     BIGINT UNSIGNED NOT NULL PRIMARY KEY COMMENT 'the manager, master users.id',
+  active      TINYINT(1)    NOT NULL DEFAULT 1,
+  rate_pct    DECIMAL(6,3)  NOT NULL DEFAULT 0,
+  cost_keys   VARCHAR(255)  NOT NULL DEFAULT '' COMMENT 'costs taken out before the percentage, comma separated',
+  updated_at  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  updated_by  BIGINT UNSIGNED NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE sales_override_people (
+  sales_user_id    BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+  manager_user_id  BIGINT UNSIGNED NOT NULL,
+  KEY ix_sop_manager (manager_user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE commission_lines (
   id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   ro_id           BIGINT UNSIGNED NOT NULL,
   user_id         BIGINT UNSIGNED NOT NULL COMMENT 'the salesperson',
-  kind            ENUM('drop','commission','total_loss','recovery','adjustment') NOT NULL,
+  kind            ENUM('drop','commission','total_loss','recovery','adjustment','override') NOT NULL,
   amount_cents    BIGINT        NOT NULL COMMENT 'signed',
   basis_cents     BIGINT        NOT NULL DEFAULT 0,
   rate_pct        DECIMAL(6,3)  NOT NULL DEFAULT 0,
@@ -944,6 +960,8 @@ CREATE TABLE commission_lines (
   supersedes_id   BIGINT UNSIGNED NULL,
   note            VARCHAR(255)  NULL,
   manual          TINYINT(1)    NOT NULL DEFAULT 0 COMMENT 'written by a person, never touched by reconcile',
+  source_user_id  BIGINT UNSIGNED NULL COMMENT 'override only: whose sale it was',
+  cost_keys       VARCHAR(255)  NULL COMMENT 'override only: costs taken out, as set when it was written',
   created_at      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   KEY ix_cl_person (user_id, period_end),

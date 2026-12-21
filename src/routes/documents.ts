@@ -11,6 +11,7 @@ import { enqueueDerivative, queueHealthy } from '../queue';
 import { makeDerivatives } from '../jobs/derivatives';
 import { audit } from '../lib/audit';
 import { actorFrom } from './audit';
+import { mayTouch } from './ro';
 
 /**
  * Financial documents (`is_money_doc`) are readable by the `money` capability
@@ -233,11 +234,12 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
       label: string; is_money_doc: number; is_image: number; is_pdf: number;
       page_count: number | null;
     }>(ctx.company!.id,
-      `SELECT storage_key, thumb_key, mime_type, label, is_money_doc, is_image, is_pdf, page_count
+      `SELECT ro_id, storage_key, thumb_key, mime_type, label, is_money_doc, is_image, is_pdf, page_count
        FROM documents WHERE id = ? AND deleted_at IS NULL`, [id]
     );
     if (!doc) return reply.code(404).send({ error: 'No such document' });
     if (hiddenFrom(ctx, doc)) return reply.code(404).send({ error: 'No such document' });
+    if (!await mayTouch(ctx, Number(doc.ro_id))) return reply.code(404).send({ error: 'No such document' });
     /* Paperwork is the office's, the owner's and the production manager's. */
     if (doc.is_pdf === 1 && !ctx.caps.viewPaperwork) {
       return reply.code(403).send({ error: 'Not permitted' });
@@ -285,8 +287,9 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
     const step = turn === -90 ? -90 : 90;
 
     const doc = await tqOne<RowDataPacket & { rotation: number; is_image: number; is_money_doc: number }>(
-      ctx.company!.id, 'SELECT rotation, is_image, is_money_doc FROM documents WHERE id = ? AND deleted_at IS NULL', [id]);
+      ctx.company!.id, 'SELECT ro_id, rotation, is_image, is_money_doc FROM documents WHERE id = ? AND deleted_at IS NULL', [id]);
     if (!doc || hiddenFrom(ctx, doc)) return reply.code(404).send({ error: 'No such document' });
+    if (!await mayTouch(ctx, Number(doc.ro_id))) return reply.code(404).send({ error: 'No such document' });
     if (!doc.is_image) return reply.code(400).send({ error: 'Only photos rotate.' });
 
     const next = (((Number(doc.rotation) + step) % 360) + 360) % 360;
@@ -301,8 +304,9 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
     const id = Number((req.params as { id: string }).id);
     const cid = ctx.company!.id;
     const doc = await tqOne<RowDataPacket & { is_money_doc: number }>(cid,
-      'SELECT is_money_doc FROM documents WHERE id = ? AND deleted_at IS NULL', [id]);
+      'SELECT ro_id, is_money_doc FROM documents WHERE id = ? AND deleted_at IS NULL', [id]);
     if (!doc || hiddenFrom(ctx, doc)) return reply.code(404).send({ error: 'No such document' });
+    if (!await mayTouch(ctx, Number(doc.ro_id))) return reply.code(404).send({ error: 'No such document' });
     await texec(cid, `UPDATE documents SET thumb_state = 'pending', thumb_tries = 0 WHERE id = ?`, [id]);
     const queued = await enqueueDerivative({ companyId: cid, documentId: id });
     if (!queued) await makeDerivatives({ companyId: cid, documentId: id }).catch(() => undefined);
@@ -322,6 +326,7 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
     const roId = Number((req.params as { id: string }).id);
+    if (!await mayTouch(ctx, roId)) return reply.code(403).send({ error: 'Not your file' });
 
     const rows = await tq<RowDataPacket[]>(ctx.company!.id, `
       SELECT id, doc_type, label, width, height, rotation, page_count, size_bytes,
@@ -348,6 +353,7 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
     const roId = Number((req.params as { id: string }).id);
+    if (!await mayTouch(ctx, roId)) return reply.code(403).send({ error: 'Not your file' });
 
     const rows = await tq<RowDataPacket[]>(ctx.company!.id, `
       SELECT id, doc_type, label, width, height, rotation, size_bytes,
@@ -367,8 +373,9 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
     const { label, docType } = req.body as { label?: string; docType?: string };
 
     const doc = await tqOne<RowDataPacket & { is_money_doc: number }>(ctx.company!.id,
-      'SELECT is_money_doc FROM documents WHERE id = ? AND deleted_at IS NULL', [id]);
+      'SELECT ro_id, is_money_doc FROM documents WHERE id = ? AND deleted_at IS NULL', [id]);
     if (!doc || hiddenFrom(ctx, doc)) return reply.code(404).send({ error: 'No such document' });
+    if (!await mayTouch(ctx, Number(doc.ro_id))) return reply.code(404).send({ error: 'No such document' });
     if (docType !== undefined && !DOC_TYPES.some(d => d.key === docType)) {
       return reply.code(400).send({ error: 'Unknown document type' });
     }
@@ -405,6 +412,7 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
     }>(cid, `SELECT storage_key, thumb_key, label, ro_id, is_money_doc FROM documents
              WHERE id = ? AND deleted_at IS NULL`, [id]);
     if (!doc || hiddenFrom(ctx, doc)) return reply.code(404).send({ error: 'No such document' });
+    if (!await mayTouch(ctx, Number(doc.ro_id))) return reply.code(404).send({ error: 'No such document' });
 
     await texec(cid, 'UPDATE documents SET deleted_at = NOW() WHERE id = ?', [id]);
     await removeFile(doc.storage_key);

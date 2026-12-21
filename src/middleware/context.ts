@@ -306,5 +306,12 @@ export function requireCap(ctx: Ctx, cap: keyof Caps, reply: FastifyReply): bool
 }
 
 export async function registerContext(app: FastifyInstance): Promise<void> {
-  app.addHook('preHandler', async (req) => { await attachContext(req); });
+  app.addHook('preHandler', async (req, reply) => {
+    await attachContext(req);
+    /* A temporary password opens one thing: the screen that replaces it. */
+    if (req.ctx?.user.must_change_pw === 1 && req.url.startsWith('/api/')
+        && !/^\/api\/(me|auth\/(change-password|logout|login|forgot|reset))(\?|$)/.test(req.url)) {
+      return reply.code(403).send({ error: 'Set a new password first.', mustChangePassword: true });
+    }
+  });
 }

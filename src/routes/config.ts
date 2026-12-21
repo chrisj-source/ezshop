@@ -422,11 +422,14 @@ export async function registerShopConfig(app: FastifyInstance): Promise<void> {
           : (m.position_key ? [m.position_key as string] : []);
         return {
           ...m,
+          /* Names and roles are for everybody. Sign-in details are the admin's. */
+          ...(ctx.caps.admin ? {} : { email: undefined, last_login_at: undefined, user_status: undefined }),
           role: primaryRole(roles) ?? m.role,
           roles,
           roleLabels: roles.map(r => ROLE_LABEL[r]),
           positionKeys,
-          profile: byId.get(id) ?? null,
+          profile: ctx.caps.admin || !byId.has(id) ? byId.get(id) ?? null
+            : { ...byId.get(id), commission_rate: undefined, efficiency: undefined },
           commission_rate: ctx.caps.money ? byId.get(id)?.commission_rate ?? null : undefined
         };
       })

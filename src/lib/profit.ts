@@ -25,7 +25,8 @@
 
 import { RowDataPacket } from 'mysql2/promise';
 import { tq, tqOne, texec } from '../db/tenant';
-import { loadPlan } from './pay';
+import { loadPlan, overrideTerms } from './pay';
+import { roSplits } from './splits';
 import { partsSaleCents, taxOn, taxRule } from './tax';
 import { sqlStamp, syncFlagLedger } from './flags';
 
@@ -275,28 +276,45 @@ export async function profitFor(
   const sales = (await assignmentsFor(companyId, roId)).find(a => a.positionKey === 'sales');
   let salesPay = 0;
   let salesNote = '';
+  const overrideLines: CostLine[] = [];
   if (sales && sales.userId && f.commission_payable && !f.total_loss_at && !f.cancelled_at) {
     const plan = await loadPlan(companyId, sales.userId);
+    const taxCents = taxOn(await taxRule(companyId), {
+      approval, materials, sublet: Number(f.sublet_cost_cents) || 0,
+      parts: await partsSaleCents(companyId, roId, Number(f.parts_cost_cents) || 0)
+    });
+    const netOf = (costs: string[]) => {
+      let base = approval;
+      for (const d of costs) {
+        if (d === 'parts') base -= Number(f.parts_cost_cents) || 0;
+        else if (d === 'sublet') base -= Number(f.sublet_cost_cents) || 0;
+        else if (d === 'rental') base -= rental;
+        else if (d === 'tax') base -= taxCents;
+        else if (d === 'materials') base -= materials;
+        else if (d === 'towing') base -= Number(f.towing_cost_cents) || 0;
+        else if (d === 'discount') base -= given;
+        else if (d === 'shortpay') base -= Number(f.shortpay_cents) || 0;
+      }
+      return base;
+    };
+
+    /* Managers' overrides, paid by the shop on top of the commission. */
+    const split = await roSplits(companyId, roId);
+    const terms = await overrideTerms(companyId, roId, split.map(s => s.userId));
+    for (const s of split) {
+      const o = terms.get(s.userId);
+      if (!o || !(await loadPlan(companyId, s.userId))?.active) continue;
+      const cents = Math.round(Math.round(netOf(o.costKeys) * s.pct / 100) * o.ratePct / 100);
+      if (cents > 0) overrideLines.push({ key: 'override', label: 'Sales manager override', cents,
+        note: `${o.managerName} — ${o.ratePct}% on ${o.salesName}` });
+    }
+
     if (plan && plan.active) {
       if (plan.mode === 'flat') {
         salesPay = Math.round(approval * (plan.rate_pct / 100));
         salesNote = `${sales.name} — ${plan.rate_pct}% of approval`;
       } else {
-        const taxCents = taxOn(await taxRule(companyId), {
-          approval, materials, sublet: Number(f.sublet_cost_cents) || 0,
-          parts: await partsSaleCents(companyId, roId, Number(f.parts_cost_cents) || 0)
-        });
-        let base = approval;
-        for (const d of plan.deductions) {
-          if (d === 'parts') base -= Number(f.parts_cost_cents) || 0;
-          else if (d === 'sublet') base -= Number(f.sublet_cost_cents) || 0;
-          else if (d === 'rental') base -= rental;
-          else if (d === 'tax') base -= taxCents;
-          else if (d === 'materials') base -= materials;
-          else if (d === 'towing') base -= Number(f.towing_cost_cents) || 0;
-          else if (d === 'discount') base -= given;
-          else if (d === 'shortpay') base -= Number(f.shortpay_cents) || 0;
-        }
+        const base = netOf(plan.deductions);
         salesPay = Math.round(base * (plan.rate_pct / 100));
         salesNote = `${sales.name} — ${plan.rate_pct}% net of costs, marked payable on this file`;
       }
@@ -346,6 +364,7 @@ export async function profitFor(
   }
   lines.push({ key: 'sublet', label: 'Sublet', cents: Number(f.sublet_cost_cents) || 0, note: 'Vendor invoices on this file' });
   if (salesPay) lines.push({ key: 'sales', label: 'Sales pay', cents: salesPay, note: salesNote });
+  lines.push(...overrideLines);
 
   const profit = approval - lines.reduce((n, l) => n + l.cents, 0);
   const pct = approval ? (profit / approval) * 100 : 0;
@@ -356,7 +375,7 @@ export async function profitFor(
     laborCents: labor,
     materialsCents: materials,
     rentalCents: rental,
-    salesPayCents: salesPay,
+    salesPayCents: salesPay + overrideLines.reduce((n, l) => n + l.cents, 0),
     deductibleGivenCents: given,
     profitCents: profit,
     profitPct: Math.round(pct * 100) / 100,

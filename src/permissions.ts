@@ -27,6 +27,7 @@ export const ROLE_LABEL: Record<string, string> = {
   production_manager: 'Production manager',
   parts_manager: 'Parts manager',
   front_office: 'Front office',
+  sales_manager: 'Sales manager',
   salesperson: 'Salesperson',
   technician: 'Technician'
 };
@@ -486,3 +487,21 @@ export function scrubCustomer<T extends Record<string, unknown>>(row: T, caps: C
   }
   return out as T;
 }
+
+/* ------------------------------------------------------ who may read a list
+ *
+ * Not ticks of their own: each is what a screen already needs, worked out from
+ * the ticks the shop has set. The server asks these because a hidden menu item
+ * does not stop a request.
+ */
+
+export const mayReadClients = (c: Caps): boolean =>
+  c.seesAllRepairOrders || c.editRepairOrders || c.viewLeads || c.manageWholesaleClients || c.viewCustomerContact || c.admin;
+
+export const mayReadLeads = (c: Caps): boolean => c.viewLeads || c.manageLeads || c.salesManager || c.admin;
+
+export const mayReadParts = (c: Caps): boolean => c.seesAllRepairOrders || c.manageParts || c.manageSublet || c.admin;
+
+/** Booking, moving and canceling on the schedule. */
+export const mayBook = (c: Caps): boolean =>
+  c.editRepairOrders || c.manageLeads || c.manageSublet || c.manageParts || c.viewCustomerContact || c.admin;

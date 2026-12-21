@@ -612,6 +612,8 @@ export async function registerRepairOrders(app: FastifyInstance): Promise<void> 
     if (!ctx) return;
     const id = Number((req.params as { id: string }).id);
     const { body } = req.body as { body?: string };
+    if (!await mayTouch(ctx, id)) return reply.code(403).send({ error: 'Not your file' });
+    if (!ctx.caps.addNotes && !ctx.caps.editRepairOrders) return reply.code(403).send({ error: 'Not permitted' });
     if (!body?.trim()) return reply.code(400).send({ error: 'Write what was promised.' });
 
     const res = await texec(ctx.company!.id,
@@ -635,6 +637,8 @@ export async function registerRepairOrders(app: FastifyInstance): Promise<void> 
     const before = await tqOne<RowDataPacket & { ro_id: number; body: string; done: number }>(
       cid, 'SELECT ro_id, body, done FROM ro_promises WHERE id = ?', [id]);
     if (!before) return reply.code(404).send({ error: 'No such promise' });
+    if (!await mayTouch(ctx, before.ro_id)) return reply.code(403).send({ error: 'Not your file' });
+    if (!ctx.caps.addNotes && !ctx.caps.editRepairOrders) return reply.code(403).send({ error: 'Not permitted' });
 
     const sets: string[] = [];
     const vals: unknown[] = [];
@@ -658,8 +662,12 @@ export async function registerRepairOrders(app: FastifyInstance): Promise<void> 
   app.delete('/api/promises/:id', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    await texec(ctx.company!.id, 'DELETE FROM ro_promises WHERE id = ?',
-      [Number((req.params as { id: string }).id)]);
+    const id = Number((req.params as { id: string }).id);
+    const row = await tqOne<RowDataPacket & { ro_id: number }>(ctx.company!.id, 'SELECT ro_id FROM ro_promises WHERE id = ?', [id]);
+    if (!row) return { ok: true };
+    if (!await mayTouch(ctx, row.ro_id)) return reply.code(403).send({ error: 'Not your file' });
+    if (!ctx.caps.addNotes && !ctx.caps.editRepairOrders) return reply.code(403).send({ error: 'Not permitted' });
+    await texec(ctx.company!.id, 'DELETE FROM ro_promises WHERE id = ?', [id]);
     return { ok: true };
   });
 

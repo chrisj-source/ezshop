@@ -339,6 +339,7 @@
   function load() {
     return api('/api/schedule?from=' + FROM + '&days=7').then(function (d) {
       DATA = d;
+      $('bookBtn').hidden = d.canBook === false;
       render();
     });
   }
@@ -420,7 +421,7 @@
             (a.lead_number
               ? '<div class="apro" style="color:var(--acc);border:1px solid var(--acc)" ' +
                 'title="Raised a lead">Lead</div>' : '') +
-            '<button class="apx" data-cancel="' + a.id + '" title="Cancel">×</button></div>' +
+            (DATA.canBook === false ? '' : '<button class="apx" data-cancel="' + a.id + '" title="Cancel">×</button>') + '</div>' +
             '<div class="apwho">' + esc(a.customer_name) + '</div>' +
             '<div class="apveh">' + esc(a.vehicle_text || a.ro_vehicle || '—') + '</div>' +
             /* Who has the car, and when a sublet is due back. A sublet with no
@@ -443,8 +444,8 @@
         }).join('') +
         (mine.length ? '' : '<div class="daynone">' +
           (TYPE ? 'nothing of this type' : 'no appointments') + '</div>') +
-        '<button class="btn btn-ghost" data-add="' + key + '" ' +
-        'style="margin-top:auto;font-size:10.5px;padding:5px">Book</button>' +
+        (DATA.canBook === false ? '' : '<button class="btn btn-ghost" data-add="' + key + '" ' +
+        'style="margin-top:auto;font-size:10.5px;padding:5px">Book</button>') +
         '</div></div>';
     }
 
@@ -738,6 +739,8 @@
       '<a class="btn btn-ghost" href="/board.html?ro=' + a.ro_id + '">Open the file</a></div>');
     if (a.lead_id) h.push('<div class="row" style="margin-top:9px">' +
       '<a class="btn btn-ghost" href="/leads.html">Go to leads</a></div>');
+
+    if (DATA.canBook === false) { $('dBody').innerHTML = h.join(''); return; }
 
     h.push('<div class="sec">Move it</div><div class="row">' +
       '<input type="date" id="mDate" value="' + iso(wall(a.starts_at)) + '">' +

@@ -3,7 +3,8 @@ import { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { texec, tq, tqOne, withTenantTx } from '../db/tenant';
 import { mexec, mq, mqOne } from '../db/master';
 import { requireCompany } from '../middleware/context';
-import { hashPassword } from '../auth/password';
+import { hashPassword, passwordProblem } from '../auth/password';
+import { holdsOwner, isOwnerHere, loginProblem } from '../lib/people-guard';
 import { sendResetLink } from '../auth/routes';
 import { Role, ROLE_LABEL, sortRoles } from '../permissions';
 import crypto from 'node:crypto';
@@ -31,7 +32,8 @@ async function shopRoles(companyId: number): Promise<Array<{ key: string; rank: 
  */
 function enumSafePrimary(roles: string[], primary: string): Role {
   if (ROLES.includes(primary)) return primary;
-  const fallback = ROLES.find(r => roles.includes(r));
+  const fallback = ROLES.find(r => roles.includes(r))
+    ?? (roles.includes('sales_manager') ? 'salesperson' : undefined);
   return fallback ?? 'technician';
 }
 
@@ -85,6 +87,9 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
     if (wanted.some(r => !defs.some(d => d.key === r))) {
       return reply.code(400).send({ error: 'Unknown role.' });
     }
+    if (wanted.includes('owner') && !isOwnerHere(ctx)) {
+      return reply.code(403).send({ error: 'Only an owner can make somebody an owner.' });
+    }
     const primary = enumSafePrimary(wanted, rankedPrimary(wanted, defs));
     const trades = (b.positionKeys && b.positionKeys.length)
       ? b.positionKeys
@@ -117,9 +122,8 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
       code = await uniqueCode();
     } else if (b.password && b.password.trim()) {
       tempPassword = b.password.trim();
-      if (tempPassword.length < 6) {
-        return reply.code(400).send({ error: 'A temporary password needs at least 6 characters.' });
-      }
+      const weak = passwordProblem(tempPassword);
+      if (weak) return reply.code(400).send({ error: weak });
     } else {
       tempPassword = randomPassword(12);
     }
@@ -131,8 +135,8 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
       await mexec("UPDATE users SET status = 'active' WHERE id = ? AND status = 'disabled'", [userId]);
     } else {
       const res = await mexec(
-        `INSERT INTO users (email, password_hash, login_code, name, must_change_pw)
-         VALUES (?, ?, ?, ?, ?)`,
+        `INSERT INTO users (email, password_hash, login_code, login_code_expires, name, must_change_pw)
+         VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 30 DAY), ?, ?)`,
         [email, tempPassword ? await hashPassword(tempPassword) : null, code, b.name, tempPassword ? 1 : 0]
       );
       userId = res.insertId;
@@ -146,11 +150,13 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
     await setRoles(userId, ctx.company!.id, wanted);
 
     await texec(ctx.company!.id,
-      `INSERT INTO staff (user_id, display_name, position_key, employee_code, active)
-       VALUES (?, ?, ?, ?, 1)
+      /* own_login says whether this shop made the sign-in. Written once: a row
+         that is already here keeps its answer. See lib/people-guard. */
+      `INSERT INTO staff (user_id, display_name, position_key, employee_code, active, own_login)
+       VALUES (?, ?, ?, ?, 1, ?)
        ON DUPLICATE KEY UPDATE display_name = VALUES(display_name),
          position_key = VALUES(position_key), employee_code = VALUES(employee_code), active = 1`,
-      [userId, b.name, listedTrade, b.employeeCode ?? null]
+      [userId, b.name, listedTrade, b.employeeCode ?? null, existing ? 0 : 1]
     );
     await setTrades(ctx.company!.id, userId, trades);
 
@@ -189,6 +195,11 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
     const defs = await shopRoles(ctx.company!.id);
     if (wanted && wanted.some(r => !defs.some(d => d.key === r))) {
       return reply.code(400).send({ error: 'Unknown role.' });
+    }
+
+    if (!await onShop(userId, ctx.company!.id)) return reply.code(404).send({ error: 'Not on this shop' });
+    if (!isOwnerHere(ctx) && (wanted?.includes('owner') || ((wanted || b.active !== undefined) && await holdsOwner(userId, ctx.company!.id)))) {
+      return reply.code(403).send({ error: 'Only an owner can change who is an owner.' });
     }
 
     /* Trades: the set given, or the single key for an older client. */
@@ -241,6 +252,9 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
       'SELECT 1 AS x FROM memberships WHERE user_id = ? AND company_id = ?', [userId, ctx.company!.id]);
     if (!mem) return reply.code(404).send({ error: 'Not on this shop' });
 
+    const no = await loginProblem(ctx, userId);
+    if (no) return reply.code(403).send({ error: no });
+
     const next = (email ?? '').trim().toLowerCase() || null;
 
     if (next) {
@@ -281,7 +295,12 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
     const { name } = req.body as { name?: string };
     if (!name || !name.trim()) return reply.code(400).send({ error: 'A name is required.' });
 
-    await mexec('UPDATE users SET name = ? WHERE id = ?', [name.trim(), userId]);
+    if (!await onShop(userId, ctx.company!.id)) return reply.code(404).send({ error: 'Not on this shop' });
+    /* The name on the login is shared with their other shops. Where that is not
+       this admin's to change, only the name this shop shows changes. */
+    if (!await loginProblem(ctx, userId)) {
+      await mexec('UPDATE users SET name = ? WHERE id = ?', [name.trim(), userId]);
+    }
     await texec(ctx.company!.id, 'UPDATE staff SET display_name = ? WHERE user_id = ?',
       [name.trim(), userId]);
     return { ok: true };
@@ -297,6 +316,8 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
     const mem = await mqOne<RowDataPacket>(
       'SELECT 1 AS x FROM memberships WHERE user_id = ? AND company_id = ?', [userId, ctx.company!.id]);
     if (!mem) return reply.code(404).send({ error: 'Not on this shop' });
+    const no = await loginProblem(ctx, userId);
+    if (no) return reply.code(403).send({ error: no });
 
     const code = await uniqueCode();
     await mexec(
@@ -349,16 +370,14 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
     const mem = await mqOne<RowDataPacket>(
       'SELECT 1 AS x FROM memberships WHERE user_id = ? AND company_id = ?', [userId, ctx.company!.id]);
     if (!mem) return reply.code(404).send({ error: 'Not on this shop' });
+    const no = await loginProblem(ctx, userId);
+    if (no) return reply.code(403).send({ error: no });
 
     let tempPassword: string;
     if (body.password && body.password.trim()) {
       tempPassword = body.password.trim();
-      if (tempPassword.length < 6) {
-        return reply.code(400).send({ error: 'A temporary password needs at least 6 characters.' });
-      }
-      if (tempPassword.length > 200) {
-        return reply.code(400).send({ error: 'That password is too long.' });
-      }
+      const weak = passwordProblem(tempPassword);
+      if (weak) return reply.code(400).send({ error: weak });
     } else {
       tempPassword = randomPassword(12);
     }
@@ -402,6 +421,9 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
     ).catch(() => null);
     const isOwner = holdsOwner ? Number(holdsOwner.n) > 0 : mem.role === 'owner';
 
+    if (isOwner && !isOwnerHere(ctx)) {
+      return reply.code(403).send({ error: 'Only an owner can remove an owner.' });
+    }
     if (isOwner) {
       const owners = await mqOne<RowDataPacket & { n: number }>(
         `SELECT COUNT(DISTINCT mr.user_id) AS n FROM membership_roles mr
@@ -468,6 +490,12 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
     if (wanted.some(r => !defs.some(d => d.key === r))) {
       return reply.code(400).send({ error: 'Unknown role.' });
     }
+    if (wanted.includes('owner') && !isOwnerHere(ctx)) {
+      return reply.code(403).send({ error: 'Only an owner can make somebody an owner.' });
+    }
+    /* Only somebody who was on this shop can be put back on it. */
+    const was = await tqOne<RowDataPacket>(ctx.company!.id, 'SELECT 1 AS x FROM staff WHERE user_id = ?', [userId]);
+    if (!was) return reply.code(404).send({ error: 'That person was never on this shop.' });
     const trades = (b.positionKeys && b.positionKeys.length)
       ? b.positionKeys
       : (b.positionKey ? [b.positionKey] : []);
@@ -478,7 +506,7 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
       [userId, ctx.company!.id, enumSafePrimary(wanted, rankedPrimary(wanted, defs)), trades[0] ?? null]
     );
     await setRoles(userId, ctx.company!.id, wanted);
-    await mexec(`UPDATE users SET status = 'active' WHERE id = ?`, [userId]);
+    await mexec(`UPDATE users SET status = 'active' WHERE id = ? AND status = 'disabled'`, [userId]);
     await texec(ctx.company!.id, 'UPDATE staff SET active = 1 WHERE user_id = ?', [userId]);
     await setTrades(ctx.company!.id, userId, trades);
 
@@ -638,10 +666,15 @@ export async function registerAdmin(app: FastifyInstance): Promise<void> {
   });
 }
 
+async function onShop(userId: number, companyId: number): Promise<boolean> {
+  return !!(await mqOne<RowDataPacket>(
+    'SELECT 1 AS x FROM memberships WHERE user_id = ? AND company_id = ?', [userId, companyId]));
+}
+
 async function uniqueCode(): Promise<string> {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   for (let i = 0; i < 20; i++) {
-    const code = Array.from(crypto.randomBytes(6)).map(b => alphabet[b % alphabet.length]).join('');
+    const code = Array.from(crypto.randomBytes(8)).map(b => alphabet[b % alphabet.length]).join('');
     const clash = await mqOne<RowDataPacket>('SELECT id FROM users WHERE login_code = ?', [code]);
     if (!clash) return code;
   }

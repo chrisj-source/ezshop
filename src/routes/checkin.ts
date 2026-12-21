@@ -2,7 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { tq, texec, tqOne, withTenantTx } from '../db/tenant';
 import { requireCompany, requireFeature } from '../middleware/context';
-import { extensionOf, storageKey, writeStream } from '../lib/storage';
+import { extAllowed, extensionOf, storageKey, writeStream } from '../lib/storage';
 import { isSuppressed, noteSuppressionHit } from '../lib/suppression';
 import { fireTrigger } from '../lib/pay';
 
@@ -57,6 +57,7 @@ export async function registerCheckin(app: FastifyInstance): Promise<void> {
   app.get('/api/clients/search', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
+    if (!ctx.caps.editRepairOrders && !ctx.caps.manageLeads) return reply.code(403).send({ error: 'Not permitted' });
     const q = String((req.query as { q?: string }).q ?? '').trim();
     if (q.length < 2) return { clients: [] };
 
@@ -102,6 +103,12 @@ export async function registerCheckin(app: FastifyInstance): Promise<void> {
       }
 
       const ext = extensionOf(part.filename ?? '', part.mimetype);
+      if (!extAllowed(ext)) {
+        part.file.resume();
+        return reply.code(415).send({
+          error: `Cannot accept a .${ext} file. Photos (JPEG, PNG, HEIC, GIF) and PDFs only.`
+        });
+      }
       const key = storageKey(cid, ext);
       const bytes = await writeStream(key, part.file);
 

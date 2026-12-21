@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { RowDataPacket } from 'mysql2/promise';
 import { mexec, mq, mqOne } from '../db/master';
 import { capsAt, requireCompany, requirePlatformOwner } from '../middleware/context';
+import { holdsOwner } from '../lib/people-guard';
 import { bringFromAnywhere, createLocation, directory, everyoneAt, groupBill, groupOf, joinGroup, leaveGroup, possibleParents, readBring, setGrant, shopsInGroup } from '../lib/locations';
 import { checkImport, importsFor, startImport } from '../lib/shop-import';
 import { saveTaxRule, STATE_PRESETS, TAX_PARTS, TaxPart, taxRule } from '../lib/tax';
@@ -214,6 +215,12 @@ export async function registerLocations(app: FastifyInstance): Promise<void> {
     if (!items.length) return reply.code(400).send({ error: 'Tick somebody to add.' });
     const here = await groupOf(ctx.company!.id), there = await groupOf(toId);
     if (!here || !there || here.id !== there.id) return reply.code(400).send({ error: 'Pick a shop in the group.' });
+    /* Roles come across with the person, so an owner is only brought by an owner. */
+    if (!ctx.isPlatformOwner && !await holdsOwner(ctx.user.id, toId)) {
+      for (const i of items) {
+        if (await holdsOwner(i.userId, i.fromId)) return reply.code(403).send({ error: 'Only an owner there can bring an owner across.' });
+      }
+    }
     if (!await mayAddAt(ctx, toId)) return reply.code(403).send({ error: 'You are not an admin at that shop.' });
     try {
       const n = await bringFromAnywhere(toId, items, { id: ctx.user.id, name: ctx.user.name });

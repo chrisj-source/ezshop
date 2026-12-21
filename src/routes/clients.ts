@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { RowDataPacket } from 'mysql2/promise';
 import { tq, texec, tqOne } from '../db/tenant';
 import { requireCompany } from '../middleware/context';
+import { mayReadClients } from '../permissions';
 import { auditRead } from '../lib/audit';
 import { actorFrom } from './audit';
 import { refuseEmail } from '../lib/suppression';
@@ -49,6 +50,8 @@ export async function registerClients(app: FastifyInstance): Promise<void> {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
 
+    if (!mayReadClients(ctx.caps)) return reply.code(403).send({ error: 'Not permitted' });
+
     const q = req.query as { kind?: string; active?: string };
     const where: string[] = [];
     const params: unknown[] = [];
@@ -83,7 +86,11 @@ export async function registerClients(app: FastifyInstance): Promise<void> {
       rows: rows.length
     });
 
-    return { clients: rows };
+    /* A retail customer's details follow the contact tick. Whoever edits files
+       keeps them: their edit form would otherwise save the blanks back. */
+    const contact = ctx.caps.viewCustomerContact || ctx.caps.editRepairOrders || ctx.caps.admin;
+    return { clients: contact ? rows : rows.map(r => r.kind !== 'retail' ? r
+      : { ...r, contact_name: null, phone: null, email: null, address: null, city: null, state: null, zip: null }) };
   });
 
   app.post('/api/clients', async (req, reply) => {
@@ -186,6 +193,8 @@ export async function registerClients(app: FastifyInstance): Promise<void> {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
     const id = Number((req.params as { id: string }).id);
+
+    if (!mayReadClients(ctx.caps)) return reply.code(403).send({ error: 'Not permitted' });
 
     const files = await tq<RowDataPacket[]>(ctx.company!.id, `
       SELECT r.id, r.ro_number, r.amount_cents, r.opened_at, r.closed_at,

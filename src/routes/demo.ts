@@ -26,14 +26,14 @@ export async function registerDemoRequests(app: FastifyInstance): Promise<void> 
    * Is the mail path actually configured?
    *
    * `curl -s https://easyshopauto.com/api/demo-request/health` answers in one
-   * line what otherwise takes a journalctl and a guess. It reports shape, never
-   * the key itself.
+   * line what otherwise takes a journalctl and a guess. It says set or
+   * missing and nothing else, because anybody can open it.
    */
   app.get('/api/demo-request/health', async () => ({
-    resendKey: config.mail.apiKey ? 'set (' + config.mail.apiKey.slice(0, 6) + '…)' : 'MISSING',
-    from: config.mail.from || 'MISSING',
-    to: config.mail.demoTo || 'MISSING',
-    replyToDefault: config.mail.replyTo || 'MISSING'
+    resendKey: config.mail.apiKey ? 'set' : 'MISSING',
+    from: config.mail.from ? 'set' : 'MISSING',
+    to: config.mail.demoTo ? 'set' : 'MISSING',
+    replyToDefault: config.mail.replyTo ? 'set' : 'MISSING'
   }));
 
 

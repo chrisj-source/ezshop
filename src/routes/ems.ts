@@ -277,6 +277,7 @@ export async function registerEms(app: FastifyInstance): Promise<void> {
   app.get('/api/ems/imports', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
+    if (!ctx.caps.acceptImports) return reply.code(403).send({ error: 'Not permitted' });
     if (!requireFeature(ctx, 'ems', reply)) return;
 
     const q = req.query as { state?: string };
@@ -310,6 +311,7 @@ export async function registerEms(app: FastifyInstance): Promise<void> {
   app.get('/api/ems/imports/:id', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
+    if (!ctx.caps.acceptImports) return reply.code(403).send({ error: 'Not permitted' });
     const id = Number((req.params as { id: string }).id);
     const cid = ctx.company!.id;
 

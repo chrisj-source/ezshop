@@ -2,7 +2,8 @@ import { FastifyInstance } from 'fastify';
 import { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { tq, texec, tqOne, withTenantTx } from '../db/tenant';
 import { requireCompany, requireFeature } from '../middleware/context';
-import { extensionOf, storageKey, writeStream } from '../lib/storage';
+import { extAllowed, extOfKey, extensionOf, serveAs, storageKey, writeStream } from '../lib/storage';
+import { mayReadLeads } from '../permissions';
 import { notify } from '../notify';
 import { consentReady, consentText, normalise, recordConsent } from '../lib/consent';
 import { isSuppressed } from '../lib/suppression';
@@ -128,7 +129,14 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
         continue;
       }
 
-      const key = storageKey(cid, extensionOf(part.filename ?? '', part.mimetype));
+      const ext = extensionOf(part.filename ?? '', part.mimetype);
+      if (!extAllowed(ext)) {
+        part.file.resume();
+        return reply.code(415).send({
+          error: `Cannot accept a .${ext} file. Photos (JPEG, PNG, HEIC, GIF) and PDFs only.`
+        });
+      }
+      const key = storageKey(cid, ext);
       const bytes = await writeStream(key, part.file);
 
       if (part.fieldname.startsWith('thumb')) {
@@ -374,6 +382,7 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
   app.get('/api/leads/:id/documents', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
+    if (!mayReadLeads(ctx.caps)) return reply.code(403).send({ error: 'Not permitted' });
     const id = Number((req.params as { id: string }).id);
 
     const rows = await tq<RowDataPacket[]>(ctx.company!.id, `
@@ -387,6 +396,7 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
   app.get('/api/lead-documents/:id', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
+    if (!mayReadLeads(ctx.caps)) return reply.code(403).send({ error: 'Not permitted' });
     const id = Number((req.params as { id: string }).id);
     const q = req.query as { variant?: string; download?: string };
 
@@ -400,9 +410,16 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
     const { readStream } = await import('../lib/storage');
     const wantThumb = q.variant === 'thumb' && doc.thumb_key;
 
-    reply.header('content-type', wantThumb ? 'image/jpeg' : (doc.mime_type ?? 'application/octet-stream'));
+    /* Off the extension this server assigned, never mime_type: that is whatever
+       the phone claimed, and a page served as a page runs as the person who
+       opens it. Same rule as routes/documents.ts. */
+    const served = wantThumb
+      ? { type: 'image/jpeg', disposition: 'inline' }
+      : serveAs(extOfKey(doc.storage_key), q.download === '1');
+    reply.header('content-type', served.type);
+    reply.header('x-content-type-options', 'nosniff');
     reply.header('content-disposition',
-      `${q.download === '1' ? 'attachment' : 'inline'}; filename="${doc.label.replace(/[^\w .-]/g, '_')}"`);
+      `${served.disposition}; filename="${doc.label.replace(/[^\w .-]/g, '_')}"`);
     reply.header('cache-control', 'private, max-age=31536000, immutable');
     return reply.send(readStream(wantThumb ? doc.thumb_key! : doc.storage_key));
   });

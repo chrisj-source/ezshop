@@ -1,3 +1,53 @@
+# a0.8.18 — sales manager overrides — 21 Dec 2026
+
+- **New role, Sales manager.** Starts with every lead and file, customer contact
+  details, and no dollar amounts. It carries the existing Sales manager tick, so
+  they join the lead round robin and hand out leads. A shop that already made a
+  role by that name keeps its own.
+- **Override on Sales pay**, on the manager: on or off, a percentage of the approved
+  total after the costs ticked, and the people under them.
+- Its own line on the commission report, saying who sold the job, and its own line
+  on the close-out sheet. A closed file's settled profit moves by the same amount.
+- Setting one up adds it to jobs where the salesperson has not been paid yet.
+- **Changing a pay plan now also updates files where the person is salesperson 2 or
+  3.** It only looked at salesperson 1.
+
+Known, not changed: turning off "Commission payable" on a file takes it off the
+close-out sheet but the commission still goes on the report. A promise decided after
+payday is taken off the salesperson only, not the manager.
+
+Migration: tenant 052.
+
+# a0.8.17 — security fixes — 21 Dec 2026
+
+From the audit of the same day. Each was reproduced on a test copy first.
+
+- **A shop's owner could take over any account**, platform admin included, by
+  adding the person and setting their password. Now refused; see CLAUDE.md,
+  "Sign-ins and access". Putting back a person needs them to have been on the shop.
+- **A web page could be uploaded as a contract photo and ran when opened.** Sales
+  and check-in take photos and PDFs only, and lead photos are served by the type
+  the server gave them. One uploaded before this now downloads instead of opening.
+- **Technicians could read customers, leads, estimates and other people's photos**
+  by calling the server directly. Each list now checks. They still see the
+  schedule, without phone numbers and without booking.
+- **Permissions-only people could make themselves owner.** Closed.
+- **Sign-in lock** is checked in the database's own clock and no longer gives away
+  a right guess. The count starts again after the lock runs out.
+- **Temporary passwords** need 10 characters, and open nothing but the screen that
+  replaces them.
+- **Sign-in codes** are 8 characters, stop after 90 days unused (30 if never used),
+  and do not work for platform admins.
+- **Google Calendar tokens** are sealed under `CREDENTIALS_KEY` on the next refresh.
+- **The mail check page** says set or missing only.
+- **`package-lock.json` is committed.** The server installs with `npm ci`.
+- **The nightly backup** runs from a root-owned copy.
+
+Not done: a second sign-in step, session ids are stored as they are, and the
+calendar return link is not tied to the person who started it.
+
+Migrations: master 015, tenant 051.
+
 # a0.8.16 — sales split starts at 100% — 21 Dec 2026
 
 - **Salesperson 1 shows 100% and is no longer typed.** The share is 100 less

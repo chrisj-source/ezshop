@@ -137,7 +137,7 @@ function plans(from: string, to: string, src: number, dst: number): Plan[] {
 
 /** Handled by hand below. */
 const SPECIAL = ['status_groups', 'lanes', 'statuses', 'sms_templates', 'positions', 'staff', 'staff_positions', 'staff_pay_plans',
-  'pay_plans', 'pay_plan_deductions', 'staff_sms', 'suppressions', 'external_invoices', 'roles', 'role_caps'];
+  'pay_plans', 'pay_plan_deductions', 'sales_overrides', 'sales_override_people', 'staff_sms', 'suppressions', 'external_invoices', 'roles', 'role_caps'];
 
 /** How the target works, which is its own, or scratch data. Left alone on purpose. */
 const LEFT = ['shop_settings', 'shop_hours', 'shop_closures', 'shop_holiday_prefs', 'status_routes', 'sms_reply_routing',
@@ -545,6 +545,8 @@ async function setup(c: Connection, a: Shop, b: Shop, cols: Map<string, string[]
   await copy('staff_positions', lacks('staff', 't.user_id = s.user_id'));
   await copy('pay_plan_deductions', lacks('pay_plans', 't.user_id = s.user_id'));
   await copy('pay_plans');
+  await copy('sales_override_people', lacks('sales_overrides', 't.user_id = s.manager_user_id'));
+  await copy('sales_overrides');
   const planned = (await rows(c, `SELECT DISTINCT user_id FROM ${b.db}.staff_pay_plans`)).map(r => Number(r.user_id));
   await copy('staff_pay_plans', `s.user_id NOT IN (${planned.join(', ') || '0'})`);
   await copy('staff_sms');

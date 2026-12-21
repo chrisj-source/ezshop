@@ -193,7 +193,8 @@ export async function registerTotalLoss(app: FastifyInstance): Promise<void> {
       LEFT JOIN vehicles v ON v.id = r.vehicle_id
       WHERE (r.total_loss_at IS NOT NULL OR r.cancelled_at IS NOT NULL)
         AND r.voided_at IS NULL AND r.close_date IS NULL
-      ORDER BY COALESCE(r.total_loss_at, r.cancelled_at)`);
+        ${ctx.caps.seesAllRepairOrders ? '' : 'AND EXISTS (SELECT 1 FROM ro_assignments a WHERE a.ro_id = r.id AND a.user_id = ?)'}
+      ORDER BY COALESCE(r.total_loss_at, r.cancelled_at)`, ctx.caps.seesAllRepairOrders ? [] : [ctx.user.id]);
 
     return { files: rows, lane: { key: 'total_loss', label: 'Total loss & canceled', number: '00' } };
   });

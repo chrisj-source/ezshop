@@ -126,7 +126,7 @@
   .lamt { font:400 11.5px var(--font); font-variant-numeric:tabular-nums; text-align:right; }
   .kind { font:600 8px var(--font); letter-spacing:.07em; text-transform:uppercase; padding:2px 6px; border-radius:3px; border:1px solid currentColor; justify-self:start; }
   .kind.drop { color:var(--acc2); }
-  .kind.commission { color:var(--done); }
+  .kind.commission, .kind.override { color:var(--done); }
   .kind.total_loss { color:var(--blocked); }
   .kind.recovery, .kind.adjustment { color:var(--stopped); }
   .adjhead { padding:8px 18px 4px; font:600 8.5px var(--font); letter-spacing:.12em; text-transform:uppercase; color:var(--stopped); }
@@ -178,6 +178,7 @@
 (function () {
   var api = Shell.api, esc = Shell.esc;
   var ME = null, VIEW = 'plans';
+  var DRAFT = null;  /* the override being edited, until it is saved */
   var DATA = null, SEL = null, REPORT = null, PERIOD = null, FILTER = '';
 
   function $(id) { return document.getElementById(id); }
@@ -273,6 +274,8 @@
       return;
     }
     if (SEL === null) SEL = DATA.people[0].userId;
+    /* A save redraws the screen. Stay where they were on the same person. */
+    var ed = $('editor'), top = ed && ed.dataset.u === String(SEL) ? ed.scrollTop : 0;
 
     $('main').innerHTML =
       '<div class="cols">' +
@@ -281,6 +284,7 @@
           var sub = !pl || !pl.mode ? 'Not set up'
             : (pl.rate + '% ' + (pl.mode === 'flat' ? 'of approval' : 'net of costs') +
                (pl.dropOn ? ' · ' + usd(pl.dropCents) + ' drop' + (pl.dropRecover ? '' : ' on top') : ''));
+          if (p.override && p.override.on) sub += ' · ' + p.override.rate + '% override on ' + p.override.people.length;
           return '<div class="person' + (p.userId === SEL ? ' sel' : '') + '" data-u="' + p.userId + '">' +
             '<div class="n">' + esc(p.name) + (!pl || !pl.mode ? '<span class="warn">No plan</span>' : '') + '</div>' +
             '<div class="s">' + esc(sub) + '</div></div>';
@@ -290,10 +294,17 @@
       '</div>';
 
     Array.prototype.forEach.call($('main').querySelectorAll('.person'), function (el) {
-      el.addEventListener('click', function () { SEL = Number(el.dataset.u); renderPlans(); });
+      el.addEventListener('click', function () {
+        var to = Number(el.dataset.u);
+        if (to === SEL) return;
+        if (DRAFT && DRAFT.dirty && !confirm('The override has not been saved. Leave without saving?')) return;
+        DRAFT = null; SEL = to; renderPlans();
+      });
     });
 
     renderEditor();
+    $('editor').dataset.u = SEL;
+    $('editor').scrollTop = top;
   }
 
   function renderEditor() {
@@ -376,7 +387,8 @@
           '<div><div class="t">Pay the drop regardless</div>' +
           '<div class="s">The drop fee stays paid and the total loss amount pays on top of it.</div></div></div>' +
       '</div>' +
-      '<div class="callout' + (tlBad ? ' bad' : '') + '">' + esc(tlLine) + '</div>';
+      '<div class="callout' + (tlBad ? ' bad' : '') + '">' + esc(tlLine) + '</div>' +
+      '<div id="ovBox"></div>';
 
     Array.prototype.forEach.call($('editor').querySelectorAll('.card[data-mode]'), function (b) {
       b.addEventListener('click', function () { save({ mode: b.dataset.mode }); });
@@ -408,7 +420,109 @@
       if (DATA.canEdit) save({ tlPayDrop: !pl.tlPayDrop });
     });
 
+    renderOverride();
     renderSide();
+  }
+
+  /* ----------------------------------------------------------- override */
+
+  function personName(id) {
+    var p = DATA.people.filter(function (x) { return x.userId === id; })[0];
+    return p ? p.name : 'somebody else';
+  }
+
+  /** Drawn on its own so a tick here does not redraw the plan above it. */
+  function renderOverride() {
+    var p = selected(), box = $('ovBox');
+    if (!p || !box) return;
+    var h = '<div class="sechead gap">Sales manager override</div>';
+    if (p.managerId) {
+      h += '<div class="hint" style="padding:0 0 8px">' + esc(p.name) + ' is under ' + esc(personName(p.managerId)) + '.</div>';
+    }
+    if (!p.canOverride) {
+      box.innerHTML = h + '<div class="hint">To pay ' + esc(p.name) + ' an override on other people\u2019s sales, ' +
+        'give them the Sales manager role in Admin first.</div>';
+      return;
+    }
+    if (!DRAFT || DRAFT.userId !== p.userId) {
+      var o = p.override || { on: false, rate: 0, people: [], costs: DATA.deductions.map(function (d) { return d.key; }) };
+      DRAFT = { userId: p.userId, on: o.on, rate: o.rate, costs: o.costs.slice(), people: o.people.slice(), dirty: false };
+    }
+    var d = DRAFT, ro = DATA.canEdit ? '' : ' disabled';
+    var tick = function (on) { return '<button class="tick' + (on ? ' on' : '') + '" aria-pressed="' + !!on + '"' + ro + '>✓</button>'; };
+
+    h += '<div class="togrow" id="ovOn">' + tick(d.on) +
+      '<div><div class="t">Pay this person an override</div>' +
+      '<div class="s">A percentage of what the people under them sell. The shop pays it on top of the salesperson\u2019s commission.</div></div></div>';
+    if (d.on) {
+      h += '<div class="fields"><div class="field"><div class="lbl">Override</div><div class="inline">' +
+          '<input id="ovRate" inputmode="decimal" value="' + d.rate + '"' + ro + '>' +
+          '<div class="unit">% of the approved total, after the costs ticked below</div></div></div></div>' +
+        '<div class="lbl" style="margin-top:16px">Costs taken out first</div><div class="deds">' +
+        DATA.deductions.map(function (x) {
+          var on = d.costs.indexOf(x.key) >= 0;
+          return '<div class="ded' + (on ? ' on' : '') + '" data-ovc="' + esc(x.key) + '">' + tick(on) +
+            '<div class="l">' + esc(x.label) + '</div><div class="h">' + esc(x.hint) + '</div></div>';
+        }).join('') + '</div>' +
+        '<div class="lbl" style="margin-top:16px">People under them</div><div class="deds">' +
+        DATA.people.filter(function (x) { return x.userId !== p.userId; }).map(function (x) {
+          var on = d.people.indexOf(x.userId) >= 0;
+          var side = !x.plan || !x.plan.mode ? 'no pay plan'
+            : (x.managerId && x.managerId !== p.userId ? 'under ' + personName(x.managerId) : '');
+          return '<div class="ded' + (on ? ' on' : '') + '" data-ovp="' + x.userId + '">' + tick(on) +
+            '<div class="l">' + esc(x.name) + '</div><div class="h">' + esc(side) + '</div></div>';
+        }).join('') + '</div>' +
+        '<div class="callout">The override is earned when the salesperson\u2019s commission is, and goes on the same report. ' +
+          'It is added to jobs where the salesperson has not been paid yet. Jobs already paid are left alone. ' +
+          'Somebody with no pay plan earns no commission, so there is no override on them.</div>';
+    }
+    h += DATA.canEdit ? '<div class="inline" style="margin-top:12px"><button class="btn" id="ovSave"' + (d.dirty ? '' : ' disabled') + '>Save override</button>' +
+      '<div class="msg" id="ovMsg">' + (d.dirty ? 'Not saved yet.' : '') + '</div></div>' : '';
+    box.innerHTML = h;
+    if (!DATA.canEdit) return;
+
+    var touch = function () { d.dirty = true; renderOverride(); };
+    var flip = function (list, v) { var i = list.indexOf(v); i >= 0 ? list.splice(i, 1) : list.push(v); touch(); };
+    $('ovOn').addEventListener('click', function () { d.on = !d.on; touch(); });
+    if ($('ovRate')) $('ovRate').addEventListener('input', function () {
+      d.rate = $('ovRate').value; d.dirty = true;
+      $('ovSave').disabled = false; $('ovMsg').textContent = 'Not saved yet.';
+    });
+    Array.prototype.forEach.call(box.querySelectorAll('[data-ovc]'), function (el) {
+      el.addEventListener('click', function () { flip(d.costs, el.dataset.ovc); });
+    });
+    Array.prototype.forEach.call(box.querySelectorAll('[data-ovp]'), function (el) {
+      el.addEventListener('click', function () { flip(d.people, Number(el.dataset.ovp)); });
+    });
+    $('ovSave').addEventListener('click', function () { saveOverride(p); });
+  }
+
+  function saveOverride(p) {
+    var d = DRAFT, was = p.override;
+    var note = function (t, ok) { var m = $('ovMsg'); if (m) { m.className = 'msg' + (ok ? ' ok' : ''); m.textContent = t; } };
+    var rate = Number(d.rate);
+    if (d.on && !(rate > 0 && rate <= 100)) return note('Enter a percentage above 0, up to 100.');
+    if (d.on && !d.people.length) return note('Tick at least one person under them.');
+    var moving = d.people.filter(function (id) {
+      var x = DATA.people.filter(function (y) { return y.userId === id; })[0];
+      return x && x.managerId && x.managerId !== p.userId;
+    });
+    if (moving.length && !confirm(moving.map(personName).join(' and ') + (moving.length === 1 ? ' is' : ' are') +
+      ' under another manager now. Move to ' + p.name + '? Overrides not paid yet move too.')) return;
+    if (was && was.on && !d.on && !confirm('Turn off the override for ' + p.name + '? Overrides not paid yet come off the report. Paid ones stay.')) return;
+    $('ovSave').disabled = true;
+    note('Saving…', true);
+    api('/api/pay/overrides/' + p.userId, { method: 'PUT',
+      body: JSON.stringify({ on: d.on, rate: rate || 0, costs: d.costs, people: d.people }) })
+      .then(function (r) {
+        DRAFT = null;
+        return load().then(function () {
+          note('Saved. ' + r.files + (r.files === 1 ? ' file' : ' files') + ' changed on sales pay.' +
+            (r.failed ? ' ' + r.failed + ' could not be updated. Save again to retry.' : ''), !r.failed);
+          if (r.failed) $('ovSave').disabled = false;
+        });
+      })
+      .catch(function (e) { if ($('ovSave')) $('ovSave').disabled = false; note(e.message); });
   }
 
   /** The person's own period, read off the ledger rather than guessed. */
@@ -438,7 +552,8 @@
           '<div class="hr"></div>' +
           '<div class="railhead" style="padding:0 0 6px;border:none">Lines</div>' +
           (lines.length ? lines.map(function (l) {
-            return '<div class="mrow"><div><div class="ml">' + esc(l.ro_number) + ' · ' + esc(l.kind.replace('_', ' ')) + '</div>' +
+            return '<div class="mrow"><div><div class="ml">' + esc(l.ro_number) + ' · ' + esc(l.kind.replace('_', ' ')) +
+              (l.source_name ? ' · ' + esc(l.source_name) : '') + '</div>' +
               '<div class="ml dim" style="font-size:9.5px">' + short(l.earned_at) +
               (l.paid_at ? ' · paid' : '') + '</div></div>' +
               '<div class="mv' + (Number(l.amount_cents) < 0 ? ' neg' : '') + '">' + usd(l.amount_cents) + '</div></div>';
@@ -534,7 +649,8 @@
   function row(l) {
     return '<div class="lgrid lrow">' +
       '<div class="lro">' + esc(l.ro_number) + '</div>' +
-      '<div class="lcell">' + esc(l.vehicle || '—') + (l.total_loss_at ? ' · total loss' : '') + '</div>' +
+      '<div class="lcell">' + esc(l.vehicle || '—') + (l.total_loss_at ? ' · total loss' : '') +
+        (l.source_name ? ' · sold by ' + esc(l.source_name) : '') + '</div>' +
       '<div><span class="kind ' + esc(l.kind) + '">' + esc(l.kind.replace('_', ' ')) + '</span></div>' +
       '<div class="lcell hide-sm">' + short(l.earned_at) + (l.paid_at ? ' · paid' : '') + '</div>' +
       '<div class="lcell hide-sm">' + (Number(l.basis_cents) ? usd(l.basis_cents) + ' @ ' + Number(l.rate_pct) + '%' : '—') + '</div>' +

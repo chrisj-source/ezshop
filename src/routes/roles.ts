@@ -2,7 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { RowDataPacket } from 'mysql2/promise';
 import { mq, mexec } from '../db/master';
 import { tq, texec, withTenantTx } from '../db/tenant';
-import { requireCompany } from '../middleware/context';
+import { Ctx, requireCompany } from '../middleware/context';
 import { CAP_DEFS, CapRow, RoleRow, byRank } from '../permissions';
 
 /**
@@ -35,6 +35,21 @@ const PRESETS: Record<string, Array<{ key: string; label: string; rank: number; 
       caps: ['labour_money', 'sees_all', 'any_status', 'assign', 'reports'] }
   ]
 };
+
+/** Does this role hold anything this person does not? Nobody hands out more than they have. */
+async function exceeds(ctx: Ctx, key: string): Promise<boolean> {
+  if (ctx.roles.includes('owner')) return false;
+  if (key === 'owner') return true;
+  const rows = await tq<Array<RowDataPacket & CapRow>>(ctx.company!.id,
+    'SELECT role_key, cap_key, can_see, can_change FROM role_caps WHERE role_key = ?', [key]);
+  const [role] = await tq<Array<RowDataPacket & RoleRow>>(ctx.company!.id, 'SELECT own_only FROM roles WHERE role_key = ?', [key]);
+  if (!role || (!role.own_only && !ctx.caps.seesAllRepairOrders && rows.some(r => r.cap_key === 'sees_all' && r.can_see))) return true;
+  return rows.some(r => {
+    const d = CAP_DEFS.find(x => x.key === r.cap_key);
+    return !!d && ((r.can_see && !ctx.caps[d.see]) || (!!r.can_change && !!d.change && !ctx.caps[d.change]));
+  });
+}
+const TOO_MUCH = 'You can only give out permissions you have yourself. Ask an owner.';
 
 function keyFrom(label: string, taken: Set<string>): string {
   const base = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 28) || 'role';
@@ -120,6 +135,8 @@ export async function registerRoles(app: FastifyInstance): Promise<void> {
       return reply.code(409).send({ error: 'A role by that name already exists.' });
     }
 
+    if (b.copyFrom && await exceeds(ctx, b.copyFrom)) return reply.code(403).send({ error: TOO_MUCH });
+
     const key = keyFrom(label, new Set(existing.map(r => r.role_key)));
     const rank = Number.isFinite(b.rank) ? Number(b.rank) : 100;
 
@@ -181,6 +198,7 @@ export async function registerRoles(app: FastifyInstance): Promise<void> {
       if (role.locked === 'owner' && b.ownOnly) {
         return reply.code(400).send({ error: 'The Owner role always sees the whole shop.' });
       }
+      if (!b.ownOnly && !ctx.caps.seesAllRepairOrders) return reply.code(403).send({ error: TOO_MUCH });
       sets.push('own_only = ?'); vals.push(b.ownOnly ? 1 : 0);
       said.push(b.ownOnly ? 'own work only' : 'sees the whole shop');
     }
@@ -216,6 +234,14 @@ export async function registerRoles(app: FastifyInstance): Promise<void> {
     const change = def.change ? b.change === true : false;
     /* Change without see is not a state anyone means. */
     const finalSee = change ? true : see;
+
+    /* Taking a tick away is always allowed. Adding one you do not hold is not. */
+    const [had] = await tq<Array<RowDataPacket & CapRow>>(cid,
+      'SELECT can_see, can_change FROM role_caps WHERE role_key = ? AND cap_key = ?', [key, def.key]);
+    if ((finalSee && !had?.can_see && !ctx.caps[def.see])
+        || (change && !had?.can_change && def.change && !ctx.caps[def.change])) {
+      return reply.code(403).send({ error: TOO_MUCH });
+    }
 
     if (!finalSee && !change) {
       await texec(cid, 'DELETE FROM role_caps WHERE role_key = ? AND cap_key = ?', [key, def.key]);
@@ -272,6 +298,7 @@ export async function registerRoles(app: FastifyInstance): Promise<void> {
           needsMoveTo: true
         });
       }
+      if (await exceeds(ctx, moveTo)) return reply.code(403).send({ error: TOO_MUCH });
       for (const h of holders) {
         await mexec(
           `INSERT IGNORE INTO membership_roles (user_id, company_id, role_key) VALUES (?, ?, ?)`,

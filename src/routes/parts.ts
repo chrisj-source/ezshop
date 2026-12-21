@@ -3,7 +3,8 @@ import { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { tq, texec, tqOne, withTenantTx } from '../db/tenant';
 import { requireCompany, requireFeature } from '../middleware/context';
 import { notify } from '../notify';
-import { scrubMoney } from '../permissions';
+import { mayReadParts, scrubMoney } from '../permissions';
+import { mayTouch } from './ro';
 import { audit, diff } from '../lib/audit';
 import { actorFrom } from './audit';
 
@@ -48,6 +49,8 @@ export async function registerParts(app: FastifyInstance): Promise<void> {
     if (!requireFeature(ctx, 'parts', reply)) return;
 
     const q = req.query as { state?: string; roId?: string; any?: string };
+    /* The whole list is the parts desk's. Anybody else may ask about their own file. */
+    if (!mayReadParts(ctx.caps) && !(q.roId && await mayTouch(ctx, Number(q.roId)))) return reply.code(403).send({ error: 'Not permitted' });
     /* The desk list is open files only. Asked for one file by id ("Open parts
        for this RO"), it is that file's lines whatever its state — a closed or
        picked-up car still has parts, and saying it has none was simply wrong. */
@@ -480,6 +483,7 @@ export async function registerParts(app: FastifyInstance): Promise<void> {
   app.get('/api/vendors', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
+    if (!mayReadParts(ctx.caps)) return reply.code(403).send({ error: 'Not permitted' });
     const all = (req.query as { all?: string }).all === '1' && ctx.caps.admin;
 
     const vendors = await tq<RowDataPacket[]>(ctx.company!.id, `
@@ -625,6 +629,7 @@ export async function registerParts(app: FastifyInstance): Promise<void> {
   app.get('/api/parts/returns', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
+    if (!mayReadParts(ctx.caps)) return reply.code(403).send({ error: 'Not permitted' });
     if (!requireFeature(ctx, 'parts', reply)) return;
 
     const rows = await tq<RowDataPacket[]>(ctx.company!.id, `

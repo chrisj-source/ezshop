@@ -166,10 +166,10 @@ sudo chown -R easyshop:easyshop /srv/easyshop /srv/easyshop-storage
 cd /srv/easyshop
 # clone, rsync, or scp the repo here so that this file is /srv/easyshop/server/DEPLOY.md
 cd server
-npm install
+npm ci
 ```
 
-`npm install` is where `sharp` arrives — the resizer. If it cannot fetch a
+`npm ci` is where `sharp` arrives — the resizer. If it cannot fetch a
 prebuilt binary for your architecture it says so; then:
 
 ```bash
@@ -293,10 +293,18 @@ root in over the local socket. Try it once by hand and look for `BACKUP OK`:
 sudo bash /srv/easyshop/scripts/backup.sh
 ```
 
-Then every night at 2:15, in root's crontab (`sudo crontab -e`):
+Then copy it somewhere only root can change. The app's own login can write to
+`/srv/easyshop`, so root must never run a script from there on a schedule:
+
+```bash
+sudo install -o root -g root -m 700 /srv/easyshop/scripts/backup.sh /usr/local/sbin/easyshop-backup
+```
+
+Run that line again whenever `scripts/backup.sh` changes. Every night at 2:15, in
+root's crontab (`sudo crontab -e`):
 
 ```
-15 2 * * * /bin/bash /srv/easyshop/scripts/backup.sh >> /var/log/easyshop-backup.log 2>&1
+15 2 * * * /usr/local/sbin/easyshop-backup >> /var/log/easyshop-backup.log 2>&1
 ```
 
 Each night is a folder in `/srv/backups` with one dump per database and the
@@ -320,7 +328,7 @@ else. A backup that lives only on the machine it backs up is not a backup.
 ```bash
 cd /srv/easyshop/server
 git pull                     # or rsync the new code over
-npm install                  # only if package.json changed
+npm ci                       # only if package-lock.json changed
 npm run build
 npm run migrate              # safe to run when there is nothing to do
 sudo systemctl restart easyshop

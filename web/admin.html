@@ -330,7 +330,7 @@
       return rolesOf(p).indexOf(r) >= 0;
     });
   }
-  function isSales(p) { return rolesOf(p).indexOf('salesperson') >= 0; }
+  function isSales(p) { return rolesOf(p).indexOf('salesperson') >= 0 || rolesOf(p).indexOf('sales_manager') >= 0; }
 
   /** A tech with nothing set for any job type is the one worth chasing. */
   function hasNoPlan(p) {

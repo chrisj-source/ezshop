@@ -6,6 +6,8 @@
  * and what that role may see.
  */
 window.Shell = (function () {
+  /* The same list as mayReadClients on the server. */
+  var CLIENTS = ['seesAllRepairOrders', 'editRepairOrders', 'viewLeads', 'manageWholesaleClients', 'viewCustomerContact', 'admin'];
   var ME = null;
   /* The panel opens on what is new, which is what the bell is counting. */
   var INBOX_FILTER = 'new';
@@ -14,7 +16,7 @@ window.Shell = (function () {
     { key: 'board',    href: '/board.html',    label: 'Board',    feature: 'board' },
     { key: 'parts',    href: '/parts.html',    label: 'Parts',    feature: 'parts',   cap: 'manageParts' },
     { key: 'leads',    href: '/crm.html',      label: 'Leads',    feature: 'leads',   cap: 'viewLeads' },
-    { key: 'clients',  href: '/crm.html#clients', label: 'Clients', feature: 'clients' },
+    { key: 'clients',  href: '/crm.html#clients', label: 'Clients', feature: 'clients', any: CLIENTS },
     { key: 'schedule', href: '/schedule.html', label: 'Schedule', feature: 'sched' },
     { key: 'import',   href: '/import.html',   label: 'Import',   feature: 'ems',     cap: 'acceptImports' },
     { key: 'closed',   href: '/closed.html',   label: 'Closed',   feature: 'board',   cap: 'closeRepairOrders' },
@@ -145,6 +147,8 @@ window.Shell = (function () {
   }
 
   function mount(opts) {
+    /* The server answers nothing else until a temporary password is replaced. */
+    if (opts.me && opts.me.user && opts.me.user.mustChangePassword) { location.href = '/set-password.html'; return; }
     ME = opts.me;
     var active = opts.active;
     landmarks();
@@ -154,6 +158,7 @@ window.Shell = (function () {
       nav.innerHTML = NAV.filter(function (n) {
         if (n.feature && ME.features.indexOf(n.feature) < 0) return false;
         if (n.cap && !ME.caps[n.cap]) return false;
+      if (n.any && !n.any.some(function (c) { return ME.caps[c]; })) return false;
         return true;
       }).map(function (n) {
         return '<a href="' + n.href + '" class="navlink' + (n.key === active ? ' sel' : '') +
@@ -322,7 +327,7 @@ window.Shell = (function () {
       d: 'M4 6h16v14H4z M8 3v4 M16 3v4 M4 10.5h16' },
     { key: 'parts', href: '/parts.html', label: 'Parts', feature: 'parts', cap: 'manageParts',
       d: 'M12 8.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7z M12 3v2.5 M12 18.5V21 M3 12h2.5 M18.5 12H21 M5.6 5.6l1.8 1.8 M16.6 16.6l1.8 1.8 M18.4 5.6l-1.8 1.8 M7.4 16.6l-1.8 1.8' },
-    { key: 'clients', href: '/clients.html', label: 'Clients', feature: 'clients',
+    { key: 'clients', href: '/clients.html', label: 'Clients', feature: 'clients', any: CLIENTS,
       d: 'M12 11.5a4 4 0 100-8 4 4 0 000 8z M4.5 20.5c0-3.6 3.4-5.5 7.5-5.5s7.5 1.9 7.5 5.5' }
   ];
 
@@ -338,6 +343,7 @@ window.Shell = (function () {
     var allowed = NAV.filter(function (n) {
       if (n.feature && ME.features.indexOf(n.feature) < 0) return false;
       if (n.cap && !ME.caps[n.cap]) return false;
+      if (n.any && !n.any.some(function (c) { return ME.caps[c]; })) return false;
       return true;
     });
     var keys = allowed.map(function (n) { return n.key; });

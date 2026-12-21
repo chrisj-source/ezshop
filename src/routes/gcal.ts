@@ -4,6 +4,7 @@ import { RowDataPacket } from 'mysql2/promise';
 import { config } from '../config';
 import { texec, tqOne } from '../db/tenant';
 import { requireCompany } from '../middleware/context';
+import { seal, unseal } from '../lib/secretbox';
 
 /**
  * Google Calendar — push only.
@@ -40,6 +41,14 @@ export function googleConfigured(): boolean {
   return Boolean(config.google.clientId && config.google.clientSecret);
 }
 
+/**
+ * Google's tokens are kept sealed, like the texting ones. A value from before
+ * a0.8.17 is plain and is read as it is; the next refresh seals it. With no
+ * CREDENTIALS_KEY on the server they are kept plain, as they were.
+ */
+const keep = (t: string | null): string | null => t && config.credentialsKey ? seal(t) : t;
+const read = (t: string | null): string | null => t && t.startsWith('v1.') ? unseal(t) : t;
+
 function redirectUri(): string {
   return config.google.redirectUri || `${config.appUrl}/api/calendar/callback`;
 }
@@ -69,7 +78,7 @@ async function connectionFor(cid: number): Promise<Conn | null> {
 async function accessToken(cid: number, conn: Conn): Promise<string | null> {
   const stillGood = conn.access_token && conn.expires_at &&
     new Date(conn.expires_at).getTime() - Date.now() > 60_000;
-  if (stillGood) return conn.access_token;
+  if (stillGood) return read(conn.access_token);
   if (!conn.refresh_token) return null;
 
   const res = await fetch(TOKEN, {
@@ -78,7 +87,7 @@ async function accessToken(cid: number, conn: Conn): Promise<string | null> {
     body: new URLSearchParams({
       client_id: config.google.clientId,
       client_secret: config.google.clientSecret,
-      refresh_token: conn.refresh_token,
+      refresh_token: read(conn.refresh_token)!,
       grant_type: 'refresh_token'
     })
   });
@@ -93,10 +102,10 @@ async function accessToken(cid: number, conn: Conn): Promise<string | null> {
 
   await texec(cid,
     `UPDATE calendar_connections
-     SET access_token = ?, expires_at = DATE_ADD(NOW(), INTERVAL ? SECOND),
+     SET access_token = ?, refresh_token = ?, expires_at = DATE_ADD(NOW(), INTERVAL ? SECOND),
          state = 'connected', last_error = NULL
      WHERE id = ?`,
-    [j.access_token, Number(j.expires_in ?? 3600), conn.id]);
+    [keep(j.access_token), keep(read(conn.refresh_token)), Number(j.expires_in ?? 3600), conn.id]);
 
   return j.access_token;
 }
@@ -271,7 +280,7 @@ export async function registerCalendar(app: FastifyInstance): Promise<void> {
         account_email = VALUES(account_email), access_token = VALUES(access_token),
         refresh_token = COALESCE(VALUES(refresh_token), refresh_token),
         expires_at = VALUES(expires_at), state = 'connected', last_error = NULL`,
-      [calendarId, calendarName, email, tok.access_token, tok.refresh_token ?? null,
+      [calendarId, calendarName, email, keep(tok.access_token), keep(tok.refresh_token ?? null),
        Number(tok.expires_in ?? 3600)]);
 
     return reply.redirect('/admin.html?tab=settings&calendar=connected');

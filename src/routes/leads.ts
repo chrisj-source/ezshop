@@ -14,7 +14,7 @@ import { daysBetweenSql, shopToday, tzOffset, wallClock } from '../lib/shoptime'
 import { audit } from '../lib/audit';
 import { actorFrom } from './audit';
 import { isSuppressed, noteSuppressionHit, refuseEmail } from '../lib/suppression';
-import { scrubCustomer } from '../permissions';
+import { mayReadLeads, scrubCustomer } from '../permissions';
 import {
   workingHoursBetween, shopCalendar, Calendar
 } from '../lib/shophours';
@@ -196,6 +196,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
     if (!requireFeature(ctx, 'leads', reply)) return;
+    if (!mayReadLeads(ctx.caps)) return reply.code(403).send({ error: 'Not permitted' });
 
     const q = req.query as { state?: string; mine?: string; settled?: string; deleted?: string };
     const where: string[] = [];
@@ -310,6 +311,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
   app.get('/api/leads/:id', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
+    if (!mayReadLeads(ctx.caps)) return reply.code(403).send({ error: 'Not permitted' });
     const id = Number((req.params as { id: string }).id);
     const cid = ctx.company!.id;
 
@@ -874,6 +876,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
   app.post('/api/leads/:id/notes', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
+    if (!mayReadLeads(ctx.caps)) return reply.code(403).send({ error: 'Not permitted' });
     const id = Number((req.params as { id: string }).id);
     const { body } = req.body as { body?: string };
     if (!body?.trim()) return reply.code(400).send({ error: 'Note is empty' });

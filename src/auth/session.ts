@@ -70,7 +70,7 @@ export async function createSession(
     [id, userId, companyId, meta.impersonating ? 1 : 0, ipToBuffer(meta.ip),
      (meta.userAgent ?? '').slice(0, 255), config.sessionDays]
   );
-  await mexec('UPDATE users SET last_login_at = NOW(), failed_logins = 0 WHERE id = ?', [userId]);
+  await mexec('UPDATE users SET last_login_at = NOW(), failed_logins = 0, locked_until = NULL WHERE id = ?', [userId]);
   return id;
 }
 

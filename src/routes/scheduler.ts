@@ -3,6 +3,7 @@ import { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { tq, texec, tqOne, withTenantTx } from '../db/tenant';
 import { requireCompany, requireFeature } from '../middleware/context';
 import { pushAppointment } from './gcal';
+import { mayBook } from '../permissions';
 import { atShopWallClock, closedReason, nextOpen, shopCalendar } from '../lib/shophours';
 import { wallClock } from '../lib/shoptime';
 import { mexec } from '../db/master';
@@ -85,7 +86,9 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
       [from, days, from]
     );
 
-    return { from, days, appointments: rows, capacity: cap, used, timeOff };
+    /* Everybody sees the week. The phone number goes to those who book or call. */
+    return { from, days, capacity: cap, used, timeOff, canBook: mayBook(ctx.caps),
+      appointments: mayBook(ctx.caps) ? rows : rows.map(r => ({ ...r, phone: null })) };
   });
 
   /** Days with room, so a rep on the road knows what to promise. */
@@ -144,6 +147,7 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
   app.post('/api/schedule', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
+    if (!mayBook(ctx.caps)) return reply.code(403).send({ error: 'You can see the schedule but not change it.' });
     if (!requireFeature(ctx, 'sched', reply)) return;
 
     const cid = ctx.company!.id;
@@ -247,6 +251,7 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
   app.patch('/api/schedule/:id', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
+    if (!mayBook(ctx.caps)) return reply.code(403).send({ error: 'You can see the schedule but not change it.' });
     const id = Number((req.params as { id: string }).id);
     const b = req.body as Record<string, unknown>;
 
@@ -328,6 +333,7 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
   app.delete('/api/schedule/:id', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
+    if (!mayBook(ctx.caps)) return reply.code(403).send({ error: 'You can see the schedule but not change it.' });
 
     const id = Number((req.params as { id: string }).id);
     if (!id) return reply.code(400).send({ error: 'No appointment id.' });

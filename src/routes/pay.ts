@@ -1,12 +1,12 @@
 import { FastifyInstance } from 'fastify';
 import { RowDataPacket } from 'mysql2/promise';
 import { mq } from '../db/master';
-import { tq, texec, withTenantTx } from '../db/tenant';
+import { tq, tqOne, texec, withTenantTx } from '../db/tenant';
 import { requireCompany } from '../middleware/context';
 import {
   DEDUCTIONS, PAY_WHEN, TRIGGERS, TriggerKey,
   correctTrigger, isoDay, loadPlan, payPeriodEnd,
-  periodEndFor, reconcilePerson, targetLines
+  periodEndFor, reconcileOverrides, reconcilePerson, targetLines
 } from '../lib/pay';
 
 /**
@@ -81,15 +81,39 @@ export async function registerPay(app: FastifyInstance): Promise<void> {
 
     const endDay = await payPeriodEnd(cid);
 
+    /* Overrides. Whoever holds the Sales manager role or tick can be paid one. */
+    const overrides = await tq<RowDataPacket[]>(cid, 'SELECT user_id, active, rate_pct, cost_keys FROM sales_overrides');
+    const under = await tq<RowDataPacket[]>(cid, 'SELECT sales_user_id, manager_user_id FROM sales_override_people');
+    const mgrCaps = await tq<RowDataPacket[]>(cid, "SELECT role_key FROM role_caps WHERE cap_key = 'sales_manager' AND can_see = 1");
+    const mgrRoles = new Set(['owner', 'sales_manager', ...mgrCaps.map(r => String(r.role_key))]);
+
+    /* Somebody taken off the shop with an override still on stays listed, or
+       nobody could turn it off. */
+    const gone = overrides.filter(o => Number(o.active) && !people.some(p => Number(p.user_id) === Number(o.user_id)));
+    if (gone.length) {
+      const names = await tq<RowDataPacket[]>(cid, 'SELECT user_id, display_name AS name FROM staff WHERE user_id IN (?)',
+        [gone.map(g => Number(g.user_id))]);
+      for (const n of names) people.push({ user_id: Number(n.user_id), name: `${n.name} (no longer at this shop)` } as typeof people[number]);
+    }
+
     const out = people
       .filter(p => (rolesOf.get(p.user_id) ?? []).some(r => salesRoles.has(r))
-        || plans.some(pl => pl.user_id === p.user_id))
+        || plans.some(pl => pl.user_id === p.user_id)
+        || (rolesOf.get(p.user_id) ?? []).includes('sales_manager')
+        || overrides.some(o => Number(o.user_id) === Number(p.user_id)))
       .map(p => {
         const plan = plans.find(pl => pl.user_id === p.user_id);
+        const ov = overrides.find(o => Number(o.user_id) === Number(p.user_id));
         return {
           userId: p.user_id,
           name: p.name,
           roles: rolesOf.get(p.user_id) ?? [],
+          canOverride: !!ov || (rolesOf.get(p.user_id) ?? []).some(r => mgrRoles.has(r)),
+          managerId: Number(under.find(x => Number(x.sales_user_id) === Number(p.user_id))?.manager_user_id) || null,
+          override: ov ? {
+            on: !!Number(ov.active), rate: Number(ov.rate_pct), costs: String(ov.cost_keys).split(',').filter(Boolean),
+            people: under.filter(x => Number(x.manager_user_id) === Number(p.user_id)).map(x => Number(x.sales_user_id))
+          } : null,
           plan: plan ? {
             mode: plan.mode,
             rate: Number(plan.rate_pct),
@@ -168,6 +192,60 @@ export async function registerPay(app: FastifyInstance): Promise<void> {
        and the difference comes through as an adjustment. */
     const files = await reconcilePerson(cid, userId, `pay plan changed by ${ctx.user.name}`);
     return { ok: true, filesReconciled: files };
+  });
+
+  /**
+   * A manager's override: on or off, the percentage, the costs taken out first,
+   * and who is under them. One request for the lot, so the ledger is brought
+   * into line once.
+   */
+  app.put('/api/pay/overrides/:userId', async (req, reply) => {
+    const ctx = requireCompany(req, reply);
+    if (!ctx) return;
+    if (!ctx.caps.editPayPlans) return reply.code(403).send({ error: 'Not permitted' });
+    const cid = ctx.company!.id;
+    const userId = Number((req.params as { userId: string }).userId);
+    const b = (req.body ?? {}) as { on?: boolean; rate?: number; costs?: string[]; people?: number[] };
+
+    const rate = Math.round(Number(b.rate) * 1000) / 1000;
+    if (!Number.isFinite(rate) || rate < 0 || rate > 100) return reply.code(400).send({ error: 'The override has to be between 0 and 100%.' });
+    const on = b.on === true;
+    if (on && !rate) return reply.code(400).send({ error: 'Enter the override percentage.' });
+    const list = Array.isArray(b.costs) ? b.costs : [];
+    const costs = DEDUCTIONS.map(d => d.key).filter(k => list.includes(k));
+    const ids = [...new Set((Array.isArray(b.people) ? b.people : []).map(Number))];
+    if (ids.includes(userId)) return reply.code(400).send({ error: 'Somebody cannot be under themselves.' });
+
+    const members = await mq<RowDataPacket[]>(
+      "SELECT user_id FROM memberships WHERE company_id = ? AND status = 'active' AND user_id IN (?)", [cid, [userId, ...ids]]);
+    const here = new Set(members.map(m => Number(m.user_id)));
+    const had = await tqOne<RowDataPacket>(cid, 'SELECT active, rate_pct, cost_keys FROM sales_overrides WHERE user_id = ?', [userId]);
+    if (!here.has(userId) && (on || !had)) return reply.code(404).send({ error: 'That person is not on this shop.' });
+    const before = (await tq<RowDataPacket[]>(cid, 'SELECT sales_user_id FROM sales_override_people WHERE manager_user_id = ?', [userId]))
+      .map(r => Number(r.sales_user_id));
+    if (ids.some(i => !here.has(i) && !before.includes(i))) return reply.code(400).send({ error: 'Somebody on that list is not on this shop.' });
+
+    await withTenantTx(cid, async (c) => {
+      await c.query(`
+        INSERT INTO sales_overrides (user_id, active, rate_pct, cost_keys, updated_by) VALUES (?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE active = VALUES(active), rate_pct = VALUES(rate_pct),
+          cost_keys = VALUES(cost_keys), updated_by = VALUES(updated_by)`,
+        [userId, on ? 1 : 0, rate, costs.join(','), ctx.user.id]);
+      await c.query('DELETE FROM sales_override_people WHERE manager_user_id = ?', [userId]);
+      /* One manager each: ticking somebody here takes them off the other list. */
+      for (const id of ids) {
+        await c.query(`INSERT INTO sales_override_people (sales_user_id, manager_user_id) VALUES (?, ?)
+          ON DUPLICATE KEY UPDATE manager_user_id = VALUES(manager_user_id)`, [id, userId]);
+      }
+      await c.query(
+        `INSERT INTO audit_log (user_id, user_name, entity, entity_id, action, detail)
+         VALUES (?, ?, 'pay_plan', ?, 'override.saved', ?)`,
+        [ctx.user.id, ctx.user.name, userId, JSON.stringify({ on, rate, costs, people: ids,
+          was: had ? { on: !!Number(had.active), rate: Number(had.rate_pct), costs: had.cost_keys, people: before } : null })]);
+    });
+
+    const moved = await reconcileOverrides(cid, [...new Set([...before, ...ids])], `override changed by ${ctx.user.name}`);
+    return { ok: true, ...moved };
   });
 
   app.patch('/api/pay/period', async (req, reply) => {
@@ -289,7 +367,7 @@ export async function registerPay(app: FastifyInstance): Promise<void> {
     const rows = await tq<RowDataPacket[]>(cid, `
       SELECT cl.id, cl.ro_id, cl.user_id, cl.kind, cl.amount_cents, cl.basis_cents, cl.rate_pct,
              cl.trigger_key, cl.earned_at, cl.period_end, cl.paid_at, cl.paid_cents,
-             cl.supersedes_id, cl.note,
+             cl.supersedes_id, cl.note, cl.source_user_id,
              r.ro_number, r.total_loss_at,
              CONCAT_WS(' ', v.year, v.make, v.model) AS vehicle
       FROM commission_lines cl
@@ -312,6 +390,7 @@ export async function registerPay(app: FastifyInstance): Promise<void> {
 
     for (const r of rows) {
       const uid = Number(r.user_id);
+      if (r.source_user_id) r.source_name = nameOf.get(Number(r.source_user_id)) ?? null;
       if (!people.has(uid)) {
         people.set(uid, {
           userId: uid, name: nameOf.get(uid) ?? `User ${uid}`,
@@ -414,8 +493,6 @@ export async function registerPay(app: FastifyInstance): Promise<void> {
     const period = periodEndFor(new Date(), endDay);
 
     const plan = await loadPlan(cid, ctx.user.id);
-    if (!plan) return { plan: null, period, lines: [], owedCents: 0 };
-
     const lines = await tq<RowDataPacket[]>(cid, `
       SELECT cl.kind, cl.amount_cents, cl.earned_at, cl.period_end, cl.paid_at, cl.note,
              r.ro_number, CONCAT_WS(' ', v.year, v.make, v.model) AS vehicle

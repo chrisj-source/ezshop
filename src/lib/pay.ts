@@ -137,6 +137,7 @@ export interface FileRow extends RowDataPacket {
   cancelled_at: Date | null;
   voided_at: Date | null;
   sales_user_id: number | null;
+  commission_payable: number;
 }
 
 async function fileFor(companyId: number, roId: number): Promise<FileRow | null> {
@@ -144,6 +145,7 @@ async function fileFor(companyId: number, roId: number): Promise<FileRow | null>
     SELECT r.id, r.ro_number, r.amount_cents, r.parts_cost_cents, r.sublet_cost_cents,
            r.rental_cost_cents, r.towing_cost_cents, r.materials_cost_cents,
            r.discount_cents, r.shortpay_cents, r.total_loss_at, r.cancelled_at, r.voided_at,
+           r.commission_payable,
            (SELECT COALESCE(SUM(cr.delta_cents), 0) FROM commission_reviews cr WHERE cr.ro_id = r.id)
              AS reviewed_promise_cents,
            a.user_id AS sales_user_id
@@ -155,7 +157,7 @@ async function fileFor(companyId: number, roId: number): Promise<FileRow | null>
 export interface Deduction { key: string; label: string; cents: number }
 
 /** What comes out, line by line, so the screen can show the arithmetic. */
-export function deductionsOf(file: FileRow, plan: Plan, taxCents: number): Deduction[] {
+export function deductionsOf(file: FileRow, plan: Pick<Plan, 'mode' | 'deductions'>, taxCents: number): Deduction[] {
   if (plan.mode === 'flat') return [];
   const out: Deduction[] = [];
   for (const d of DEDUCTIONS) {
@@ -171,13 +173,67 @@ export function deductionsOf(file: FileRow, plan: Plan, taxCents: number): Deduc
 
 interface TargetLine {
   user_id: number;
-  kind: 'drop' | 'commission' | 'total_loss' | 'recovery';
+  kind: 'drop' | 'commission' | 'total_loss' | 'recovery' | 'override';
   amount_cents: number;
   basis_cents: number;
   rate_pct: number;
   trigger_key: TriggerKey | null;
   earned_at: Date;
   note: string | null;
+  /** Override lines only: whose sale it was, and the costs it was worked out on. */
+  source_user_id?: number;
+  cost_keys?: string;
+}
+
+/** What a manager is paid on one salesperson's share of one file. */
+export interface OverrideTerms {
+  managerId: number; managerName: string; salesName: string; ratePct: number; costKeys: string[];
+}
+
+const keysOf = (s: unknown): string[] => String(s ?? '').split(',').filter(k => DEDUCTIONS.some(d => d.key === k));
+
+/**
+ * The override owed on a file, by salesperson. Keyed on the salesperson because
+ * a split sale can have two people under two managers.
+ *
+ * - An override already PAID keeps the manager, percentage and costs it was paid
+ *   on. Moving somebody to another manager must not take back last month's money.
+ * - A salesperson whose commission was already paid with no override beside it
+ *   gets none: setting an override up does not reach back into paid jobs.
+ *
+ * Errors are not swallowed here. An empty answer means "no override", and
+ * reconcile would act on it by removing the line.
+ */
+export async function overrideTerms(companyId: number, roId: number, salesIds: number[]): Promise<Map<number, OverrideTerms>> {
+  const out = new Map<number, OverrideTerms>();
+  if (!salesIds.length) return out;
+  const written = await tq<RowDataPacket[]>(companyId, `
+    SELECT kind, user_id, source_user_id, rate_pct, cost_keys, paid_at FROM commission_lines
+     WHERE ro_id = ? AND kind IN ('commission','override') ORDER BY id`, [roId]);
+  const links = await tq<RowDataPacket[]>(companyId, `
+    SELECT p.sales_user_id, o.user_id, o.rate_pct, o.cost_keys
+      FROM sales_override_people p JOIN sales_overrides o ON o.user_id = p.manager_user_id
+     WHERE o.active = 1 AND p.sales_user_id IN (?)`, [salesIds]);
+
+  const found: Array<[number, RowDataPacket]> = [];
+  for (const id of salesIds) {
+    const mine = written.filter(w => w.kind === 'override' && Number(w.source_user_id) === id);
+    const paid = mine.find(w => w.paid_at);
+    if (paid) { found.push([id, paid]); continue; }
+    if (!mine.length && written.some(w => w.kind === 'commission' && Number(w.user_id) === id && w.paid_at)) continue;
+    const link = links.find(l => Number(l.sales_user_id) === id);
+    if (link) found.push([id, link]);
+  }
+  if (!found.length) return out;
+
+  const names = await tq<RowDataPacket[]>(companyId, 'SELECT user_id, display_name FROM staff WHERE user_id IN (?)',
+    [found.flatMap(([id, r]) => [id, Number(r.user_id)])]);
+  const nameOf = (id: number) => String(names.find(n => Number(n.user_id) === id)?.display_name ?? `user ${id}`);
+  for (const [id, r] of found) {
+    out.set(id, { managerId: Number(r.user_id), managerName: nameOf(Number(r.user_id)), salesName: nameOf(id),
+      ratePct: Number(r.rate_pct), costKeys: keysOf(r.cost_keys) });
+  }
+  return out;
 }
 
 export interface Share { seq: number; userId: number; pct: number; plan: Plan | null }
@@ -221,6 +277,8 @@ export async function targetLines(companyId: number, roId: number): Promise<{
   let deductions: Deduction[] = [];
   let base = 0;
   const split3 = shares.length > 1;
+  const overrides = file.commission_payable
+    ? await overrideTerms(companyId, roId, shares.map(s => s.userId)) : new Map<number, OverrideTerms>();
 
   for (const sh of shares) {
     const plan = sh.plan;
@@ -264,6 +322,19 @@ export async function targetLines(companyId: number, roId: number): Promise<{
         lines.push({ user_id: u, kind: 'recovery', amount_cents: -plan.drop_fee_cents, basis_cents: 0, rate_pct: 0,
           trigger_key: plan.pay_when, earned_at: at.get(plan.pay_when)!, note: 'Drop fee recovered from the commission' });
       }
+      /* The manager's override: their own percentage of this person's share, on
+         their own list of costs, earned when the salesperson's commission is. */
+      const ov = overrides.get(u);
+      if (ov) {
+        const costs = deductionsOf(file, { mode: 'net', deductions: ov.costKeys }, tax);
+        const basis = Math.round((file.amount_cents - costs.reduce((x, d) => x + d.cents, 0)) * sh.pct / 100);
+        const cents = Math.round(basis * ov.ratePct / 100);
+        if (cents > 0) {
+          lines.push({ user_id: ov.managerId, kind: 'override', amount_cents: cents, basis_cents: basis,
+            rate_pct: ov.ratePct, trigger_key: plan.pay_when, earned_at: at.get(plan.pay_when)!,
+            note: `Override on ${ov.salesName}` + tag, source_user_id: u, cost_keys: ov.costKeys.join(',') });
+        }
+      }
     }
   }
 
@@ -273,6 +344,7 @@ export async function targetLines(companyId: number, roId: number): Promise<{
 interface LedgerRow extends RowDataPacket {
   id: number; kind: string; amount_cents: number; paid_at: Date | null;
   supersedes_id: number | null; earned_at: Date; user_id: number;
+  rate_pct: number; source_user_id: number | null; cost_keys: string | null;
 }
 
 /**
@@ -289,7 +361,7 @@ export async function reconcile(companyId: number, roId: number, why: string): P
 
   await withTenantTx(companyId, async (c: PoolConnection) => {
     const [existing] = await c.query<LedgerRow[]>(
-      `SELECT id, kind, amount_cents, paid_at, supersedes_id, earned_at, user_id
+      `SELECT id, kind, amount_cents, paid_at, supersedes_id, earned_at, user_id, rate_pct, source_user_id, cost_keys
        FROM commission_lines WHERE ro_id = ? AND kind <> 'adjustment' ORDER BY id`, [roId]);
 
     /* What has already been settled against each line: the line plus the
@@ -306,17 +378,18 @@ export async function reconcile(companyId: number, roId: number, why: string): P
     const seen = new Set<number>();
 
     for (const want of lines) {
-      const have = existing.find(e => e.kind === want.kind && Number(e.user_id) === want.user_id && !seen.has(e.id));
+      const have = existing.find(e => e.kind === want.kind && Number(e.user_id) === want.user_id
+        && Number(e.source_user_id ?? 0) === (want.source_user_id ?? 0) && !seen.has(e.id));
       const period = periodEndFor(want.earned_at, endDay);
 
       if (!have) {
         await c.query<ResultSetHeader>(
           `INSERT INTO commission_lines
              (ro_id, user_id, kind, amount_cents, basis_cents, rate_pct, trigger_key,
-              earned_at, period_end, note)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              earned_at, period_end, note, source_user_id, cost_keys)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [roId, want.user_id, want.kind, want.amount_cents, want.basis_cents, want.rate_pct,
-           want.trigger_key, want.earned_at, period, want.note]);
+           want.trigger_key, want.earned_at, period, want.note, want.source_user_id ?? null, want.cost_keys ?? null]);
         continue;
       }
 
@@ -329,21 +402,23 @@ export async function reconcile(companyId: number, roId: number, why: string): P
         if (diff !== 0) {
           await c.query(
             `INSERT INTO commission_lines
-               (ro_id, user_id, kind, amount_cents, earned_at, period_end, supersedes_id, note)
-             VALUES (?, ?, 'adjustment', ?, NOW(), ?, ?, ?)`,
-            [roId, have.user_id, diff, periodEndFor(new Date(), endDay), have.id, why]);
+               (ro_id, user_id, kind, amount_cents, earned_at, period_end, supersedes_id, note, source_user_id)
+             VALUES (?, ?, 'adjustment', ?, NOW(), ?, ?, ?, ?)`,
+            [roId, have.user_id, diff, periodEndFor(new Date(), endDay), have.id, why, have.source_user_id]);
         }
         continue;
       }
 
-      if (diff !== 0 || isoDay(have.earned_at) !== isoDay(want.earned_at)) {
+      const terms = want.kind === 'override'
+        && (Number(have.rate_pct) !== want.rate_pct || (have.cost_keys ?? '') !== want.cost_keys);
+      if (diff !== 0 || terms || isoDay(have.earned_at) !== isoDay(want.earned_at)) {
         await c.query(
           `UPDATE commission_lines
              SET amount_cents = ?, basis_cents = ?, rate_pct = ?, trigger_key = ?,
-                 earned_at = ?, period_end = ?, note = ?
+                 earned_at = ?, period_end = ?, note = ?, cost_keys = ?
            WHERE id = ?`,
           [want.amount_cents, want.basis_cents, want.rate_pct, want.trigger_key,
-           want.earned_at, period, want.note, have.id]);
+           want.earned_at, period, want.note, want.cost_keys ?? null, have.id]);
       }
     }
 
@@ -355,9 +430,9 @@ export async function reconcile(companyId: number, roId: number, why: string): P
         if (out === 0) continue;
         await c.query(
           `INSERT INTO commission_lines
-             (ro_id, user_id, kind, amount_cents, earned_at, period_end, supersedes_id, note)
-           VALUES (?, ?, 'adjustment', ?, NOW(), ?, ?, ?)`,
-          [roId, e.user_id, -out, periodEndFor(new Date(), endDay), e.id, why]);
+             (ro_id, user_id, kind, amount_cents, earned_at, period_end, supersedes_id, note, source_user_id)
+           VALUES (?, ?, 'adjustment', ?, NOW(), ?, ?, ?, ?)`,
+          [roId, e.user_id, -out, periodEndFor(new Date(), endDay), e.id, why, e.source_user_id]);
       } else {
         await c.query('DELETE FROM commission_lines WHERE id = ?', [e.id]);
       }
@@ -500,9 +575,45 @@ export async function reconcilePerson(companyId: number, userId: number, why: st
   const rows = await tq<Array<RowDataPacket & { ro_id: number }>>(companyId, `
     SELECT DISTINCT r.id AS ro_id
     FROM repair_orders r
-    JOIN ro_assignments a ON a.ro_id = r.id AND a.position_key = 'sales' AND a.user_id = ?
-    WHERE r.opened_at > DATE_SUB(NOW(), INTERVAL 18 MONTH)`, [userId]);
+    LEFT JOIN ro_assignments a ON a.ro_id = r.id AND a.position_key = 'sales'
+    WHERE (a.user_id = ? OR r.sales2_user_id = ? OR r.sales3_user_id = ?)
+      AND r.opened_at > DATE_SUB(NOW(), INTERVAL 18 MONTH)`, [userId, userId, userId]);
 
   for (const r of rows) await reconcile(companyId, r.ro_id, why).catch(() => undefined);
   return rows.length;
+}
+
+/**
+ * Bring the ledger into line after an override was set up, changed or turned
+ * off. Only files that could move: the salesperson's commission is written and
+ * not paid, or an override is already written against them. A file whose
+ * commission has not been earned yet picks the override up when it is.
+ *
+ * A closed file's settled profit moves by the same amount. It is shifted, not
+ * worked out again, so nothing else about a closed file changes.
+ */
+export async function reconcileOverrides(companyId: number, salesIds: number[], why: string): Promise<{ files: number; failed: number }> {
+  if (!salesIds.length) return { files: 0, failed: 0 };
+  const rows = await tq<Array<RowDataPacket & { ro_id: number }>>(companyId, `
+    SELECT DISTINCT ro_id FROM commission_lines
+     WHERE (kind = 'commission' AND paid_at IS NULL AND user_id IN (?))
+        OR (kind = 'override' AND source_user_id IN (?))`, [salesIds, salesIds]);
+  const total = async (roId: number) => Number((await tqOne<RowDataPacket>(companyId,
+    'SELECT COALESCE(SUM(amount_cents), 0) AS n FROM commission_lines WHERE ro_id = ? AND source_user_id IS NOT NULL', [roId]))?.n ?? 0);
+
+  let files = 0, failed = 0;
+  for (const { ro_id } of rows) {
+    try {
+      const was = await total(ro_id);
+      await reconcile(companyId, ro_id, why);
+      const moved = (await total(ro_id)) - was;
+      if (!moved) continue;
+      files++;
+      await texec(companyId, `
+        UPDATE ro_profit SET sales_pay_cents = sales_pay_cents + ?, profit_cents = profit_cents - ?,
+          profit_pct = IF(approval_cents = 0, 0, ROUND(profit_cents / approval_cents * 100, 2))
+        WHERE ro_id = ?`, [moved, moved, ro_id]);
+    } catch { failed++; }
+  }
+  return { files, failed };
 }

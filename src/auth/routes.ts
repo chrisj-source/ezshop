@@ -15,7 +15,7 @@ interface LoginUser extends RowDataPacket {
   id: number; email: string | null; password_hash: string | null; login_code: string | null;
   login_code_expires: Date | null; name: string; is_platform_owner: number;
   platform_role: 'none' | 'admin' | 'root';
-  status: string; must_change_pw: number; failed_logins: number; locked_until: Date | null;
+  status: string; must_change_pw: number; failed_logins: number; locked_until: Date | null; locked?: number;
 }
 
 const MAX_FAILED = 8;
@@ -35,35 +35,45 @@ export async function registerAuth(app: FastifyInstance): Promise<void> {
       user = await mqOne<LoginUser>(
         `SELECT * FROM users
          WHERE login_code = ? AND status = 'active'
+           AND is_platform_owner = 0 AND platform_role = 'none'
            AND (login_code_expires IS NULL OR login_code_expires > NOW())`,
         [body.code.trim().toUpperCase()]
       );
       if (!user) return reply.code(401).send({ error: 'That code is not valid.' });
+      /* A code in use stays good. One nobody has used for 90 days stops working. */
+      await mexec('UPDATE users SET login_code_expires = DATE_ADD(NOW(), INTERVAL 90 DAY) WHERE id = ?', [user.id]);
     } else {
       const email = (body.email ?? '').trim().toLowerCase();
       const password = body.password ?? '';
       if (!email || !password) return reply.code(400).send({ error: 'Email and password are required.' });
 
-      user = await mqOne<LoginUser>('SELECT * FROM users WHERE email = ?', [email]);
+      /* Compared in the database, which wrote it: NOW() there and the clock here
+         can be in different time zones. */
+      user = await mqOne<LoginUser>(
+        'SELECT u.*, COALESCE(u.locked_until > NOW(), 0) AS locked FROM users u WHERE u.email = ?', [email]);
 
       // constant-ish time: hash anyway when the user is missing
       const stored = user?.password_hash ?? '$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHR2YWx1ZQ$0000000000000000000000000000000000000000000';
       const ok = await verifyPassword(stored, password);
 
-      if (!user || !ok || user.status !== 'active') {
-        if (user) {
+      /* A locked account gives the same answer to the right password as to a
+         wrong one, and an address with no account gives it too. Anything else
+         tells somebody guessing when they have got it. */
+      const locked = !!user && Number(user.locked) === 1;
+      if (!user || !ok || locked || user.status !== 'active') {
+        if (user && !locked) {
           await mexec(
-            `UPDATE users SET failed_logins = failed_logins + 1,
-               locked_until = IF(failed_logins + 1 >= ?, DATE_ADD(NOW(), INTERVAL ? MINUTE), locked_until)
+            /* A lock that has run out starts the count again. MariaDB works left
+               to right, so locked_until reads the count set just before it. */
+            `UPDATE users SET failed_logins = IF(locked_until IS NULL, failed_logins, 0) + 1,
+               locked_until = IF(failed_logins >= ?, DATE_ADD(NOW(), INTERVAL ? MINUTE), NULL)
              WHERE id = ?`,
             [MAX_FAILED, LOCK_MINUTES, user.id]
           );
         }
-        return reply.code(401).send({ error: 'Those details do not match an account.' });
-      }
-
-      if (user.locked_until && new Date(user.locked_until) > new Date()) {
-        return reply.code(429).send({ error: 'Too many attempts. Try again in a few minutes.' });
+        return reply.code(401).send({
+          error: `Those details do not match an account. After ${MAX_FAILED} wrong tries, sign-in is locked for ${LOCK_MINUTES} minutes.`
+        });
       }
     }
 
