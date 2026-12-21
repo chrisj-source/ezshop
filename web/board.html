@@ -261,6 +261,7 @@
   .mright { border-left:1px solid var(--whisper); background:rgba(231,234,242,.02); }
 
   /* Field blocks: label above the value, three to a row. */
+  .hint { font:400 11px/1.5 var(--font); color:var(--dim); }
   .fieldset { display:grid; grid-template-columns:repeat(3,1fr); gap:14px 18px; }
   .fieldset.two { grid-template-columns:repeat(2,1fr); }
   .fl2 {
@@ -2404,8 +2405,7 @@
     };
     var html = '<div id="spBox" style="margin:10px 0 4px">' +
       '<div class="fl2">Sales split</div>' +
-      '<div id="sp1row" style="display:' + (by[2] || by[3] ? 'flex' : 'none') + ';gap:8px;align-items:center;font:400 11.5px var(--font);color:var(--muted)">' +
-      'Salesperson 1 share <input id="sp1pct" type="number" min="1" max="100" step="0.01" style="width:80px" value="' + ((by[1] && (by[2] || by[3])) ? by[1].pct : '') + '">%</div>' +
+      '<div style="font:400 11.5px var(--font);color:var(--muted)">Salesperson 1 share <b id="sp1pct" style="color:var(--text)">100%</b></div>' +
       row(2) + row(3) +
       '<div id="spTotal" class="hint" style="margin-top:5px"></div>' +
       '<div class="hint">Each person is paid on their own plan, on their share. The drop fee stays with salesperson 1. ' +
@@ -2415,23 +2415,29 @@
       box.dataset.was = JSON.stringify(readRoSplit());
       var total = function () {
         var on2 = $('sp2on').checked, on3 = $('sp3on').checked;
-        $('sp1row').style.display = on2 || on3 ? 'flex' : 'none';
         $('sp2row').style.display = on2 ? 'flex' : 'none';
         $('sp3row').style.display = on3 ? 'flex' : 'none';
-        if (!on2 && !on3) { $('spTotal').textContent = ''; return; }
-        var t = Number($('sp1pct').value || 0) + (on2 ? Number($('sp2pct').value || 0) : 0) + (on3 ? Number($('sp3pct').value || 0) : 0);
-        t = Math.round(t * 100) / 100;
-        $('spTotal').textContent = 'Split adds to ' + t + '%' + (t === 100 ? '' : ' — it has to come to 100%');
-        $('spTotal').style.color = t === 100 ? 'var(--dim)' : 'var(--stopped)';
+        /* Salesperson 1 holds 100% and gives up whatever 2 and 3 are given. */
+        var left = splitLeft(on2 && $('sp2pct').value, on3 && $('sp3pct').value);
+        $('sp1pct').textContent = Math.max(0, left) + '%';
+        $('spTotal').textContent = splitNote(left, [[2, on2, $('sp2').value, $('sp2pct').value], [3, on3, $('sp3').value, $('sp3pct').value]]);
+        $('spTotal').style.color = 'var(--stopped)';
       };
       box.addEventListener('input', total); box.addEventListener('change', total); total();
     }, 0);
     return html;
   }
+  function splitLeft(a, b) { return Math.round((100 - Number(a || 0) - Number(b || 0)) * 100) / 100; }
+  function splitNote(left, rows) {
+    if (left <= 0) return 'The other shares have to add to less than 100%.';
+    return rows.filter(function (r) { return r[1] && (!r[2] || !(Number(r[3]) > 0)); }).map(function (r) {
+      return !r[2] ? 'Pick salesperson ' + r[0] + '.' : 'Enter a share for salesperson ' + r[0] + '.';
+    }).join(' ');
+  }
   function readRoSplit() {
     var on2 = $('sp2on') && $('sp2on').checked && $('sp2').value, on3 = $('sp3on') && $('sp3on').checked && $('sp3').value;
     return {
-      ownerPct: on2 || on3 ? Number($('sp1pct').value || 0) : null,
+      ownerPct: on2 || on3 ? splitLeft(on2 && $('sp2pct').value, on3 && $('sp3pct').value) : null,
       sales2UserId: on2 ? Number($('sp2').value) : null, sales2Pct: on2 ? Number($('sp2pct').value || 0) : null,
       sales3UserId: on3 ? Number($('sp3').value) : null, sales3Pct: on3 ? Number($('sp3pct').value || 0) : null
     };
@@ -2481,16 +2487,20 @@
     if (edits.length) out.push(edits.length + ' edit' + (edits.length === 1 ? '' : 's') +
       ' to the customer, vehicle or insurance');
 
-    ['m_amount', 'm_deduct', 'm_hours'].forEach(function (id) {
+    ['m_amount', 'm_deduct', 'm_hours', 'm_promise', 'm_short'].forEach(function (id) {
       var el = $(id);
       if (el && el.value !== el.dataset.was) out.push('an edit to ' +
-        (id === 'm_amount' ? 'the amount' : id === 'm_deduct' ? 'the deductible' : 'labor hours'));
+        (id === 'm_amount' ? 'the amount' : id === 'm_deduct' ? 'the deductible' : id === 'm_hours' ? 'labor hours' :
+          id === 'm_promise' ? 'the promise to the customer' : 'the short pay'));
     });
 
     var assigns = Array.prototype.slice.call(document.querySelectorAll('[data-assign]'))
       .filter(function (el) { return el.value !== el.dataset.was; });
     if (assigns.length) out.push(assigns.length + ' assignment change' +
       (assigns.length === 1 ? '' : 's'));
+
+    var spBox = $('spBox');
+    if (spBox && spBox.dataset.was && JSON.stringify(readRoSplit()) !== spBox.dataset.was) out.push('a change to the sales split');
 
     var promise = $('promiseText');
     if (promise && promise.value.trim()) out.push('a promise you have typed');

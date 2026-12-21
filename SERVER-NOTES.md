@@ -1,3 +1,15 @@
+# a0.8.16 — sales split starts at 100% — 21 Dec 2026
+
+- **Salesperson 1 shows 100% and is no longer typed.** The share is 100 less
+  whatever salespeople 2 and 3 are given, on the file, the lead and a new lead.
+- The note under the split names what is missing: a person or a share.
+- **A split changed on its own was lost when the file was closed.** The unsaved
+  check on the file did not look at it. It does now, and also at the promise to
+  the customer and the short pay, which had the same fault.
+- Small notes on the file had no size set and showed at full text size.
+
+Files: `web/board.html`, `web/leads.html`. No migration, no build.
+
 # a0.8.15 — a backup that runs — 19 Dec 2026
 
 The live server had no scheduled backup: no crontab for `easyshop` or root, and
