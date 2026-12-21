@@ -5,7 +5,7 @@ import { texec, tq, tqOne, withTenantTx } from '../db/tenant';
 import { requireCompany, requireFeature, Ctx } from '../middleware/context';
 import { mayMoveTo, scrubMoney } from '../permissions';
 import { notify } from '../notify';
-import { fireTrigger, correctTrigger, isPreApproval, reconcile, paidCommission, decideReview } from '../lib/pay';
+import { fireTrigger, correctTrigger, isPreApproval, reconcile, paidCommission, decideReview, shopFeePct } from '../lib/pay';
 import { payPlanEditors, roSplits, splitError, splitColumns, warnNoPlan } from '../lib/splits';
 import { referralFor } from '../lib/referrals';
 
@@ -127,7 +127,16 @@ export async function registerRepairOrders(app: FastifyInstance): Promise<void> 
       assignedMap[a.position_key as string] = { userId: a.user_id as number | null, name: a.display_name as string | null };
     }
 
+    const shopFee = ctx.caps.editPayPlans ? {
+      on: !!Number(ro.shop_fee_on), shopPct: await shopFeePct(cid),
+      closedPct: ro.shop_fee_pct === null ? null : Number(ro.shop_fee_pct)
+    } : null;
+    /* Shop business: nobody else is told there is a fee. */
+    delete (ro as Record<string, unknown>).shop_fee_on;
+    delete (ro as Record<string, unknown>).shop_fee_pct;
+
     return {
+      shopFee,
       /* Two gates: what it costs, and where the customer lives. Different
          questions, different capabilities. */
       ro: scrubCustomer(scrubMoney(ro as Record<string, unknown>, ctx.caps), ctx.caps),

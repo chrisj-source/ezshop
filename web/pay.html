@@ -251,10 +251,26 @@
         DATA.days.map(function (d) {
           return '<option value="' + d + '"' + (d === DATA.periodEnd ? ' selected' : '') + '>' + cap1(d) + '</option>';
         }).join('') + '</select></div>' +
+      '<div class="field"><div class="lbl">Shop fee · whole shop</div><div class="inline">' +
+        '<input id="shopFee" inputmode="decimal" aria-label="Shop fee percentage" value="' + DATA.shopFeePct + '" style="width:64px"' + (DATA.canEdit ? '' : ' disabled') + '>' +
+        '<div class="unit">%</div></div></div>' +
       '<div class="hint">Books close that evening. The report runs after, and can be re-run until it is paid.</div>' +
       '<div class="msg sp" id="ctrlMsg"></div>';
 
     if (!DATA.canEdit) return;
+    $('shopFee').addEventListener('change', function () {
+      var pct = $('shopFee').value.trim() === '' ? 0 : Number($('shopFee').value);
+      if (!(pct >= 0 && pct <= 100)) { $('shopFee').value = DATA.shopFeePct; return say('The shop fee has to be between 0 and 100%.'); }
+      if (pct === DATA.shopFeePct) return;
+      if (!confirm((pct ? 'Take a ' + pct + '% shop fee off every open job and every new one?' : 'Stop taking the shop fee on open and new jobs?') +
+        ' Commissions and overrides not paid yet change now. Paid and closed jobs stay as they are.')) { $('shopFee').value = DATA.shopFeePct; return; }
+      api('/api/pay/shop-fee', { method: 'PUT', body: JSON.stringify({ pct: pct }) }).then(function (r) {
+        return load().then(function () {
+          say('Shop fee saved. ' + r.files + (r.files === 1 ? ' job' : ' jobs') + ' on sales pay refigured.' +
+            (r.failed ? ' ' + r.failed + ' could not be updated.' : ''), !r.failed);
+        });
+      }).catch(function (e) { $('shopFee').value = DATA.shopFeePct; say(e.message); });
+    });
     $('periodEnd').addEventListener('change', function () {
       api('/api/pay/period', { method: 'PATCH', body: JSON.stringify({ day: $('periodEnd').value }) })
         .then(function (r) { say(r.note, true); return load(); })
@@ -333,13 +349,13 @@
           '<div class="s">A percentage of the approval amount after the shop’s costs come out.</div></button>' +
         '<button class="card' + (flat ? ' on' : '') + '" data-mode="flat"' + ro + '>' +
           '<div class="t">Flat off approval</div>' +
-          '<div class="s">A percentage of the approval amount. Nothing deducted.</div></button>' +
+          '<div class="s">A percentage of the approval amount. No costs come out.</div></button>' +
       '</div>' +
 
       '<div class="sechead gap">What comes out of commission</div>' +
       '<div class="hint" style="padding:0 0 8px">' + (flat
-        ? 'Flat plans deduct nothing — the percentage is off the approval amount as written.'
-        : 'Ticked costs come off the approval amount before the percentage is worked out. Jobs already paid are not changed.' +
+        ? 'Flat plans take no costs out.' + (DATA.shopFeePct ? ' The ' + DATA.shopFeePct + '% shop fee still comes off first.' : '')
+        : (DATA.shopFeePct ? 'The ' + DATA.shopFeePct + '% shop fee comes off first. ' : '') + 'Ticked costs come off the approval amount before the percentage is worked out. Jobs already paid are not changed.' +
           (pl.payWhen !== 'file_closed' && pl.deductions.some(function (k) { return k.indexOf('labor_') === 0; })
             ? ' This plan pays before the file is closed, so tech labor flagged after payday comes off a later report.' : '')) + '</div>' +
       '<div class="deds">' + DATA.deductions.map(function (d) {

@@ -65,6 +65,8 @@ export interface Plan {
   deductions: string[];
   /** Set by planOnFile: this person's commission on the file has been paid. */
   paid?: boolean;
+  /** Set with `paid`: the shop fee it was paid on. */
+  feePct?: number;
 }
 
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -145,6 +147,22 @@ export interface FileRow extends RowDataPacket {
   voided_at: Date | null;
   sales_user_id: number | null;
   commission_payable: number;
+  /** The shop fee on this file, 0 when there is none. */
+  fee_pct: number;
+}
+
+/**
+ * The shop fee on a file, as SQL: nothing when it is switched off, the
+ * percentage it closed at when it is closed, otherwise the shop's own.
+ */
+export const FEE_PCT_SQL = `IF(shop_fee_on = 1, COALESCE(shop_fee_pct,
+  (SELECT CAST(ss.setting_value AS DECIMAL(6,3)) FROM shop_settings ss WHERE ss.setting_key = 'shop_fee_pct'), 0), 0)`;
+
+export const feeCents = (amountCents: number, pct: number): number => Math.round((Number(amountCents) || 0) * (Number(pct) || 0) / 100);
+
+export async function shopFeePct(companyId: number): Promise<number> {
+  const r = await tqOne<RowDataPacket>(companyId, "SELECT setting_value FROM shop_settings WHERE setting_key = 'shop_fee_pct'");
+  return Number(r?.setting_value) || 0;
 }
 
 async function fileFor(companyId: number, roId: number): Promise<FileRow | null> {
@@ -152,7 +170,7 @@ async function fileFor(companyId: number, roId: number): Promise<FileRow | null>
     SELECT r.id, r.ro_number, r.amount_cents, r.parts_cost_cents, r.sublet_cost_cents,
            r.rental_cost_cents, r.towing_cost_cents, r.materials_cost_cents,
            r.discount_cents, r.shortpay_cents, r.total_loss_at, r.cancelled_at, r.voided_at,
-           r.commission_payable,
+           r.commission_payable, ${FEE_PCT_SQL} AS fee_pct,
            lb.body AS labor_body_cents, lb.ri AS labor_ri_cents, lb.pdr AS labor_pdr_cents,
            lb.paint AS labor_paint_cents, lb.detail AS labor_detail_cents,
            (SELECT COALESCE(SUM(cr.delta_cents), 0) FROM commission_reviews cr WHERE cr.ro_id = r.id)
@@ -196,8 +214,9 @@ interface TargetLine {
   note: string | null;
   /** Override lines only: whose sale it was. */
   source_user_id?: number;
-  /** Commission and override: the costs it was worked out on. */
+  /** Commission and override: the costs and shop fee it was worked out on. */
   cost_keys?: string;
+  fee_pct?: number;
 }
 
 /** What a manager is paid on one salesperson's share of one file. */
@@ -205,6 +224,8 @@ export interface OverrideTerms {
   managerId: number; managerName: string; salesName: string; ratePct: number; costKeys: string[];
   /** This override has been paid. */
   paid: boolean;
+  /** The shop fee it was paid on. */
+  feePct: number;
 }
 
 const keysOf = (s: unknown): string[] => String(s ?? '').split(',').filter(k => DEDUCTIONS.some(d => d.key === k));
@@ -225,7 +246,7 @@ export async function overrideTerms(companyId: number, roId: number, salesIds: n
   const out = new Map<number, OverrideTerms>();
   if (!salesIds.length) return out;
   const written = await tq<RowDataPacket[]>(companyId, `
-    SELECT kind, user_id, source_user_id, rate_pct, cost_keys, paid_at FROM commission_lines
+    SELECT kind, user_id, source_user_id, rate_pct, cost_keys, shop_fee_pct, paid_at FROM commission_lines
      WHERE ro_id = ? AND kind IN ('commission','override') ORDER BY id`, [roId]);
   const links = await tq<RowDataPacket[]>(companyId, `
     SELECT p.sales_user_id, o.user_id, o.rate_pct, o.cost_keys
@@ -248,7 +269,7 @@ export async function overrideTerms(companyId: number, roId: number, salesIds: n
   const nameOf = (id: number) => String(names.find(n => Number(n.user_id) === id)?.display_name ?? `user ${id}`);
   for (const [id, r] of found) {
     out.set(id, { managerId: Number(r.user_id), managerName: nameOf(Number(r.user_id)), salesName: nameOf(id),
-      ratePct: Number(r.rate_pct), costKeys: keysOf(r.cost_keys), paid: !!r.paid_at });
+      ratePct: Number(r.rate_pct), costKeys: keysOf(r.cost_keys), paid: !!r.paid_at, feePct: Number(r.shop_fee_pct) || 0 });
   }
   return out;
 }
@@ -262,13 +283,14 @@ export async function overrideTerms(companyId: number, roId: number, salesIds: n
 export async function planOnFile(companyId: number, roId: number, userId: number, plan: Plan | null): Promise<Plan | null> {
   if (!plan) return null;
   const paid = await tqOne<RowDataPacket>(companyId, `
-    SELECT rate_pct, terms_rate_pct, cost_keys, trigger_key FROM commission_lines
+    SELECT rate_pct, terms_rate_pct, cost_keys, trigger_key, shop_fee_pct FROM commission_lines
      WHERE ro_id = ? AND user_id = ? AND kind = 'commission' AND paid_at IS NOT NULL
      ORDER BY id LIMIT 1`, [roId, userId]);
   if (!paid) return plan;
-  if (paid.cost_keys === null) return { ...plan, paid: true };
+  const feePct = Number(paid.shop_fee_pct) || 0;
+  if (paid.cost_keys === null) return { ...plan, paid: true, feePct };
   const deductions = keysOf(paid.cost_keys);
-  return { ...plan, paid: true, mode: deductions.length ? 'net' : 'flat', deductions,
+  return { ...plan, paid: true, feePct, mode: deductions.length ? 'net' : 'flat', deductions,
     rate_pct: Number(paid.terms_rate_pct ?? paid.rate_pct), pay_when: (paid.trigger_key as TriggerKey) ?? plan.pay_when };
 }
 
@@ -319,7 +341,11 @@ export async function targetLines(companyId: number, roId: number): Promise<{
     const plan = sh.plan;
     if (!plan || !plan.active) continue;
     const deds = deductionsOf(file, plan, tax);
-    const full = plan.mode === 'flat' ? file.amount_cents : file.amount_cents - deds.reduce((x, d) => x + d.cents, 0);
+    /* The shop fee comes off first, on every plan, flat ones included. */
+    const feePct = plan.paid ? plan.feePct ?? 0 : Number(file.fee_pct) || 0;
+    const fee = feeCents(file.amount_cents, feePct);
+    if (fee > 0) deds.unshift({ key: 'shopfee', label: `Shop fee (${feePct}%)`, cents: fee });
+    const full = file.amount_cents - deds.reduce((x, d) => x + d.cents, 0);
     const mine = Math.round(full * sh.pct / 100);
     if (sh.seq === 1) { deductions = deds; base = full; }
     const tag = split3 ? ` · ${sh.pct}% of a split` : '';
@@ -353,7 +379,8 @@ export async function targetLines(companyId: number, roId: number): Promise<{
       /* Marked not payable: nothing is owed, unless it was already paid. */
       lines.push({ user_id: u, kind: 'commission', amount_cents: Math.round(mine * (plan.rate_pct / 100)),
         basis_cents: mine, rate_pct: plan.rate_pct, trigger_key: plan.pay_when, earned_at: at.get(plan.pay_when)!,
-        note: (plan.mode === 'flat' ? 'Flat off approval' : 'Net of costs') + tag,
+        note: (plan.mode === 'flat' ? 'Flat off approval' : 'Net of costs') + (fee > 0 ? `, after a ${feePct}% shop fee` : '') + tag,
+        fee_pct: feePct,
         cost_keys: plan.mode === 'flat' ? '' : plan.deductions.join(',') });
       if (drop && plan.drop_recover) {
         lines.push({ user_id: u, kind: 'recovery', amount_cents: -plan.drop_fee_cents, basis_cents: 0, rate_pct: 0,
@@ -364,12 +391,13 @@ export async function targetLines(companyId: number, roId: number): Promise<{
       const ov = overrides.get(u);
       if (ov && (file.commission_payable || ov.paid)) {
         const costs = deductionsOf(file, { mode: 'net', deductions: ov.costKeys }, tax);
-        const basis = Math.round((file.amount_cents - costs.reduce((x, d) => x + d.cents, 0)) * sh.pct / 100);
+        const ovFee = ov.paid ? ov.feePct : Number(file.fee_pct) || 0;
+        const basis = Math.round((file.amount_cents - feeCents(file.amount_cents, ovFee) - costs.reduce((x, d) => x + d.cents, 0)) * sh.pct / 100);
         const cents = Math.round(basis * ov.ratePct / 100);
         if (cents > 0) {
           lines.push({ user_id: ov.managerId, kind: 'override', amount_cents: cents, basis_cents: basis,
             rate_pct: ov.ratePct, trigger_key: plan.pay_when, earned_at: at.get(plan.pay_when)!,
-            note: `Override on ${ov.salesName}` + tag, source_user_id: u, cost_keys: ov.costKeys.join(',') });
+            note: `Override on ${ov.salesName}` + tag, source_user_id: u, cost_keys: ov.costKeys.join(','), fee_pct: ovFee });
         }
       }
     }
@@ -381,7 +409,7 @@ export async function targetLines(companyId: number, roId: number): Promise<{
 interface LedgerRow extends RowDataPacket {
   id: number; kind: string; amount_cents: number; paid_at: Date | null;
   supersedes_id: number | null; earned_at: Date; user_id: number;
-  rate_pct: number; source_user_id: number | null; cost_keys: string | null;
+  rate_pct: number; source_user_id: number | null; cost_keys: string | null; shop_fee_pct: number | null;
 }
 
 /**
@@ -398,7 +426,7 @@ export async function reconcile(companyId: number, roId: number, why: string): P
 
   await withTenantTx(companyId, async (c: PoolConnection) => {
     const [existing] = await c.query<LedgerRow[]>(
-      `SELECT id, kind, amount_cents, paid_at, supersedes_id, earned_at, user_id, rate_pct, source_user_id, cost_keys
+      `SELECT id, kind, amount_cents, paid_at, supersedes_id, earned_at, user_id, rate_pct, source_user_id, cost_keys, shop_fee_pct
        FROM commission_lines WHERE ro_id = ? AND kind <> 'adjustment' ORDER BY id`, [roId]);
 
     /* What has already been settled against each line: the line plus the
@@ -423,10 +451,10 @@ export async function reconcile(companyId: number, roId: number, why: string): P
         await c.query<ResultSetHeader>(
           `INSERT INTO commission_lines
              (ro_id, user_id, kind, amount_cents, basis_cents, rate_pct, trigger_key,
-              earned_at, period_end, note, source_user_id, cost_keys)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              earned_at, period_end, note, source_user_id, cost_keys, shop_fee_pct)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [roId, want.user_id, want.kind, want.amount_cents, want.basis_cents, want.rate_pct,
-           want.trigger_key, want.earned_at, period, want.note, want.source_user_id ?? null, want.cost_keys ?? null]);
+           want.trigger_key, want.earned_at, period, want.note, want.source_user_id ?? null, want.cost_keys ?? null, want.fee_pct ?? null]);
         continue;
       }
 
@@ -447,15 +475,16 @@ export async function reconcile(companyId: number, roId: number, why: string): P
       }
 
       const terms = want.cost_keys !== undefined
-        && (Number(have.rate_pct) !== want.rate_pct || have.cost_keys !== want.cost_keys);
+        && (Number(have.rate_pct) !== want.rate_pct || have.cost_keys !== want.cost_keys
+          || (Number(have.shop_fee_pct) || 0) !== want.fee_pct);
       if (diff !== 0 || terms || isoDay(have.earned_at) !== isoDay(want.earned_at)) {
         await c.query(
           `UPDATE commission_lines
              SET amount_cents = ?, basis_cents = ?, rate_pct = ?, trigger_key = ?,
-                 earned_at = ?, period_end = ?, note = ?, cost_keys = ?, terms_rate_pct = NULL
+                 earned_at = ?, period_end = ?, note = ?, cost_keys = ?, shop_fee_pct = ?, terms_rate_pct = NULL
            WHERE id = ?`,
           [want.amount_cents, want.basis_cents, want.rate_pct, want.trigger_key,
-           want.earned_at, period, want.note, want.cost_keys ?? null, have.id]);
+           want.earned_at, period, want.note, want.cost_keys ?? null, want.fee_pct ?? null, have.id]);
       }
     }
 
@@ -653,4 +682,14 @@ export async function reconcileOverrides(companyId: number, salesIds: number[], 
     } catch { failed++; }
   }
   return { files, failed };
+}
+
+/** After the shop's fee percentage changed: every open file with unpaid sales pay that has the fee on. */
+export async function reconcileShopFee(companyId: number, why: string): Promise<{ files: number; failed: number }> {
+  const rows = await tq<Array<RowDataPacket & { ro_id: number }>>(companyId, `
+    SELECT DISTINCT cl.ro_id FROM commission_lines cl JOIN repair_orders r ON r.id = cl.ro_id
+     WHERE cl.paid_at IS NULL AND cl.kind IN ('commission','override') AND r.shop_fee_on = 1 AND r.shop_fee_pct IS NULL`);
+  let failed = 0;
+  for (const { ro_id } of rows) await reconcile(companyId, ro_id, why).catch(() => { failed++; });
+  return { files: rows.length - failed, failed };
 }

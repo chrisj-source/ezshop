@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.23**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.24**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -292,6 +292,15 @@ Built 21 Dec 2026, a0.8.17, after a security audit.
   The drop fee and the total-loss amount are not commissions and still pay.
 - **Body, R&I, PDR, paint and detail tech labor can come out**, read from `ro_labour` rows that are
   flagged. Anything that writes labor has to call `reconcile` afterwards.
+
+## Shop fee
+
+- **A percentage of the approved total, kept off the top** before every commission and
+  override, flat plans included. Not a charge to the customer and not a cost in the profit.
+- `shop_settings.shop_fee_pct` is the shop's. `repair_orders.shop_fee_on` is the job's.
+  `repair_orders.shop_fee_pct` is NULL while open and stamped at the close, so a later
+  change never moves a closed job. A paid line keeps the fee it was paid on.
+- Only through `/api/pay/shop-fee`; the general settings route refuses it.
 
 ## Sales manager overrides
 

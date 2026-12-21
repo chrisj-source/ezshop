@@ -6,7 +6,7 @@ import { requireCompany } from '../middleware/context';
 import {
   DEDUCTIONS, PAY_WHEN, TRIGGERS, TriggerKey,
   correctTrigger, isoDay, loadPlan, payPeriodEnd,
-  periodEndFor, reconcileOverrides, reconcilePerson, targetLines
+  periodEndFor, reconcileOverrides, reconcilePerson, reconcileShopFee, shopFeePct, targetLines
 } from '../lib/pay';
 
 /**
@@ -131,6 +131,7 @@ export async function registerPay(app: FastifyInstance): Promise<void> {
       deductions: DEDUCTIONS.map(d => ({ key: d.key, label: d.label, hint: d.hint })),
       payWhen: PAY_WHEN,
       periodEnd: endDay,
+      shopFeePct: await shopFeePct(cid),
       days: DAYS,
       canEdit: ctx.caps.editPayPlans,
       /* Books close that evening; the report runs after. */
@@ -243,6 +244,34 @@ export async function registerPay(app: FastifyInstance): Promise<void> {
 
     const moved = await reconcileOverrides(cid, [...new Set([...before, ...ids])], `override changed by ${ctx.user.name}`);
     return { ok: true, ...moved };
+  });
+
+  /** The shop's fee: a percentage of the approved total, kept off the top. */
+  app.get('/api/pay/shop-fee', async (req, reply) => {
+    const ctx = requireCompany(req, reply);
+    if (!ctx) return;
+    if (!ctx.caps.viewPayPlans) return reply.code(403).send({ error: 'Not permitted' });
+    return { pct: await shopFeePct(ctx.company!.id), canEdit: ctx.caps.editPayPlans };
+  });
+
+  app.put('/api/pay/shop-fee', async (req, reply) => {
+    const ctx = requireCompany(req, reply);
+    if (!ctx) return;
+    if (!ctx.caps.editPayPlans) return reply.code(403).send({ error: 'Not permitted' });
+    const cid = ctx.company!.id;
+    const raw = (req.body as { pct?: unknown } | null)?.pct;
+    const pct = Math.round(Number(raw) * 1000) / 1000;
+    if (typeof raw !== 'number' || !Number.isFinite(pct) || pct < 0 || pct > 100) {
+      return reply.code(400).send({ error: 'The shop fee has to be between 0 and 100%.' });
+    }
+    const was = await shopFeePct(cid);
+    await texec(cid, `
+      INSERT INTO shop_settings (setting_key, setting_value) VALUES ('shop_fee_pct', ?)
+      ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`, [String(pct)]);
+    await texec(cid,
+      `INSERT INTO audit_log (user_id, user_name, entity, action, detail) VALUES (?, ?, 'pay_plan', 'shop_fee.changed', ?)`,
+      [ctx.user.id, ctx.user.name, JSON.stringify({ was, pct })]);
+    return { ok: true, pct, ...(await reconcileShopFee(cid, `shop fee changed by ${ctx.user.name}`)) };
   });
 
   app.patch('/api/pay/period', async (req, reply) => {

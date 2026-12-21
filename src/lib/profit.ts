@@ -25,7 +25,7 @@
 
 import { RowDataPacket } from 'mysql2/promise';
 import { tq, tqOne, texec } from '../db/tenant';
-import { loadPlan, overrideTerms, planOnFile } from './pay';
+import { FEE_PCT_SQL, feeCents, loadPlan, overrideTerms, planOnFile } from './pay';
 import { roSplits } from './splits';
 import { partsSaleCents, taxOn, taxRule } from './tax';
 import { sqlStamp, syncFlagLedger } from './flags';
@@ -69,6 +69,7 @@ interface FileRow extends RowDataPacket {
   deductible_collect: number;
   deductible_charge_cents: number;
   commission_payable: number;
+  fee_pct: number;
   total_loss_at: Date | null;
   cancelled_at: Date | null;
   labor_hours: string;
@@ -89,7 +90,7 @@ export async function fileFor(companyId: number, roId: number): Promise<FileRow 
            rental_cost_cents, rental_provider, rental_covered, towing_cost_cents,
            materials_cost_cents, materials_flat_cents, discount_cents, shortpay_cents,
            deductible_cents, deductible_collect, deductible_charge_cents,
-           commission_payable, total_loss_at, cancelled_at, labor_hours
+           commission_payable, ${FEE_PCT_SQL} AS fee_pct, total_loss_at, cancelled_at, labor_hours
     FROM repair_orders WHERE id = ?`, [roId]);
 }
 
@@ -288,8 +289,9 @@ export async function profitFor(
       approval, materials, sublet: Number(f.sublet_cost_cents) || 0,
       parts: await partsSaleCents(companyId, roId, Number(f.parts_cost_cents) || 0)
     });
-    const netOf = (costs: string[]) => {
-      let base = approval;
+    const filePct = Number(f.fee_pct) || 0;
+    const netOf = (costs: string[], feePct: number) => {
+      let base = approval - feeCents(approval, feePct);
       for (const d of costs) {
         if (d === 'parts') base -= Number(f.parts_cost_cents) || 0;
         else if (d === 'sublet') base -= Number(f.sublet_cost_cents) || 0;
@@ -310,19 +312,21 @@ export async function profitFor(
     for (const s of split) {
       const o = terms.get(s.userId);
       if (!o || !(f.commission_payable || o.paid) || !(await loadPlan(companyId, s.userId))?.active) continue;
-      const cents = Math.round(Math.round(netOf(o.costKeys) * s.pct / 100) * o.ratePct / 100);
+      const cents = Math.round(Math.round(netOf(o.costKeys, o.paid ? o.feePct : filePct) * s.pct / 100) * o.ratePct / 100);
       if (cents > 0) overrideLines.push({ key: 'override', label: 'Sales override', cents,
         note: `${o.managerName} — ${o.ratePct}% on ${o.salesName}` });
     }
 
     if (plan && plan.active && (f.commission_payable || plan.paid)) {
+      const feePct = plan.paid ? plan.feePct ?? 0 : filePct;
+      const after = feePct > 0 ? `, after a ${feePct}% shop fee` : '';
       if (plan.mode === 'flat') {
-        salesPay = Math.round(approval * (plan.rate_pct / 100));
-        salesNote = `${sales.name} — ${plan.rate_pct}% of approval`;
+        salesPay = Math.round(netOf([], feePct) * (plan.rate_pct / 100));
+        salesNote = `${sales.name} — ${plan.rate_pct}% of approval${after}`;
       } else {
-        const base = netOf(plan.deductions);
+        const base = netOf(plan.deductions, feePct);
         salesPay = Math.round(base * (plan.rate_pct / 100));
-        salesNote = `${sales.name} — ${plan.rate_pct}% net of costs, marked payable on this file`;
+        salesNote = `${sales.name} — ${plan.rate_pct}% net of costs${after}, marked payable on this file`;
       }
     }
   }

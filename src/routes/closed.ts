@@ -154,7 +154,8 @@ export async function registerClosed(app: FastifyInstance): Promise<void> {
       await c.query(`
         UPDATE repair_orders
         SET close_date = ?, closed_by = ?, paid = ?, paid_at = IF(? = 1, NOW(), NULL),
-            closed_at = COALESCE(closed_at, NOW())
+            closed_at = COALESCE(closed_at, NOW()),
+            shop_fee_pct = COALESCE((SELECT CAST(ss.setting_value AS DECIMAL(6,3)) FROM shop_settings ss WHERE ss.setting_key = 'shop_fee_pct'), 0)
         WHERE id = ?`,
         [date, ctx.user.id, paid ? 1 : 0, paid ? 1 : 0, id]);
 
@@ -281,7 +282,8 @@ export async function registerClosed(app: FastifyInstance): Promise<void> {
 
     await texec(cid, `
       UPDATE repair_orders
-      SET close_date = NULL, closed_by = NULL, paid = 0, paid_at = NULL, closed_at = NULL
+      SET close_date = NULL, closed_by = NULL, paid = 0, paid_at = NULL, closed_at = NULL,
+          shop_fee_pct = NULL
       WHERE id = ?`, [id]);
     await texec(cid,
       `INSERT INTO ro_notes (ro_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,

@@ -3621,6 +3621,24 @@
         '</span></div>');
     }
 
+    /* The shop's percentage, off the top. Nothing is shown at a shop with no fee. */
+    if (d.shopFee) {
+      var sfPct = d.shopFee.closedPct || d.shopFee.shopPct;
+      var sfOn = d.shopFee.on && (d.shopFee.closedPct === null || d.shopFee.closedPct > 0);
+      if (sfPct > 0) {
+        LAST.push('<div class="sec">Shop fee</div>');
+        LAST.push('<div class="stack">' +
+          '<label class="row" style="gap:7px;align-items:center">' +
+          '<input type="checkbox" id="shopFee"' + (sfOn ? ' checked' : '') + '>' +
+          '<span class="sub" style="text-transform:none;letter-spacing:0">Take the ' + sfPct + '% shop fee on this job</span>' +
+          '</label>' +
+          '<span class="sub" style="text-transform:none;letter-spacing:0">' +
+            esc(money(Math.round((Number(r.amount_cents) || 0) * sfPct / 100))) + ' comes off the approved total before commissions and overrides are figured. ' +
+            'The customer\u2019s total does not change. A commission already paid stays as it was paid.' +
+          '</span></div>');
+      }
+    }
+
     if (r.voided_at && d.canVoid) {
       LAST.push('<div class="sec">Bring it back</div>');
       LAST.push('<div class="stack">' +
@@ -3869,6 +3887,17 @@
       }).then(function (res) {
         say(res.payable ? 'Commission payable on this file.' : 'No commission on this file.', 'ok');
       }).catch(function (e) { say(e.message, 'err'); });
+    });
+
+    var sfb = $('shopFee');
+    if (sfb) sfb.addEventListener('change', function () {
+      sfb.disabled = true;
+      api('/api/ro/' + OPEN + '/shop-fee', { method: 'PATCH', body: JSON.stringify({ on: sfb.checked }) }).then(function (res) {
+        sfb.disabled = false;
+        if (DTL && DTL.shopFee) DTL.shopFee.on = res.on;
+        say((res.on ? 'Shop fee on for this job.' : 'Shop fee off for this job.') +
+          (res.alreadyPaid ? ' The commission already paid does not change.' : ''), 'ok');
+      }).catch(function (e) { sfb.disabled = false; sfb.checked = !sfb.checked; say(e.message, 'err'); });
     });
 
     var sc = $('saveClose');

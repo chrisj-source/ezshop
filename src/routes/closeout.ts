@@ -4,10 +4,10 @@ import { tq, tqOne, texec } from '../db/tenant';
 import { requireCompany, requireFeature } from '../middleware/context';
 import {
   Basis, LABOR_TRADES, LaborEntry, RENTAL_PROVIDERS, Trade, TRADE_LABEL,
-  assignmentsFor, emsHoursFor, fileFor, laborFor, priceEntry, keepFlaggedShare, profitFor,
+  assignmentsFor, emsHoursFor, fileFor, laborFor, priceEntry, keepFlaggedShare, profitFor, writeProfit,
   ratesFor, suggestLabor
 } from '../lib/profit';
-import { reconcile } from '../lib/pay';
+import { paidCommission, reconcile, shopFeePct } from '../lib/pay';
 import { audit } from '../lib/audit';
 import { actorFrom } from './audit';
 
@@ -378,6 +378,35 @@ export async function registerCloseout(app: FastifyInstance): Promise<void> {
       .catch(e => req.log.error(e));
 
     return { ok: true, payable };
+  });
+
+  /** The shop fee on one job. The percentage itself is the shop's. */
+  app.patch('/api/ro/:id/shop-fee', async (req, reply) => {
+    const ctx = requireCompany(req, reply);
+    if (!ctx) return;
+    if (!ctx.caps.editPayPlans) return reply.code(403).send({ error: 'Not permitted' });
+    const id = Number((req.params as { id: string }).id);
+    const cid = ctx.company!.id;
+    const on = (req.body as { on?: unknown } | null)?.on;
+    if (typeof on !== 'boolean') return reply.code(400).send({ error: 'Say on or off.' });
+
+    const ro = await tqOne<RowDataPacket>(cid, 'SELECT close_date FROM repair_orders WHERE id = ?', [id]);
+    if (!ro) return reply.code(404).send({ error: 'No such repair order' });
+    const pct = await shopFeePct(cid);
+    /* A closed job holds its own percentage. Switched on, it takes today's. */
+    await texec(cid, 'UPDATE repair_orders SET shop_fee_on = ?, shop_fee_pct = IF(? = 1 AND close_date IS NOT NULL, ?, shop_fee_pct) WHERE id = ?',
+      [on ? 1 : 0, on ? 1 : 0, pct, id]);
+    await texec(cid,
+      `INSERT INTO ro_notes (ro_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
+      [id, on ? 'Shop fee turned on for this job.' : 'Shop fee turned off for this job.', ctx.user.id, ctx.user.name]);
+    await texec(cid,
+      `INSERT INTO audit_log (user_id, user_name, entity, entity_id, action, detail)
+       VALUES (?, ?, 'repair_order', ?, 'shop_fee', ?)`,
+      [ctx.user.id, ctx.user.name, id, JSON.stringify({ on, pct })]);
+
+    await reconcile(cid, id, `shop fee turned ${on ? 'on' : 'off'} by ${ctx.user.name}`);
+    if (ro.close_date) await writeProfit(cid, id, await laborFor(cid, id), ctx.user.id).catch(e => req.log.error(e));
+    return { ok: true, on, alreadyPaid: !!(await paidCommission(cid, id)) };
   });
 
   /* --------------------------------------------------- rates on the person */

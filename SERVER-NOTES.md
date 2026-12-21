@@ -1,3 +1,14 @@
+# a0.8.24 — shop fee — 21 Dec 2026
+
+- **Shop fee**: a percentage of the approved total the shop keeps before commissions and
+  overrides are figured. Set on Sales pay or in Admin. None until it is set.
+- **A tick on each job**, in the file drawer, for owner and accounting. On for open and new
+  jobs. Jobs already closed start with it off and are not changed.
+- A paid commission or override does not move when the fee is changed or switched.
+- Tech pay and the customer's total are not touched.
+
+Migration: tenant 055.
+
 # a0.8.23 — sorting on the phone — 21 Dec 2026
 
 - The board has a Sort menu under the filters on a phone, table and cycle view.
