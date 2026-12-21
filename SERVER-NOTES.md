@@ -1,3 +1,10 @@
+# a0.8.23 — sorting on the phone — 21 Dec 2026
+
+- The board has a Sort menu under the filters on a phone, table and cycle view.
+- Each card shows the last update and who made it.
+
+Web only — hard refresh the board. No build, no migration.
+
 # a0.8.22 — status and last update on the board — 21 Dec 2026
 
 - **Last update is its own column** with its own sort. It is the later of the last

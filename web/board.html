@@ -70,7 +70,7 @@
     body { display:block; }
 
     .bar, .hairline, .filters, .kpis, .scrim, .modal, .guard, .lightbox,
-    .tabbar, .sheet, .colpanel, .impbanner, .legend, .cardsum, .tailrow { display:none !important; }
+    .tabbar, .sheet, .colpanel, .impbanner, .legend, .phonesort, .cardsum, .tailrow { display:none !important; }
 
     main { display:block; overflow:visible; }
     .tablewrap, .cyclewrap { padding:0; overflow:visible; }
@@ -489,6 +489,7 @@
   /* ---- mobile: cards instead of a table ---- */
   .cards { display:none; }
   .cardsum { display:none; }
+  .phonesort { display:none; }
   @media (max-width:820px) {
     .gridhead, .gridrow, .tailrow, .cyclehead, .cyclerow { display:none; }
     .cards { display:block; }
@@ -543,6 +544,12 @@
       overflow-x:auto; scrollbar-width:none;
     }
     .cardsum::-webkit-scrollbar { display:none; }
+    .phonesort {
+      display:flex; align-items:center; gap:10px; flex:none; padding:0 12px 8px;
+      font:400 12px var(--font); color:var(--dim);
+    }
+    /* 16px, or an iPhone zooms the page when it is tapped. */
+    .phonesort select { flex:1; min-width:0; min-height:44px; font-size:16px; }
     #fPrint { display:none; }
     .cardsum b { font:500 12px var(--font); font-variant-numeric:tabular-nums; color:var(--text); }
   }
@@ -659,6 +666,8 @@
   <a class="btn btn-ghost" href="/import.html" id="importLink" hidden>Import EMS</a>
   <button class="btn" id="newRo">+ New RO</button>
 </div>
+
+<label class="phonesort">Sort <select id="fSort"></select></label>
 
 <div class="printhead" id="printHead" aria-hidden="true">
   <div class="phshop" id="phShop">—</div>
@@ -1220,6 +1229,26 @@
       render();
       $('sortNote').textContent = sortNote();
     });
+  }
+
+  /* The phone has no column headings to tap, so each order is a choice. */
+  var PHONE_SORTS = [
+    ['days', 'desc', 'Longest in shop first'], ['days', 'asc', 'Newest in shop first'],
+    ['updated', 'desc', 'Latest update first'], ['updated', 'asc', 'Longest without an update first'],
+    ['status', 'asc', 'Status, in shop order'], ['status', 'desc', 'Status, in reverse order'],
+    ['promised', 'asc', 'Promised soonest first'],
+    ['amount', 'desc', 'Highest amount first'], ['amount', 'asc', 'Lowest amount first'],
+    ['vehicle', 'asc', 'Vehicle, A to Z'], ['owner', 'asc', 'Owner, A to Z'], ['ro', 'asc', 'RO number']
+  ];
+  function syncPhoneSort() {
+    var now = SORT.key + ':' + SORT.dir;
+    var list = PHONE_SORTS.filter(function (s) { return s[0] !== 'amount' || ME.caps.money; });
+    /* An order set from a column heading that is not on this list. */
+    if (!list.some(function (s) { return s[0] + ':' + s[1] === now; })) list = list.concat([[SORT.key, SORT.dir, sortNote()]]);
+    $('fSort').innerHTML = list.map(function (s) {
+      return '<option value="' + s[0] + ':' + s[1] + '">' + esc(s[2]) + '</option>';
+    }).join('');
+    $('fSort').value = now;
   }
 
   function sortNote() {
@@ -1910,7 +1939,7 @@
         .filter(Boolean).join(' · ') || '') + '</div>' +
         '<div class="cardline"><span style="font:500 12px var(--font);color:' + tone(f) + '">' +
         esc(f.status || 'No status') + '</span>' +
-        flagsFor(f) + '</div></button>';
+        flagsFor(f) + '</div>' + cardUpdated(f) + '</button>';
     }).join('');
 
     bindRows();
@@ -2055,7 +2084,12 @@
         : '<span style="font:500 11px var(--font);font-variant-numeric:tabular-nums;color:' +
           (over ? 'var(--stopped)' : 'var(--done)') + '">' +
           (v > 0 ? '+' : '') + v + 'd</span>') +
-      flagsFor(f) + '</div></button>';
+      flagsFor(f) + '</div>' + cardUpdated(f) + '</button>';
+  }
+
+  function cardUpdated(f) {
+    return '<div class="sub" style="margin-top:6px">Last update ' + shopDate(f.updatedAt || f.openedAt) + ' \u00b7 ' +
+      (f.updatedHow === 'note' ? 'note' : 'status') + (f.updatedBy ? ' \u00b7 ' + esc(f.updatedBy) : '') + '</div>';
   }
 
   function cycleRow(f) {
@@ -2159,6 +2193,7 @@
     /* The strip describes what is on screen, not what is in the shop — filter to
        a body tech and every number is that tech's. */
     renderKpis(summarise(rows));
+    syncPhoneSort();
 
     if (!rows.length) {
       $('gridBody').innerHTML = '';
@@ -5169,6 +5204,12 @@
 
   on('fGroup', 'change', function () { fillStatusFilter(this.value); render(); });
   on('fStatus', 'change', render);
+  on('fSort', 'change', function () {
+    var v = this.value.split(':');
+    SORT = { key: v[0], dir: v[1] };
+    saveCols();
+    render();
+  });
   on('fSearch', 'input', render);
   on('fTech', 'change', render);
   on('fDone', 'change', render);
