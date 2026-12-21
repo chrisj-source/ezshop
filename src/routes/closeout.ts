@@ -4,7 +4,7 @@ import { tq, tqOne, texec } from '../db/tenant';
 import { requireCompany, requireFeature } from '../middleware/context';
 import {
   Basis, LABOR_TRADES, LaborEntry, RENTAL_PROVIDERS, Trade, TRADE_LABEL,
-  assignmentsFor, emsHoursFor, fileFor, laborFor, priceEntry, profitFor,
+  assignmentsFor, emsHoursFor, fileFor, laborFor, priceEntry, keepFlaggedShare, profitFor,
   ratesFor, suggestLabor
 } from '../lib/profit';
 import { reconcile } from '../lib/pay';
@@ -163,6 +163,7 @@ export async function registerCloseout(app: FastifyInstance): Promise<void> {
     }
 
     const entries = parseEntries(req.body);
+    await keepFlaggedShare(cid, id, entries);
     const profit = await profitFor(cid, id, entries);
     if (!profit) return reply.code(404).send({ error: 'No such repair order' });
     return { profit, labor: entries };

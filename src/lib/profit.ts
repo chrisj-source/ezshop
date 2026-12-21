@@ -25,7 +25,7 @@
 
 import { RowDataPacket } from 'mysql2/promise';
 import { tq, tqOne, texec } from '../db/tenant';
-import { loadPlan, overrideTerms } from './pay';
+import { loadPlan, overrideTerms, planOnFile } from './pay';
 import { roSplits } from './splits';
 import { partsSaleCents, taxOn, taxRule } from './tax';
 import { sqlStamp, syncFlagLedger } from './flags';
@@ -232,6 +232,7 @@ export async function profitFor(
      unpriced is worked out here rather than silently costing nothing. */
   const pctBase = Math.max(0, approval - (Number(f.parts_cost_cents) || 0));
   let labor = 0;
+  const laborOf: Record<string, number> = {};
   const laborLines: CostLine[] = [];
   for (const trade of LABOR_TRADES) {
     if (trade === 'pdr') continue;
@@ -241,6 +242,7 @@ export async function profitFor(
       ? Math.round(pctBase * ((Number(e.ratePct) || 0) / 100))
       : e.costCents;
     labor += cents;
+    laborOf['labor_' + trade] = cents;
     laborLines.push({
       key: trade,
       label: TRADE_LABEL[trade] + ' cost',
@@ -263,11 +265,14 @@ export async function profitFor(
         ? Math.max(0, approval - given - rental - Number(f.parts_cost_cents) -
             Number(f.sublet_cost_cents) - materials - labor)
         : approval;
-      pdrCents = Math.round(base * pct);
+      /* Already priced: flagged on the floor or settled at close, and owed at
+         that figure. */
+      pdrCents = pdr.costCents || Math.round(base * pct);
     } else {
       pdrCents = pdr.costCents;
     }
     labor += pdrCents;
+    laborOf.labor_pdr = pdrCents;
   }
 
   /* Sales pay: only when someone is on it and the commission is marked payable
@@ -278,7 +283,7 @@ export async function profitFor(
   let salesNote = '';
   const overrideLines: CostLine[] = [];
   if (sales && sales.userId && f.commission_payable && !f.total_loss_at && !f.cancelled_at) {
-    const plan = await loadPlan(companyId, sales.userId);
+    const plan = await planOnFile(companyId, roId, sales.userId, await loadPlan(companyId, sales.userId));
     const taxCents = taxOn(await taxRule(companyId), {
       approval, materials, sublet: Number(f.sublet_cost_cents) || 0,
       parts: await partsSaleCents(companyId, roId, Number(f.parts_cost_cents) || 0)
@@ -294,6 +299,7 @@ export async function profitFor(
         else if (d === 'towing') base -= Number(f.towing_cost_cents) || 0;
         else if (d === 'discount') base -= given;
         else if (d === 'shortpay') base -= Number(f.shortpay_cents) || 0;
+        else base -= laborOf[d] ?? 0;
       }
       return base;
     };
@@ -305,7 +311,7 @@ export async function profitFor(
       const o = terms.get(s.userId);
       if (!o || !(await loadPlan(companyId, s.userId))?.active) continue;
       const cents = Math.round(Math.round(netOf(o.costKeys) * s.pct / 100) * o.ratePct / 100);
-      if (cents > 0) overrideLines.push({ key: 'override', label: 'Sales manager override', cents,
+      if (cents > 0) overrideLines.push({ key: 'override', label: 'Sales override', cents,
         note: `${o.managerName} — ${o.ratePct}% on ${o.salesName}` });
     }
 
@@ -348,7 +354,7 @@ export async function profitFor(
     lines.push({
       key: 'pdr', label: 'PDR cost', cents: pdrCents,
       note: pdr.basis === 'pct'
-        ? `${pdr.displayName ?? 'Unassigned'} — ${pdr.ratePct}% ${pdr.pctAfterCosts ? 'after costs' : 'of approval'}`
+        ? `${pdr.displayName ?? 'Unassigned'} — ${pdr.ratePct}% ${pdr.pctAfterCosts ? 'after costs' : pdr.costCents ? 'as flagged' : 'of approval'}`
         : `${pdr.displayName ?? 'Unassigned'} — flat`
     });
   }
@@ -450,6 +456,21 @@ export async function suggestLabor(companyId: number, roId: number): Promise<Lab
 }
 
 /**
+ * The close-out sheet sends a PDR share back unpriced. Where it is the share
+ * already flagged, it keeps the figure it was flagged at: pricing it again, or
+ * leaving it at zero, would change what the tech was told they are paid.
+ */
+export async function keepFlaggedShare(companyId: number, roId: number, entries: LaborEntry[]): Promise<void> {
+  const e = entries.find(x => x.positionKey === 'pdr' && x.basis === 'pct' && !x.pctAfterCosts && !x.costCents);
+  if (!e) return;
+  const was = await tqOne<RowDataPacket>(companyId, `
+    SELECT cost_cents FROM ro_labour
+     WHERE ro_id = ? AND position_key = 'pdr' AND basis = 'pct' AND flagged_at IS NOT NULL AND user_id <=> ?
+       AND ABS(rate_pct - ?) < 0.001 AND pct_after_costs = 0`, [roId, e.userId, e.ratePct]);
+  if (was) e.costCents = Number(was.cost_cents) || 0;
+}
+
+/**
  * Write the entries and the settled profit. Called as part of closing.
  *
  * Closing **flags** what it settles. Payroll pays off the flag, not the close,
@@ -487,6 +508,12 @@ export async function saveCloseout(
     if (e.basis === 'pct' && e.positionKey !== 'pdr' && !e.costCents) {
       e.costCents = Math.round(pctBase * ((Number(e.ratePct) || 0) / 100));
     }
+  }
+
+  await keepFlaggedShare(companyId, roId, entries);
+  const share = entries.find(e => e.positionKey === 'pdr' && e.basis === 'pct' && !e.costCents);
+  if (share) {
+    share.costCents = (await profitFor(companyId, roId, entries))?.lines.find(l => l.key === 'pdr')?.cents ?? 0;
   }
 
   /* The close is final, so nothing on the file is partial any more. Who flagged

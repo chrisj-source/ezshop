@@ -81,11 +81,9 @@ export async function registerPay(app: FastifyInstance): Promise<void> {
 
     const endDay = await payPeriodEnd(cid);
 
-    /* Overrides. Whoever holds the Sales manager role or tick can be paid one. */
+    /* Overrides. Anybody on this screen can be paid one, a salesperson included. */
     const overrides = await tq<RowDataPacket[]>(cid, 'SELECT user_id, active, rate_pct, cost_keys FROM sales_overrides');
     const under = await tq<RowDataPacket[]>(cid, 'SELECT sales_user_id, manager_user_id FROM sales_override_people');
-    const mgrCaps = await tq<RowDataPacket[]>(cid, "SELECT role_key FROM role_caps WHERE cap_key = 'sales_manager' AND can_see = 1");
-    const mgrRoles = new Set(['owner', 'sales_manager', ...mgrCaps.map(r => String(r.role_key))]);
 
     /* Somebody taken off the shop with an override still on stays listed, or
        nobody could turn it off. */
@@ -108,7 +106,6 @@ export async function registerPay(app: FastifyInstance): Promise<void> {
           userId: p.user_id,
           name: p.name,
           roles: rolesOf.get(p.user_id) ?? [],
-          canOverride: !!ov || (rolesOf.get(p.user_id) ?? []).some(r => mgrRoles.has(r)),
           managerId: Number(under.find(x => Number(x.sales_user_id) === Number(p.user_id))?.manager_user_id) || null,
           override: ov ? {
             on: !!Number(ov.active), rate: Number(ov.rate_pct), costs: String(ov.cost_keys).split(',').filter(Boolean),
@@ -188,8 +185,8 @@ export async function registerPay(app: FastifyInstance): Promise<void> {
       [ctx.user.id, ctx.user.name, userId,
        JSON.stringify({ mode, rate, payWhen, dropOn: !!b.dropOn, deductions })]);
 
-    /* A plan change moves every unpaid line this person has. Paid lines stand,
-       and the difference comes through as an adjustment. */
+    /* A plan change moves every unpaid line this person has. A paid job keeps the
+       terms it was paid on (planOnFile). */
     const files = await reconcilePerson(cid, userId, `pay plan changed by ${ctx.user.name}`);
     return { ok: true, filesReconciled: files };
   });

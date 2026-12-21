@@ -37,7 +37,10 @@ export const DEDUCTIONS: Array<{ key: string; label: string; column: string | nu
   { key: 'materials', label: 'Paint materials',                   column: 'materials_cost_cents', hint: 'estimate line' },
   { key: 'towing',    label: 'Towing',                            column: 'towing_cost_cents',    hint: 'if the shop paid it' },
   { key: 'discount',  label: 'Promises, discount and deductible assistance', column: 'discount_cents', hint: 'anything given away' },
-  { key: 'shortpay',  label: 'Insurance short-pay',               column: 'shortpay_cents',       hint: 'what never arrived' }
+  { key: 'shortpay',  label: 'Insurance short-pay',               column: 'shortpay_cents',       hint: 'what never arrived' },
+  { key: 'labor_body', label: 'Body tech labor',                  column: 'labor_body_cents',     hint: 'what the tech is flagged' },
+  { key: 'labor_ri',  label: 'R&I tech labor',                    column: 'labor_ri_cents',       hint: 'what the tech is flagged' },
+  { key: 'labor_pdr', label: 'PDR tech labor',                    column: 'labor_pdr_cents',      hint: 'what the tech is flagged' }
 ];
 
 export const PAY_WHEN: Array<{ key: TriggerKey; label: string }> = [
@@ -146,12 +149,17 @@ async function fileFor(companyId: number, roId: number): Promise<FileRow | null>
            r.rental_cost_cents, r.towing_cost_cents, r.materials_cost_cents,
            r.discount_cents, r.shortpay_cents, r.total_loss_at, r.cancelled_at, r.voided_at,
            r.commission_payable,
+           lb.body AS labor_body_cents, lb.ri AS labor_ri_cents, lb.pdr AS labor_pdr_cents,
            (SELECT COALESCE(SUM(cr.delta_cents), 0) FROM commission_reviews cr WHERE cr.ro_id = r.id)
              AS reviewed_promise_cents,
            a.user_id AS sales_user_id
     FROM repair_orders r
     LEFT JOIN ro_assignments a ON a.ro_id = r.id AND a.position_key = 'sales'
-    WHERE r.id = ?`, [roId]);
+    /* Flagged only: a figure typed in but not flagged is not owed to anybody. */
+    LEFT JOIN (SELECT ro_id, SUM(IF(position_key = 'body', cost_cents, 0)) AS body,
+                      SUM(IF(position_key = 'ri', cost_cents, 0)) AS ri, SUM(IF(position_key = 'pdr', cost_cents, 0)) AS pdr
+                 FROM ro_labour WHERE ro_id = ? AND flagged_at IS NOT NULL GROUP BY ro_id) lb ON lb.ro_id = r.id
+    WHERE r.id = ?`, [roId, roId]);
 }
 
 export interface Deduction { key: string; label: string; cents: number }
@@ -180,8 +188,9 @@ interface TargetLine {
   trigger_key: TriggerKey | null;
   earned_at: Date;
   note: string | null;
-  /** Override lines only: whose sale it was, and the costs it was worked out on. */
+  /** Override lines only: whose sale it was. */
   source_user_id?: number;
+  /** Commission and override: the costs it was worked out on. */
   cost_keys?: string;
 }
 
@@ -236,6 +245,24 @@ export async function overrideTerms(companyId: number, roId: number, salesIds: n
   return out;
 }
 
+/**
+ * The plan as it applies to one file. Once a commission is PAID it keeps the
+ * percentage, costs and trigger it was paid on: a supplement still moves it, a
+ * later change to the plan does not. The drop fee and total loss are not part
+ * of that and follow the plan.
+ */
+export async function planOnFile(companyId: number, roId: number, userId: number, plan: Plan | null): Promise<Plan | null> {
+  if (!plan) return null;
+  const paid = await tqOne<RowDataPacket>(companyId, `
+    SELECT rate_pct, terms_rate_pct, cost_keys, trigger_key FROM commission_lines
+     WHERE ro_id = ? AND user_id = ? AND kind = 'commission' AND paid_at IS NOT NULL AND cost_keys IS NOT NULL
+     ORDER BY id LIMIT 1`, [roId, userId]);
+  if (!paid) return plan;
+  const deductions = keysOf(paid.cost_keys);
+  return { ...plan, mode: deductions.length ? 'net' : 'flat', deductions,
+    rate_pct: Number(paid.terms_rate_pct ?? paid.rate_pct), pay_when: (paid.trigger_key as TriggerKey) ?? plan.pay_when };
+}
+
 export interface Share { seq: number; userId: number; pct: number; plan: Plan | null }
 
 /**
@@ -258,7 +285,7 @@ export async function targetLines(companyId: number, roId: number): Promise<{
   const split = await roSplits(companyId, roId);
   const shares: Share[] = [];
   for (const s of split.length ? split : [{ seq: 1, userId: file.sales_user_id, pct: 100 }]) {
-    shares.push({ ...s, plan: await loadPlan(companyId, s.userId) });
+    shares.push({ ...s, plan: await planOnFile(companyId, roId, s.userId, await loadPlan(companyId, s.userId)) });
   }
   const first = shares[0].plan && shares[0].plan.active ? shares[0].plan : null;
 
@@ -317,7 +344,8 @@ export async function targetLines(companyId: number, roId: number): Promise<{
     } else if (at.has(plan.pay_when)) {
       lines.push({ user_id: u, kind: 'commission', amount_cents: Math.round(mine * (plan.rate_pct / 100)),
         basis_cents: mine, rate_pct: plan.rate_pct, trigger_key: plan.pay_when, earned_at: at.get(plan.pay_when)!,
-        note: (plan.mode === 'flat' ? 'Flat off approval' : 'Net of costs') + tag });
+        note: (plan.mode === 'flat' ? 'Flat off approval' : 'Net of costs') + tag,
+        cost_keys: plan.mode === 'flat' ? '' : plan.deductions.join(',') });
       if (drop && plan.drop_recover) {
         lines.push({ user_id: u, kind: 'recovery', amount_cents: -plan.drop_fee_cents, basis_cents: 0, rate_pct: 0,
           trigger_key: plan.pay_when, earned_at: at.get(plan.pay_when)!, note: 'Drop fee recovered from the commission' });
@@ -409,13 +437,13 @@ export async function reconcile(companyId: number, roId: number, why: string): P
         continue;
       }
 
-      const terms = want.kind === 'override'
-        && (Number(have.rate_pct) !== want.rate_pct || (have.cost_keys ?? '') !== want.cost_keys);
+      const terms = want.cost_keys !== undefined
+        && (Number(have.rate_pct) !== want.rate_pct || have.cost_keys !== want.cost_keys);
       if (diff !== 0 || terms || isoDay(have.earned_at) !== isoDay(want.earned_at)) {
         await c.query(
           `UPDATE commission_lines
              SET amount_cents = ?, basis_cents = ?, rate_pct = ?, trigger_key = ?,
-                 earned_at = ?, period_end = ?, note = ?, cost_keys = ?
+                 earned_at = ?, period_end = ?, note = ?, cost_keys = ?, terms_rate_pct = NULL
            WHERE id = ?`,
           [want.amount_cents, want.basis_cents, want.rate_pct, want.trigger_key,
            want.earned_at, period, want.note, want.cost_keys ?? null, have.id]);

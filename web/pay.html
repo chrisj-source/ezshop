@@ -339,7 +339,9 @@
       '<div class="sechead gap">What comes out of commission</div>' +
       '<div class="hint" style="padding:0 0 8px">' + (flat
         ? 'Flat plans deduct nothing — the percentage is off the approval amount as written.'
-        : 'Ticked costs come off the approval amount before the percentage is worked out.') + '</div>' +
+        : 'Ticked costs come off the approval amount before the percentage is worked out. Jobs already paid are not changed.' +
+          (pl.payWhen !== 'file_closed' && pl.deductions.some(function (k) { return k.indexOf('labor_') === 0; })
+            ? ' This plan pays before the file is closed, so tech labor flagged after payday comes off a later report.' : '')) + '</div>' +
       '<div class="deds">' + DATA.deductions.map(function (d) {
         var on = !flat && pl.deductions.indexOf(d.key) >= 0;
         return '<div class="ded' + (on ? ' on' : '') + (flat ? ' off' : '') + '" data-ded="' + esc(d.key) + '">' +
@@ -435,14 +437,9 @@
   function renderOverride() {
     var p = selected(), box = $('ovBox');
     if (!p || !box) return;
-    var h = '<div class="sechead gap">Sales manager override</div>';
+    var h = '<div class="sechead gap">Override</div>';
     if (p.managerId) {
       h += '<div class="hint" style="padding:0 0 8px">' + esc(p.name) + ' is under ' + esc(personName(p.managerId)) + '.</div>';
-    }
-    if (!p.canOverride) {
-      box.innerHTML = h + '<div class="hint">To pay ' + esc(p.name) + ' an override on other people\u2019s sales, ' +
-        'give them the Sales manager role in Admin first.</div>';
-      return;
     }
     if (!DRAFT || DRAFT.userId !== p.userId) {
       var o = p.override || { on: false, rate: 0, people: [], costs: DATA.deductions.map(function (d) { return d.key; }) };
@@ -455,7 +452,7 @@
       '<div><div class="t">Pay this person an override</div>' +
       '<div class="s">A percentage of what the people under them sell. The shop pays it on top of the salesperson\u2019s commission.</div></div></div>';
     if (d.on) {
-      h += '<div class="fields"><div class="field"><div class="lbl">Override</div><div class="inline">' +
+      h += '<div class="fields"><div class="field"><div class="lbl">Percentage</div><div class="inline">' +
           '<input id="ovRate" inputmode="decimal" value="' + d.rate + '"' + ro + '>' +
           '<div class="unit">% of the approved total, after the costs ticked below</div></div></div></div>' +
         '<div class="lbl" style="margin-top:16px">Costs taken out first</div><div class="deds">' +
@@ -508,7 +505,7 @@
       return x && x.managerId && x.managerId !== p.userId;
     });
     if (moving.length && !confirm(moving.map(personName).join(' and ') + (moving.length === 1 ? ' is' : ' are') +
-      ' under another manager now. Move to ' + p.name + '? Overrides not paid yet move too.')) return;
+      ' under somebody else now. Move to ' + p.name + '? Overrides not paid yet move too.')) return;
     if (was && was.on && !d.on && !confirm('Turn off the override for ' + p.name + '? Overrides not paid yet come off the report. Paid ones stay.')) return;
     $('ovSave').disabled = true;
     note('Saving…', true);

@@ -4,7 +4,7 @@ import { tq, tqOne, texec, withTenantTx } from '../db/tenant';
 import { requireCompany, requireFeature } from '../middleware/context';
 import { scrubMoney } from '../permissions';
 import { stagesFor } from '../lib/extinvoices';
-import { correctTrigger, fireTrigger } from '../lib/pay';
+import { correctTrigger, fireTrigger, reconcile } from '../lib/pay';
 import { Basis, LABOR_TRADES, LaborEntry, Trade, priceEntry, saveCloseout } from '../lib/profit';
 
 /**
@@ -196,6 +196,8 @@ export async function registerClosed(app: FastifyInstance): Promise<void> {
     if (ctx.caps.viewPayPlans) {
       profit = await saveCloseout(cid, id, closeoutEntries(req.body), ctx.user.id, ctx.user.name)
         .catch(e => { req.log.error(e); return null; });
+      /* The close stamp wrote the commission before the labor above was saved. */
+      await reconcile(cid, id, `labor settled at close by ${ctx.user.name}`).catch(e => req.log.error(e));
     }
 
     return { ok: true, closeDate: result.closeDate, paid: result.paid, profit };

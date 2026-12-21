@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.18**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.20**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -283,11 +283,21 @@ Built 21 Dec 2026, a0.8.17, after a security audit.
   `mime_type`: it is whatever the sender claimed.
 - **Packages install with `npm ci`** from the committed `package-lock.json`.
 
+## Sales pay costs
+
+- **A paid commission keeps the percentage, costs and trigger it was paid on**
+  (`planOnFile`, `commission_lines.cost_keys`), since a0.8.20. Changing a plan moves
+  unpaid jobs only. A supplement or a late flag still moves a paid job, on those terms.
+- **Body, R&I and PDR tech labor can come out**, read from `ro_labour` rows that are
+  flagged. Anything that writes labor has to call `reconcile` afterwards.
+
 ## Sales manager overrides
 
 Built 21 Dec 2026, a0.8.18 (`lib/pay.ts:overrideTerms`, tenant 052). Set on Sales pay,
 on the manager: on or off, a percentage, the costs taken out first, and who is under them.
 
+- **Anybody on Sales pay can have one**, a salesperson included. It does not need the
+  Sales manager role; do not gate it on a role (tried in a0.8.18, wrong).
 - **The shop pays it on top.** It never comes out of the salesperson's commission.
 - **It is its own ledger line**, `kind = 'override'`, with `source_user_id` for whose
   sale it was. It is earned when that salesperson's commission is, on their share of a split.

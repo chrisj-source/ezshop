@@ -14,6 +14,7 @@ import {
 import { LABOR_TRADES, Trade, TRADE_LABEL, laborFor, writeProfit } from '../lib/profit';
 import { PaidWeekError, paidPeriodEnds, sqlStamp, syncFlagLedger, todayIso } from '../lib/flags';
 import { payrollSettings } from '../lib/payroll';
+import { reconcile } from '../lib/pay';
 
 /**
  * Money that arrives, and money that goes out to the floor.
@@ -504,6 +505,9 @@ export async function registerMoney(app: FastifyInstance): Promise<void> {
         ) + ` = ${money(amountCents)}` + (r.partial ? ' (partial)' : ''));
       }
     }
+
+    /* Tech labor can come out of a commission, so the ledger follows a flag. */
+    await reconcile(cid, id, `techs flagged by ${ctx.user.name}`).catch(e => req.log.error(e));
 
     /* A closed file's profit was settled at close; flagging after it re-settles
        from the labour as it now stands. */

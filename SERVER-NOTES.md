@@ -1,3 +1,25 @@
+# a0.8.20 — tech labor comes out of sales pay — 21 Dec 2026
+
+- **Body tech, R&I tech and PDR tech labor** are three more costs to tick on a pay plan
+  and on an override. The figure is what the tech is flagged on the file. Off until ticked.
+- The commission is worked out again when techs are flagged and when the file closes.
+- **Changing a pay plan no longer changes jobs already paid.** It used to refigure them
+  and carry the difference to the next report.
+- **A flat labor figure of $1,000 or more could not be saved.** Flagging it gave an error,
+  and on the close-out sheet the row was lost. The column is wider now.
+- **Closing a file wiped a PDR tech's pay when they are on a percentage.** The sheet sent
+  the row back unpriced and it was saved at $0. A flagged share keeps its figure now, and
+  one first entered on the sheet is saved at what the sheet shows. Files already closed
+  are not changed.
+
+Migration: tenant 053.
+
+# a0.8.19 — a salesperson can have an override — 21 Dec 2026
+
+The override was only offered to people with the Sales manager role. Anybody on Sales
+pay can have one now. No migration. The screen needs only the new files; the wording
+on the close-out sheet needs a build.
+
 # a0.8.18 — sales manager overrides — 21 Dec 2026
 
 - **New role, Sales manager.** Starts with every lead and file, customer contact
