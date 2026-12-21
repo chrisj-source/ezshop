@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.20**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.22**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -288,7 +288,9 @@ Built 21 Dec 2026, a0.8.17, after a security audit.
 - **A paid commission keeps the percentage, costs and trigger it was paid on**
   (`planOnFile`, `commission_lines.cost_keys`), since a0.8.20. Changing a plan moves
   unpaid jobs only. A supplement or a late flag still moves a paid job, on those terms.
-- **Body, R&I and PDR tech labor can come out**, read from `ro_labour` rows that are
+- **"Commission payable" off stops the commission and the override**, unless already paid.
+  The drop fee and the total-loss amount are not commissions and still pay.
+- **Body, R&I, PDR, paint and detail tech labor can come out**, read from `ro_labour` rows that are
   flagged. Anything that writes labor has to call `reconcile` afterwards.
 
 ## Sales manager overrides

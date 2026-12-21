@@ -282,7 +282,7 @@ export async function profitFor(
   let salesPay = 0;
   let salesNote = '';
   const overrideLines: CostLine[] = [];
-  if (sales && sales.userId && f.commission_payable && !f.total_loss_at && !f.cancelled_at) {
+  if (sales && sales.userId && !f.total_loss_at && !f.cancelled_at) {
     const plan = await planOnFile(companyId, roId, sales.userId, await loadPlan(companyId, sales.userId));
     const taxCents = taxOn(await taxRule(companyId), {
       approval, materials, sublet: Number(f.sublet_cost_cents) || 0,
@@ -309,13 +309,13 @@ export async function profitFor(
     const terms = await overrideTerms(companyId, roId, split.map(s => s.userId));
     for (const s of split) {
       const o = terms.get(s.userId);
-      if (!o || !(await loadPlan(companyId, s.userId))?.active) continue;
+      if (!o || !(f.commission_payable || o.paid) || !(await loadPlan(companyId, s.userId))?.active) continue;
       const cents = Math.round(Math.round(netOf(o.costKeys) * s.pct / 100) * o.ratePct / 100);
       if (cents > 0) overrideLines.push({ key: 'override', label: 'Sales override', cents,
         note: `${o.managerName} — ${o.ratePct}% on ${o.salesName}` });
     }
 
-    if (plan && plan.active) {
+    if (plan && plan.active && (f.commission_payable || plan.paid)) {
       if (plan.mode === 'flat') {
         salesPay = Math.round(approval * (plan.rate_pct / 100));
         salesNote = `${sales.name} — ${plan.rate_pct}% of approval`;

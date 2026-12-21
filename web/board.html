@@ -127,6 +127,8 @@
 
   /* ---- table view ---- */
   .tablewrap { padding:0 0 24px; }
+  /* As wide as its columns, so the shading reaches the end when it scrolls. */
+  @media screen and (min-width:821px) { #gridHead, #gridBody { min-width:var(--gridmin,0); } }
 
   /* ---- cycle view ---- */
   .cyclewrap { padding:0 0 24px; }
@@ -633,7 +635,7 @@
     <button id="vTable" class="sel">Table</button>
     <button id="vCycle">Cycle</button>
   </div>
-  <input type="search" id="fSearch" aria-label="Search repair orders" placeholder="Search RO #, VIN, plate, colour, name…">
+  <input type="search" id="fSearch" aria-label="Search repair orders" placeholder="Search RO #, VIN, plate, color, name, status…">
   <select id="fStatus"></select>
   <select id="fGroup"><option value="">All stages</option></select>
   <select id="fTech"><option value="">Everyone</option></select>
@@ -783,7 +785,8 @@
     { k: 'amount',   t: 'Amount',              w: 108, on: true, num: true, money: true },
     { k: 'days',     t: 'Days',                w: 96,  on: true },
     { k: 'promised', t: 'Promised',            w: 88,  on: false },
-    { k: 'status',   t: 'Status / last update', w: 260, on: true, lock: true, flex: true }
+    { k: 'status',   t: 'Status',              w: 260, on: true, lock: true, flex: true },
+    { k: 'updated',  t: 'Last update',         w: 118, on: true }
   ];
 
   /**
@@ -874,6 +877,8 @@
   function activeCols() {
     return COLUMNS.filter(function (c) {
       if (c.money && !ME.caps.money) return false;
+      /* On paper the date sits under the status, where there is room for it. */
+      if (PRINTING && c.k === 'updated') return false;
       return c.on;
     });
   }
@@ -1225,6 +1230,12 @@
         ? 'Longest in shop first · newest at the bottom'
         : 'Newest first · longest in shop at the bottom';
     }
+    if (SORT.key === 'updated') {
+      return SORT.dir === 'desc' ? 'Latest update first' : 'Longest without an update first';
+    }
+    if (SORT.key === 'status') {
+      return SORT.dir === 'asc' ? 'Status, in your shop\u2019s order' : 'Status, in reverse order';
+    }
     return name + ' · ' + (SORT.dir === 'asc' ? 'ascending' : 'descending');
   }
 
@@ -1265,6 +1276,10 @@
        they must not hide the file somebody is typing the number of. Group,
        status and tech still apply — those are filters the person chose. */
     var searching = !!q;
+    /* A status matches from the start of a word: "paint" finds Paint and In
+       Paint, not Repaint. */
+    var words = function (v) { return ' ' + String(v || '').toLowerCase().replace(/[^a-z0-9&]+/g, ' ').trim(); };
+    var qs = words(q);
     var awaiting = $('fAwait').checked;
 
     var out = FILES.filter(function (f) {
@@ -1299,21 +1314,37 @@
       /* Everything a person would type to find a car. Colour matters more than it
          looks: on the phone a dealer says "the silver Telluride", never the RO. */
       if (q && [f.ro, f.customer, f.vehicle, f.color, f.vin, f.plate, f.insurer, f.claimNumber]
-        .filter(Boolean).join(' ').toLowerCase().indexOf(q) < 0) return false;
+        .filter(Boolean).join(' ').toLowerCase().indexOf(q) < 0 &&
+        !(qs.length > 2 && words(f.status).indexOf(qs) >= 0)) return false;
       return true;
     });
 
     var dir = SORT.dir === 'asc' ? 1 : -1;
     var key = SORT.key;
+    var place = {};
+    STATUSES.forEach(function (s) { place[s.slot_id] = boardPos(s); });
+    var at = function (f) { return new Date(f.updatedAt || f.openedAt).getTime() || 0; };
+    var desk = function (f) { return (f.assigned && (f.assigned.sales || f.assigned.est)) || f.statusBy || ''; };
+    var crew = function (f) { return Object.keys(f.assigned || {}).map(function (k) { return f.assigned[k]; }).filter(Boolean).join(', '); };
     out.sort(function (a, b) {
       var av, bv;
       switch (key) {
         case 'ro': av = String(a.ro); bv = String(b.ro); break;
-        case 'customer': av = a.customer || ''; bv = b.customer || ''; break;
+        case 'owner': av = a.customer || ''; bv = b.customer || ''; break;
         case 'vehicle': av = a.vehicle || ''; bv = b.vehicle || ''; break;
-        case 'status': av = a.status || ''; bv = b.status || ''; break;
+        /* The shop's own order, not A to Z. Inside one status, whoever has gone
+           longest without an update comes first, whichever way it is sorted. */
+        case 'status': {
+          var pa = a.statusSlot in place ? place[a.statusSlot] : 1e9;
+          var pb = b.statusSlot in place ? place[b.statusSlot] : 1e9;
+          return pa !== pb ? (pa - pb) * dir : at(a) - at(b);
+        }
+        case 'updated': return (at(a) - at(b)) * dir;
+        case 'desk': av = desk(a); bv = desk(b); break;
+        case 'assigned': av = crew(a); bv = crew(b); break;
+        case 'vin': av = a.vin || ''; bv = b.vin || ''; break;
         case 'lane': av = a.lane || ''; bv = b.lane || ''; break;
-        case 'insurer': av = a.insurer || ''; bv = b.insurer || ''; break;
+        case 'insurance': av = a.insurer || payer(a); bv = b.insurer || payer(b); break;
         case 'promised': av = a.promisedAt || '9999'; bv = b.promisedAt || '9999'; break;
         case 'opened': av = a.openedAt; bv = b.openedAt; break;
         case 'amount': return (Number(a.amount_cents || 0) - Number(b.amount_cents || 0)) * dir;
@@ -1331,6 +1362,9 @@
 
   function gridTemplate() {
     var cols = activeCols();
+    var css = getComputedStyle($('gridHead')), px = function (v) { return parseFloat(v) || 0; };
+    $('tableView').style.setProperty('--gridmin', Math.ceil(2 + px(css.paddingLeft) + px(css.paddingRight) + cols.length * px(css.columnGap) +
+      cols.reduce(function (n, c) { return n + (c.flex ? 170 : c.w); }, 0)) + 'px');
     return '2px ' + cols.map(function (c) {
       return c.flex ? 'minmax(170px,1fr)' : c.w + 'px';
     }).join(' ') + (cols.some(function (c) { return c.flex; }) ? '' : ' 1fr');
@@ -1344,15 +1378,19 @@
       var arrow = SORT.key === c.k
         ? '<span class="harrow">' + (SORT.dir === 'asc' ? '\u2191' : '\u2193') + '</span>' : '';
       return '<div' + (c.num ? ' style="text-align:right"' : '') + '>' +
-        '<span class="hlabel" data-sort="' + c.k + '">' + esc(c.t) + arrow + '</span>' +
+        '<span class="hlabel" data-sort="' + c.k + '"' + (c.k === 'status' ? ' title="Pick a status, or sort by status"' +
+          ($('fStatus').value ? ' style="color:var(--text)"' : '') : '') + '>' +
+        esc(c.k === 'status' && $('fStatus').value ? 'Status: ' + $('fStatus').options[$('fStatus').selectedIndex].textContent : c.t) +
+        (c.k === 'status' ? ' \u25be' : '') + arrow + '</span>' +
         '<span class="hgrip" data-grip="' + c.k + '"></span></div>';
     }).join('') + '<div class="writein"></div>';
 
     Array.prototype.forEach.call(head.querySelectorAll('[data-sort]'), function (el) {
       el.addEventListener('click', function () {
         var k = el.dataset.sort;
+        if (k === 'status') return statusMenu(el);
         if (SORT.key === k) SORT.dir = SORT.dir === 'asc' ? 'desc' : 'asc';
-        else { SORT.key = k; SORT.dir = (k === 'days' || k === 'amount' || k === 'hours') ? 'desc' : 'asc'; }
+        else { SORT.key = k; SORT.dir = (k === 'days' || k === 'amount' || k === 'hours' || k === 'updated') ? 'desc' : 'asc'; }
         saveCols();
         render();
       });
@@ -1364,6 +1402,89 @@
         startResize(e, grip.dataset.grip, e.touches[0].clientX);
       }, { passive: false });
     });
+  }
+
+  /** Show one status, the same filter as the box at the top. '' is all of them. */
+  function pickStatus(slot) {
+    if (slot && !Array.prototype.some.call($('fStatus').options, function (o) { return o.value === slot; })) {
+      $('fGroup').value = '';
+      fillStatusFilter('');
+    }
+    $('fStatus').value = slot;
+    render();
+  }
+
+  /**
+   * The Status heading. Picks one status, or sorts by all of them. Lists the
+   * statuses with cars in them; typing reaches the rest.
+   */
+  function statusMenu(from) {
+    var old = $('stMenu');
+    if (old) { old.remove(); return; }
+    var n = {};
+    FILES.forEach(function (f) { n[f.statusSlot] = (n[f.statusSlot] || 0) + 1; });
+    var list = STATUSES.slice().sort(function (a, b) { return boardPos(a) - boardPos(b); });
+    var picked = $('fStatus').value;
+
+    var m = document.createElement('div');
+    m.id = 'stMenu';
+    m.className = 'colpanel';
+    var r = from.getBoundingClientRect();
+    m.style.cssText = 'position:fixed;right:auto;width:290px;z-index:60;display:flex;flex-direction:column;' +
+      'left:' + Math.max(8, Math.min(r.left, window.innerWidth - 300)) + 'px;top:' + (r.bottom + 6) + 'px;' +
+      'max-height:' + Math.max(220, window.innerHeight - r.bottom - 24) + 'px';
+    m.innerHTML = '<input type="search" id="stFind" aria-label="Find a status" placeholder="Find a status\u2026" style="margin:4px 4px 8px;flex:none">' +
+      '<div id="stList" style="overflow-y:auto;min-height:0"></div>';
+    document.body.appendChild(m);
+
+    var row = function (attr, label, right, on) {
+      return '<button class="colrow" ' + attr + ' style="width:100%;border:0;background:' + (on ? 'var(--whisper)' : 'transparent') +
+        ';text-align:left;font:' + (on ? '500' : '400') + ' 12px var(--font);color:var(--text)"><span style="flex:1">' + esc(label) + '</span>' +
+        '<span class="sub">' + right + '</span></button>';
+    };
+    var draw = function () {
+      var q = $('stFind').value.trim().toLowerCase();
+      var hits = list.filter(function (s) {
+        return q ? String(s.label).toLowerCase().indexOf(q) >= 0 : (n[s.slot_id] || s.slot_id === picked);
+      });
+      $('stList').innerHTML = (q ? '' :
+          row('data-dir="asc"', 'Sort in shop order', SORT.key === 'status' && SORT.dir === 'asc' ? '\u2191' : '', SORT.key === 'status' && SORT.dir === 'asc') +
+          row('data-dir="desc"', 'Sort in reverse order', SORT.key === 'status' && SORT.dir === 'desc' ? '\u2193' : '', SORT.key === 'status' && SORT.dir === 'desc') +
+          '<div class="colhead" style="margin-top:6px">Show only</div>' +
+          row('data-st=""', 'Every status', '', !picked)) +
+        hits.map(function (s) { return row('data-st="' + esc(s.slot_id) + '"', s.label, String(n[s.slot_id] || 0), s.slot_id === picked); }).join('') +
+        (hits.length ? '' : '<div class="sub" style="padding:8px">No status by that name.</div>') +
+        (q ? '' : '<div class="sub" style="padding:8px">Statuses with cars in them. Type to find the others.</div>');
+    };
+    draw();
+
+    var close = function () {
+      m.remove();
+      document.removeEventListener('mousedown', away, true);
+      document.removeEventListener('keydown', key, true);
+    };
+    var away = function (e) {
+      /* A click on the heading itself is left to close it there. */
+      if (!m.contains(e.target) && !(e.target.closest && e.target.closest('[data-sort="status"]'))) close();
+    };
+    var key = function (e) {
+      if (e.key === 'Escape') { e.stopPropagation(); close(); }
+      else if (e.key === 'Enter' && e.target.id === 'stFind') {
+        var first = m.querySelector('[data-st]:not([data-st=""])');
+        if (e.target.value.trim() && first) first.click();
+      }
+    };
+    document.addEventListener('mousedown', away, true);
+    document.addEventListener('keydown', key, true);
+    $('stFind').addEventListener('input', draw);
+    m.addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b) return;
+      close();
+      if (b.dataset.dir) { SORT = { key: 'status', dir: b.dataset.dir }; saveCols(); render(); }
+      else pickStatus(b.dataset.st);
+    });
+    $('stFind').focus();
   }
 
   function startResize(e, key, startX) {
@@ -1743,9 +1864,14 @@
           ';cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical" title="' +
           esc(f.status || 'No status') + ' \u2014 click to add a note or change status">' + esc(f.status || 'No status') + '</div>' +
           (fl ? '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:3px">' + fl + '</div>' : '') +
-          '<div class="cellsub">as of ' + shopDate(f.statusSince || f.openedAt) +
-          (f.statusBy ? ' · ' + esc(f.statusBy) : '') + '</div></div>';
+          (PRINTING ? '<div class="cellsub">updated ' + shopDate(f.updatedAt || f.openedAt) +
+            (f.updatedBy ? ' · ' + esc(f.updatedBy) : '') + '</div>' : '') + '</div>';
       }
+
+      case 'updated':
+        return '<div style="min-width:0" title="' + esc((f.updatedHow === 'note' ? 'Note added ' : 'Status changed ') + when(f.updatedAt || f.openedAt)) + '">' +
+          '<div class="cellmain" style="font-variant-numeric:tabular-nums">' + shopDate(f.updatedAt || f.openedAt) + '</div>' +
+          '<div class="cellsub">' + (f.updatedHow === 'note' ? 'note' : 'status') + (f.updatedBy ? ' · ' + esc(f.updatedBy) : '') + '</div></div>';
 
       default: return '';
     }
@@ -3456,7 +3582,7 @@
         '</label>' +
         '<span class="sub" style="text-transform:none;letter-spacing:0">' +
           'Off for a house deal, a re-write someone else closed, or a car nobody earns on. ' +
-          'The close-out sheet leaves the sales pay line out entirely when this is off.' +
+          'When this is off, no commission is paid on this file, and no override. Anything already paid stays paid.' +
         '</span></div>');
     }
 

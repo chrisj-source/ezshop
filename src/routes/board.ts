@@ -170,8 +170,26 @@ export async function registerBoard(app: FastifyInstance): Promise<void> {
     const invStages = ctx.features.has('extinv')
       ? await stagesFor(ctx.company!.id, rows.map(x => Number(x.id))) : new Map();
 
+    /* The last note somebody wrote, for "last update". Automatic lines are left
+       out, or an import would read as somebody having been on the file. An
+       internal note counts only for the people who can read them all: a date
+       with no note behind it would tell everybody else one exists. */
+    const lastNote = new Map<number, { at: Date; by: string | null }>();
+    if (rows.length && ctx.caps.viewNotes) {
+      const notes = await tq<RowDataPacket[]>(ctx.company!.id, `
+        SELECT n.ro_id, n.created_at, n.user_name FROM ro_notes n
+          JOIN (SELECT MAX(x.id) AS id FROM ro_notes x
+                 WHERE x.ro_id IN (?) AND x.kind IN ('note','customer','insurance') AND (x.internal = 0 OR ? = 1)
+                 GROUP BY x.ro_id) m ON m.id = n.id`,
+        [rows.map(x => Number(x.id)), ctx.caps.viewInternalNotes ? 1 : 0]);
+      for (const n of notes) lastNote.set(Number(n.ro_id), { at: n.created_at, by: n.user_name });
+    }
+
     const now = Date.now();
     const files = rows.map(r => {
+      const note = lastNote.get(Number(r.id));
+      const moved = r.status_since ?? r.opened_at;
+      const byNote = !!note && new Date(note.at).getTime() >= new Date(moved).getTime();
       const sinceMs = r.status_since ? now - new Date(r.status_since).getTime() : 0;
       const hoursInStatus = Math.floor(sinceMs / 3_600_000);
       /* Cycle time is in-to-ready. Once the car is ready the clock stops — it is
@@ -245,6 +263,10 @@ export async function registerBoard(app: FastifyInstance): Promise<void> {
         plateState: r.plate_state,
         vin: r.vin,
         statusBy: r.status_by,
+        /* The later of the last status change and the last note. */
+        updatedAt: byNote ? note!.at : moved,
+        updatedBy: byNote ? note!.by : r.status_by,
+        updatedHow: byNote ? 'note' : 'status',
         openedAt: r.opened_at,
         promisedAt: r.promised_at,
         /* The board needs to know a file is closed, not just that it is here:

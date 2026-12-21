@@ -1,3 +1,26 @@
+# a0.8.22 — status and last update on the board — 21 Dec 2026
+
+- **Last update is its own column** with its own sort. It is the later of the last
+  status change and the last note somebody wrote. Automatic lines do not count. An
+  internal note counts only for people who can read internal notes.
+- **The Status heading opens a list**: pick one status to see only those files, or sort
+  by status. Status sorts in the shop's order now, not A to Z.
+- **The search box matches status names**, from the start of a word.
+- Owner, Insurance, Desk, Assigned and VIN sorted by days in shop. They sort by
+  themselves now.
+
+No migration.
+
+# a0.8.21 — commission payable, paint and detail labor — 21 Dec 2026
+
+- **Turning off "Commission payable" stops the commission** and any override on the file.
+  Before, it only came off the close-out sheet. One already paid stays paid. A drop fee
+  still pays and is not taken back.
+- **Paint tech and detail tech labor** can be ticked as costs, like the other three.
+- Files already marked off with an unpaid commission come off the report when it runs.
+
+Migration: tenant 054.
+
 # a0.8.20 — tech labor comes out of sales pay — 21 Dec 2026
 
 - **Body tech, R&I tech and PDR tech labor** are three more costs to tick on a pay plan

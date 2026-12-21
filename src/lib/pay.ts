@@ -40,7 +40,9 @@ export const DEDUCTIONS: Array<{ key: string; label: string; column: string | nu
   { key: 'shortpay',  label: 'Insurance short-pay',               column: 'shortpay_cents',       hint: 'what never arrived' },
   { key: 'labor_body', label: 'Body tech labor',                  column: 'labor_body_cents',     hint: 'what the tech is flagged' },
   { key: 'labor_ri',  label: 'R&I tech labor',                    column: 'labor_ri_cents',       hint: 'what the tech is flagged' },
-  { key: 'labor_pdr', label: 'PDR tech labor',                    column: 'labor_pdr_cents',      hint: 'what the tech is flagged' }
+  { key: 'labor_pdr', label: 'PDR tech labor',                    column: 'labor_pdr_cents',      hint: 'what the tech is flagged' },
+  { key: 'labor_paint', label: 'Paint tech labor',                column: 'labor_paint_cents',    hint: 'what the tech is flagged' },
+  { key: 'labor_detail', label: 'Detail tech labor',              column: 'labor_detail_cents',   hint: 'what the tech is flagged' }
 ];
 
 export const PAY_WHEN: Array<{ key: TriggerKey; label: string }> = [
@@ -61,6 +63,8 @@ export interface Plan {
   tl_pay_drop: boolean;
   active: boolean;
   deductions: string[];
+  /** Set by planOnFile: this person's commission on the file has been paid. */
+  paid?: boolean;
 }
 
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -150,6 +154,7 @@ async function fileFor(companyId: number, roId: number): Promise<FileRow | null>
            r.discount_cents, r.shortpay_cents, r.total_loss_at, r.cancelled_at, r.voided_at,
            r.commission_payable,
            lb.body AS labor_body_cents, lb.ri AS labor_ri_cents, lb.pdr AS labor_pdr_cents,
+           lb.paint AS labor_paint_cents, lb.detail AS labor_detail_cents,
            (SELECT COALESCE(SUM(cr.delta_cents), 0) FROM commission_reviews cr WHERE cr.ro_id = r.id)
              AS reviewed_promise_cents,
            a.user_id AS sales_user_id
@@ -157,7 +162,8 @@ async function fileFor(companyId: number, roId: number): Promise<FileRow | null>
     LEFT JOIN ro_assignments a ON a.ro_id = r.id AND a.position_key = 'sales'
     /* Flagged only: a figure typed in but not flagged is not owed to anybody. */
     LEFT JOIN (SELECT ro_id, SUM(IF(position_key = 'body', cost_cents, 0)) AS body,
-                      SUM(IF(position_key = 'ri', cost_cents, 0)) AS ri, SUM(IF(position_key = 'pdr', cost_cents, 0)) AS pdr
+                      SUM(IF(position_key = 'ri', cost_cents, 0)) AS ri, SUM(IF(position_key = 'pdr', cost_cents, 0)) AS pdr,
+                      SUM(IF(position_key = 'paint', cost_cents, 0)) AS paint, SUM(IF(position_key = 'detail', cost_cents, 0)) AS detail
                  FROM ro_labour WHERE ro_id = ? AND flagged_at IS NOT NULL GROUP BY ro_id) lb ON lb.ro_id = r.id
     WHERE r.id = ?`, [roId, roId]);
 }
@@ -197,6 +203,8 @@ interface TargetLine {
 /** What a manager is paid on one salesperson's share of one file. */
 export interface OverrideTerms {
   managerId: number; managerName: string; salesName: string; ratePct: number; costKeys: string[];
+  /** This override has been paid. */
+  paid: boolean;
 }
 
 const keysOf = (s: unknown): string[] => String(s ?? '').split(',').filter(k => DEDUCTIONS.some(d => d.key === k));
@@ -240,7 +248,7 @@ export async function overrideTerms(companyId: number, roId: number, salesIds: n
   const nameOf = (id: number) => String(names.find(n => Number(n.user_id) === id)?.display_name ?? `user ${id}`);
   for (const [id, r] of found) {
     out.set(id, { managerId: Number(r.user_id), managerName: nameOf(Number(r.user_id)), salesName: nameOf(id),
-      ratePct: Number(r.rate_pct), costKeys: keysOf(r.cost_keys) });
+      ratePct: Number(r.rate_pct), costKeys: keysOf(r.cost_keys), paid: !!r.paid_at });
   }
   return out;
 }
@@ -255,11 +263,12 @@ export async function planOnFile(companyId: number, roId: number, userId: number
   if (!plan) return null;
   const paid = await tqOne<RowDataPacket>(companyId, `
     SELECT rate_pct, terms_rate_pct, cost_keys, trigger_key FROM commission_lines
-     WHERE ro_id = ? AND user_id = ? AND kind = 'commission' AND paid_at IS NOT NULL AND cost_keys IS NOT NULL
+     WHERE ro_id = ? AND user_id = ? AND kind = 'commission' AND paid_at IS NOT NULL
      ORDER BY id LIMIT 1`, [roId, userId]);
   if (!paid) return plan;
+  if (paid.cost_keys === null) return { ...plan, paid: true };
   const deductions = keysOf(paid.cost_keys);
-  return { ...plan, mode: deductions.length ? 'net' : 'flat', deductions,
+  return { ...plan, paid: true, mode: deductions.length ? 'net' : 'flat', deductions,
     rate_pct: Number(paid.terms_rate_pct ?? paid.rate_pct), pay_when: (paid.trigger_key as TriggerKey) ?? plan.pay_when };
 }
 
@@ -304,8 +313,7 @@ export async function targetLines(companyId: number, roId: number): Promise<{
   let deductions: Deduction[] = [];
   let base = 0;
   const split3 = shares.length > 1;
-  const overrides = file.commission_payable
-    ? await overrideTerms(companyId, roId, shares.map(s => s.userId)) : new Map<number, OverrideTerms>();
+  const overrides = await overrideTerms(companyId, roId, shares.map(s => s.userId));
 
   for (const sh of shares) {
     const plan = sh.plan;
@@ -341,7 +349,8 @@ export async function targetLines(companyId: number, roId: number): Promise<{
         lines.push({ user_id: u, kind: 'recovery', amount_cents: -plan.drop_fee_cents, basis_cents: 0, rate_pct: 0,
           trigger_key: null, earned_at: new Date(file.cancelled_at), note: 'Drop fee recovered against the cancellation' });
       }
-    } else if (at.has(plan.pay_when)) {
+    } else if (at.has(plan.pay_when) && (file.commission_payable || plan.paid)) {
+      /* Marked not payable: nothing is owed, unless it was already paid. */
       lines.push({ user_id: u, kind: 'commission', amount_cents: Math.round(mine * (plan.rate_pct / 100)),
         basis_cents: mine, rate_pct: plan.rate_pct, trigger_key: plan.pay_when, earned_at: at.get(plan.pay_when)!,
         note: (plan.mode === 'flat' ? 'Flat off approval' : 'Net of costs') + tag,
@@ -353,7 +362,7 @@ export async function targetLines(companyId: number, roId: number): Promise<{
       /* The manager's override: their own percentage of this person's share, on
          their own list of costs, earned when the salesperson's commission is. */
       const ov = overrides.get(u);
-      if (ov) {
+      if (ov && (file.commission_payable || ov.paid)) {
         const costs = deductionsOf(file, { mode: 'net', deductions: ov.costKeys }, tax);
         const basis = Math.round((file.amount_cents - costs.reduce((x, d) => x + d.cents, 0)) * sh.pct / 100);
         const cents = Math.round(basis * ov.ratePct / 100);
