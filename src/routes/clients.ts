@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import { surveysFor } from '../lib/survey';
 import { RowDataPacket } from 'mysql2/promise';
 import { tq, texec, tqOne } from '../db/tenant';
 import { requireCompany } from '../middleware/context';
@@ -232,6 +233,8 @@ export async function registerClients(app: FastifyInstance): Promise<void> {
 
     return {
       referrer,
+      /* Owners only; an empty list for everybody else (lib/survey.ts). */
+      surveys: await surveysFor(ctx, { clientId: id }),
       files: files.map(f => ctx.caps.money ? f : Object.assign({}, f, { amount_cents: undefined })),
       grossCents: ctx.caps.money ? Number(roll.gross_cents ?? 0) : null,
       avgDays: roll.avg_days === null ? null : Math.round(Number(roll.avg_days) * 10) / 10

@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import { surveysFor } from '../lib/survey';
 import { RowDataPacket } from 'mysql2/promise';
 import { tq, tqOne, texec } from '../db/tenant';
 import { requireCompany } from '../middleware/context';
@@ -76,6 +77,8 @@ export async function registerLeadOps(app: FastifyInstance): Promise<void> {
       ro: ro ? { id: ro.id, number: ro.ro_number } : null,
       referral: lead ? await referralFor(cid, 'lead', Number(lead.id), ctx.caps).catch(() => null) : null,
       appointments: appts, files, timeline,
+      /* The return survey: owners only, an empty list for everybody else. */
+      surveys: ro?.client_id ? await surveysFor(ctx, { clientId: Number(ro.client_id) }) : [],
       sent: ro?.client_id ? await (async () => {
         const f = await tqOne<RowDataPacket>(cid, 'SELECT id FROM referrers WHERE client_id = ? AND active = 1 LIMIT 1', [ro!.client_id]);
         if (!f) return null;

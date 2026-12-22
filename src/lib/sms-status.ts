@@ -35,10 +35,12 @@ const LANE_TRIGGER: Record<string, string> = {
 
 const REPEATS = new Set(['supp_needed']);
 
-export const TOKENS = ['[ first name ]', '[ vehicle ]', '[ shop name ]', '[ shop phone ]', '[ RO ]', '[ pickup date ]'];
+export const TOKENS = ['[ first name ]', '[ vehicle ]', '[ shop name ]', '[ shop phone ]', '[ RO ]', '[ pickup date ]', '[ review link ]'];
 
 export interface FileFacts {
   firstName: string; vehicle: string; shopName: string; shopPhone: string; ro: string; pickupDate: string;
+  /** Only the Google review text uses it. */
+  reviewLink?: string;
 }
 
 export function fill(body: string, f: FileFacts): string {
@@ -49,6 +51,7 @@ export function fill(body: string, f: FileFacts): string {
     .replace(/\[\s*shop phone\s*\]/gi, f.shopPhone)
     .replace(/\[\s*RO\s*\]/g, f.ro)
     .replace(/\[\s*pickup date\s*\]/gi, f.pickupDate)
+    .replace(/\[\s*review link\s*\]/gi, f.reviewLink ?? '')
     .replace(/\s{2,}/g, ' ').trim();
 }
 
@@ -59,7 +62,8 @@ export function sentLength(filled: string): number {
 
 export const SAMPLE: FileFacts = {
   firstName: 'Dana', vehicle: '2021 Toyota Tacoma', shopName: '', shopPhone: '(972) 555-0100',
-  ro: '482913', pickupDate: 'Fri 3 Oct'
+  ro: '482913', pickupDate: 'Fri 3 Oct',
+  reviewLink: 'https://g.page/r/your-shop/review'
 };
 
 export async function shopFacts(companyId: number): Promise<{ shopName: string; shopPhone: string }> {

@@ -1,3 +1,22 @@
+# a0.8.25 — vehicle return — 21 Dec 2026
+
+- **Return the vehicle to the customer**: a button at the top of the file, for the
+  transporter and front office. Opens `return.html` on the phone.
+- **The driver fills in** the date returned and the rental or loaner. Avis, Budget and the
+  shop loaner are picked up, with mileage and fuel. Enterprise and Hertz are marked as
+  returned by the customer.
+- **The customer answers** Cleanliness, Communication and Repairs (Good, Okay, Poor), can
+  leave a comment, and signs.
+- **A signed PDF goes into Photos and documents.** It has no survey on it.
+- **The file moves to Picked Up**, dated the day returned, unless it is already there or past it.
+- **The survey is shown to owners only**: on the file, the customer record and the client page.
+- **Any answer that is not Good emails every owner.**
+- **Three Goods offer a Google review link by text**, if the shop has set the link (Admin >
+  Shop settings > Google reviews), texting is on, and the customer has texts on. Nothing is
+  sent unless the customer taps Yes.
+
+Migration: tenant 056.
+
 # a0.8.24 — shop fee — 21 Dec 2026
 
 - **Shop fee**: a percentage of the approved total the shop keeps before commissions and

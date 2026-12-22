@@ -16,6 +16,7 @@ import { scrubCustomer } from '../permissions';
 import { clearMentionsFor, openMentions, raiseMentions, taggablePeople } from '../lib/mentions';
 import { consentMark } from '../lib/consent';
 import { statusText } from '../lib/sms-status';
+import { surveysFor } from '../lib/survey';
 
 /** Anything that stops this file being closed. Empty means it can be. */
 function closeBlockers(
@@ -234,7 +235,10 @@ export async function registerRepairOrders(app: FastifyInstance): Promise<void> 
          the close finding out on submit. The approval amount is the hard check;
          parts on order and an unreturned sublet are the two that catch a file
          being closed while money is still going out. */
-      closeBlockers: closeBlockers(ro, parts, sublets)
+      closeBlockers: closeBlockers(ro, parts, sublets),
+      /* The return survey. Owners only; an empty list for everybody else. */
+      returnSurveys: await surveysFor(ctx, { roId: id }),
+      canReturn: ctx.caps.returnVehicles
     };
   });
 
@@ -271,107 +275,7 @@ export async function registerRepairOrders(app: FastifyInstance): Promise<void> 
       }
     }
 
-    /* The Date picked up box is stamped when the car is marked Picked Up — or
-       any status after it, so a file moved straight to Paperwork Verified or
-       File Closed gets it too. It used to wait for the terminal status, so
-       Picked Up left the box empty and someone typed it by hand. An existing
-       date is kept (typed, or from an earlier move). Moving back before
-       Picked Up, on a file not closed, clears it: the car is in the shop. */
-    const pastPickup = target ? !!(await tqOne<RowDataPacket>(cid, `
-      SELECT 1 FROM statuses t JOIN status_groups tg ON tg.group_id = t.group_id,
-                    statuses p JOIN status_groups pg ON pg.group_id = p.group_id
-      WHERE t.slot_id = ? AND p.slot_id = 'deliver.pickup'
-        AND (tg.sort_order > pg.sort_order OR (tg.sort_order = pg.sort_order AND t.sort_order >= p.sort_order))`,
-      [target.slot_id])) || !!target.is_terminal : false;
-
-    await withTenantTx(cid, async (c: PoolConnection) => {
-      if (target) {
-        const laneChanged = (current.lane ?? null) !== (target.lane_key ?? null);
-
-        await c.query(
-          `UPDATE repair_orders SET status_slot = ?, status_since = NOW(),
-             closed_at = IF(? = 1, NOW(), IF(close_date IS NULL, NULL, closed_at)),
-             /* The pick-up date is its own column: closed_at means closed, and
-                stamping it at Picked Up took every picked-up car off the open
-                board (tenant 047). */
-             picked_up_at = IF(? = 1, COALESCE(picked_up_at, NOW()), IF(close_date IS NULL, NULL, picked_up_at))
-           WHERE id = ?`,
-          [target.slot_id, target.is_terminal, pastPickup ? 1 : 0, id]
-        );
-
-        await c.query(
-          `INSERT INTO ro_status_history
-             (ro_id, from_slot, to_slot, from_label, to_label, lane_changed, reason, user_id, user_name)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [id, current.status_slot, target.slot_id, current.label, target.label,
-           laneChanged ? 1 : 0, reason ?? null, ctx.user.id, ctx.user.name]
-        );
-
-        const lanePart = laneChanged
-          ? ` — moved from ${current.lane ?? 'unassigned'} to ${target.lane_key ?? 'unassigned'}.`
-          : '.';
-        await c.query(
-          `INSERT INTO ro_notes (ro_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
-          [id, `Status changed from “${current.label ?? 'unset'}” to “${target.label}”${lanePart}`,
-           ctx.user.id, ctx.user.name]
-        );
-      }
-
-      /* A note ridden in on a status change is still a note — including the
-         "# " flag, which must mean the same thing in both boxes. */
-      if (note && note.trim() && ctx.caps.addNotes) {
-        await c.query(
-          `INSERT INTO ro_notes (ro_id, kind, body, internal, user_id, user_name)
-           VALUES (?, 'note', ?, ?, ?, ?)`,
-          [id, note.trim(), /^#\s/.test(note.trim()) ? 1 : 0, ctx.user.id, ctx.user.name]
-        );
-      }
-    });
-
-    if (target) {
-      const ro = await tqOne<RowDataPacket & { ro_number: string; vehicle: string | null }>(
-        cid, `SELECT r.ro_number, CONCAT_WS(' ', v.year, v.make, v.model) AS vehicle
-              FROM repair_orders r LEFT JOIN vehicles v ON v.id = r.vehicle_id WHERE r.id = ?`, [id]
-      );
-      await notify({
-        companyId: cid,
-        event: 'status.change',
-        roId: id,
-        ownerRole: target.owner_role,
-        /* What the shop's routing grid keys on. Slot id, not label. */
-        slotId: target.slot_id,
-        title: `${target.label} — RO ${ro?.ro_number ?? id}`,
-        body: `${ro?.vehicle || 'A file'} moved from “${current.label ?? 'unset'}” to “${target.label}”.`,
-        actorUserId: ctx.user.id,
-        dedupeKey: `status:${id}:${target.slot_id}:${Date.now()}`
-      }).catch(e => req.log.error(e));
-
-      /* The customer's text, if this move has one. Not awaited: Twilio being
-         slow must never hold up a status change. */
-      void statusText(cid, id, {
-        toSlot: target.slot_id, fromLane: current.lane ?? null, toLane: target.lane_key ?? null,
-        userId: ctx.user.id, userName: ctx.user.name
-      }).catch(e => req.log.error(e));
-
-      /* The pay stamps. Slot ids are canonical — automations bind here, not to
-         labels — so a shop renaming its statuses does not move the money.
-         Approval fires the first time the file crosses from intake / teardown /
-         estimate into anything past it — Parts, Body, any production lane —
-         whichever status it skipped through. A move back within the estimate
-         states (Awaiting Approval → Supplement Needed) is not approval. The
-         stamp is first-wins, so a later supplement loop never re-dates it. */
-      const fired: string[] = [];
-      if (target.slot_id === 'intake.arrived') fired.push('arrived');
-      if (isPreApproval(current.status_slot, current.group_id) && !isPreApproval(target.slot_id, target.group_id)) fired.push('approval');
-      if (target.slot_id === 'deliver.pickup') fired.push('car_gone');
-
-      for (const key of fired) {
-        await fireTrigger(cid, id, key as 'arrived' | 'approval' | 'car_gone', {
-          userId: ctx.user.id, userName: ctx.user.name, source: 'auto',
-          note: `on move to ${target.label}`
-        }).catch(e => req.log.error(e));
-      }
-    }
+    await applyMove(ctx, id, current, target, note, reason, req.log);
 
     return { ok: true };
   });
@@ -1530,4 +1434,123 @@ export async function mayTouch(ctx: Ctx, roId: number): Promise<boolean> {
   const hit = await tqOne<RowDataPacket>(ctx.company!.id,
     `SELECT 1 AS x FROM ro_assignments WHERE ro_id = ? AND user_id = ?`, [roId, ctx.user.id]);
   return !!hit;
+}
+
+export type MoveFrom = RowDataPacket & { status_slot: string | null; lane: string | null; label: string | null; group_id: string | null };
+export type MoveTo = RowDataPacket & { slot_id: string; label: string; lane_key: string | null; is_terminal: number; owner_role: string; group_id: string | null };
+
+/**
+ * Everything a status move does: the stamps, the history, the note, the
+ * notification, the customer's text and the pay triggers. Shared by the status
+ * route and the vehicle return, so a car marked Picked Up from the driveway
+ * behaves exactly like one marked Picked Up from the board. Permission is the
+ * caller's to check.
+ */
+export async function applyMove(
+  ctx: Ctx, id: number, current: MoveFrom, target: MoveTo | null,
+  note: string | undefined, reason: string | undefined,
+  log: { error: (o: unknown) => void }
+): Promise<void> {
+  const cid = ctx.company!.id;
+    /* The Date picked up box is stamped when the car is marked Picked Up — or
+       any status after it, so a file moved straight to Paperwork Verified or
+       File Closed gets it too. It used to wait for the terminal status, so
+       Picked Up left the box empty and someone typed it by hand. An existing
+       date is kept (typed, or from an earlier move). Moving back before
+       Picked Up, on a file not closed, clears it: the car is in the shop. */
+    const pastPickup = target ? !!(await tqOne<RowDataPacket>(cid, `
+      SELECT 1 FROM statuses t JOIN status_groups tg ON tg.group_id = t.group_id,
+                    statuses p JOIN status_groups pg ON pg.group_id = p.group_id
+      WHERE t.slot_id = ? AND p.slot_id = 'deliver.pickup'
+        AND (tg.sort_order > pg.sort_order OR (tg.sort_order = pg.sort_order AND t.sort_order >= p.sort_order))`,
+      [target.slot_id])) || !!target.is_terminal : false;
+
+    await withTenantTx(cid, async (c: PoolConnection) => {
+      if (target) {
+        const laneChanged = (current.lane ?? null) !== (target.lane_key ?? null);
+
+        await c.query(
+          `UPDATE repair_orders SET status_slot = ?, status_since = NOW(),
+             closed_at = IF(? = 1, NOW(), IF(close_date IS NULL, NULL, closed_at)),
+             /* The pick-up date is its own column: closed_at means closed, and
+                stamping it at Picked Up took every picked-up car off the open
+                board (tenant 047). */
+             picked_up_at = IF(? = 1, COALESCE(picked_up_at, NOW()), IF(close_date IS NULL, NULL, picked_up_at))
+           WHERE id = ?`,
+          [target.slot_id, target.is_terminal, pastPickup ? 1 : 0, id]
+        );
+
+        await c.query(
+          `INSERT INTO ro_status_history
+             (ro_id, from_slot, to_slot, from_label, to_label, lane_changed, reason, user_id, user_name)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [id, current.status_slot, target.slot_id, current.label, target.label,
+           laneChanged ? 1 : 0, reason ?? null, ctx.user.id, ctx.user.name]
+        );
+
+        const lanePart = laneChanged
+          ? ` — moved from ${current.lane ?? 'unassigned'} to ${target.lane_key ?? 'unassigned'}.`
+          : '.';
+        await c.query(
+          `INSERT INTO ro_notes (ro_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
+          [id, `Status changed from “${current.label ?? 'unset'}” to “${target.label}”${lanePart}`,
+           ctx.user.id, ctx.user.name]
+        );
+      }
+
+      /* A note ridden in on a status change is still a note — including the
+         "# " flag, which must mean the same thing in both boxes. */
+      if (note && note.trim() && ctx.caps.addNotes) {
+        await c.query(
+          `INSERT INTO ro_notes (ro_id, kind, body, internal, user_id, user_name)
+           VALUES (?, 'note', ?, ?, ?, ?)`,
+          [id, note.trim(), /^#\s/.test(note.trim()) ? 1 : 0, ctx.user.id, ctx.user.name]
+        );
+      }
+    });
+
+    if (target) {
+      const ro = await tqOne<RowDataPacket & { ro_number: string; vehicle: string | null }>(
+        cid, `SELECT r.ro_number, CONCAT_WS(' ', v.year, v.make, v.model) AS vehicle
+              FROM repair_orders r LEFT JOIN vehicles v ON v.id = r.vehicle_id WHERE r.id = ?`, [id]
+      );
+      await notify({
+        companyId: cid,
+        event: 'status.change',
+        roId: id,
+        ownerRole: target.owner_role,
+        /* What the shop's routing grid keys on. Slot id, not label. */
+        slotId: target.slot_id,
+        title: `${target.label} — RO ${ro?.ro_number ?? id}`,
+        body: `${ro?.vehicle || 'A file'} moved from “${current.label ?? 'unset'}” to “${target.label}”.`,
+        actorUserId: ctx.user.id,
+        dedupeKey: `status:${id}:${target.slot_id}:${Date.now()}`
+      }).catch(e => log.error(e));
+
+      /* The customer's text, if this move has one. Not awaited: Twilio being
+         slow must never hold up a status change. */
+      void statusText(cid, id, {
+        toSlot: target.slot_id, fromLane: current.lane ?? null, toLane: target.lane_key ?? null,
+        userId: ctx.user.id, userName: ctx.user.name
+      }).catch(e => log.error(e));
+
+      /* The pay stamps. Slot ids are canonical — automations bind here, not to
+         labels — so a shop renaming its statuses does not move the money.
+         Approval fires the first time the file crosses from intake / teardown /
+         estimate into anything past it — Parts, Body, any production lane —
+         whichever status it skipped through. A move back within the estimate
+         states (Awaiting Approval → Supplement Needed) is not approval. The
+         stamp is first-wins, so a later supplement loop never re-dates it. */
+      const fired: string[] = [];
+      if (target.slot_id === 'intake.arrived') fired.push('arrived');
+      if (isPreApproval(current.status_slot, current.group_id) && !isPreApproval(target.slot_id, target.group_id)) fired.push('approval');
+      if (target.slot_id === 'deliver.pickup') fired.push('car_gone');
+
+      for (const key of fired) {
+        await fireTrigger(cid, id, key as 'arrived' | 'approval' | 'car_gone', {
+          userId: ctx.user.id, userName: ctx.user.name, source: 'auto',
+          note: `on move to ${target.label}`
+        }).catch(e => log.error(e));
+      }
+    }
 }

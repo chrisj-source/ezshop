@@ -137,7 +137,7 @@ export async function registerShopConfig(app: FastifyInstance): Promise<void> {
    * rather than an allowlist: several screens write their own keys and refusing
    * an unknown one would break them for the sake of tidiness.
    */
-  const SETTING_RULES: Record<string, { kind: 'int' | 'flag' | 'enum';
+  const SETTING_RULES: Record<string, { kind: 'int' | 'flag' | 'enum' | 'url';
     min?: number; max?: number; values?: string[]; label: string }> = {
     sales_require_address:   { kind: 'flag', label: 'Require the address on a sales write-up' },
     sales_require_drop:      { kind: 'flag', label: 'Require a drop-off day' },
@@ -149,7 +149,8 @@ export async function registerShopConfig(app: FastifyInstance): Promise<void> {
     lead_followup_days:      { kind: 'int', min: 1, max: 90, label: 'Days of silence before flagging' },
     lead_appointment_window_days: { kind: 'int', min: 1, max: 365,
       label: 'How far ahead a booking counts' },
-    tech_sees_own_only:      { kind: 'flag', label: 'Technicians see only their own files' }
+    tech_sees_own_only:      { kind: 'flag', label: 'Technicians see only their own files' },
+    google_review_url:       { kind: 'url', label: 'Google review link' }
   };
 
   function checkSetting(key: string, raw: string): string | null {
@@ -161,6 +162,12 @@ export async function registerShopConfig(app: FastifyInstance): Promise<void> {
 
     if (rule.kind === 'flag') {
       return v === '0' || v === '1' ? null : `${rule.label} must be on or off.`;
+    }
+    if (rule.kind === 'url') {
+      /* Texted to customers, so only a plain https link. Empty turns it off. */
+      if (!v) return null;
+      if (v.length > 300 || !/^https:\/\/[^\s<>"']+$/i.test(v)) return `${rule.label} must be a web address starting with https://.`;
+      return null;
     }
     if (rule.kind === 'enum') {
       return (rule.values ?? []).includes(v) ? null

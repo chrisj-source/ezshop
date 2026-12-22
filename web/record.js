@@ -45,6 +45,20 @@
           '<div style="font:500 12px var(--font);color:var(--acc2)">RO ' + esc(f.ro_number) + '</div><div style="font:400 10.5px var(--font);color:var(--dim)">' +
           esc([f.vehicle, f.status_label, f.closed_at ? 'picked up' : ''].filter(Boolean).join(' · ')) + '</div></a>';
       }).join('') : '<div style="font:400 11.5px var(--font);color:var(--dim)">No files yet.</div>');
+      /* The return survey. The server sends it to owners only. */
+      if (d.surveys && d.surveys.length) {
+        var SC = { good: 'Good', okay: 'Okay', poor: 'Poor' };
+        side += '<div style="' + S + '">Return survey \u00b7 owners only</div>' + d.surveys.map(function (v) {
+          var ans = [['Cleanliness', v.clean_score], ['Communication', v.comm_score], ['Repairs', v.repair_score]].map(function (a) {
+            var bad = a[1] && a[1] !== 'good';
+            return '<span style="' + (bad ? 'color:var(--stopped)' : '') + '">' + a[0] + ': ' + (a[1] ? SC[a[1]] : 'not answered') + '</span>';
+          }).join(' \u00b7 ');
+          return '<div style="padding:7px 0;border-bottom:1px solid var(--whisper)"><div style="font:500 12px var(--font)"><a href="/board.html?ro=' + v.ro_id +
+            '" style="color:var(--acc2)">RO ' + esc(v.ro_number) + '</a> \u00b7 returned ' + esc(v.returned_on) + '</div>' +
+            '<div style="font:400 11.5px var(--font);margin-top:3px">' + ans + '</div>' +
+            (v.comment ? '<div style="font:400 11.5px var(--font);color:var(--muted);margin-top:3px">\u201c' + esc(v.comment) + '\u201d</div>' : '') + '</div>';
+        }).join('');
+      }
       var tl = function () {
         var rows = d.timeline.filter(function (t) { return F === 'all' || t.src === F; });
         return '<div style="display:flex;gap:4px;margin:0 0 8px">' + [['all', 'All'], ['lead', 'Lead'], ['files', 'Files']].map(function (x) {

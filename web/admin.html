@@ -1998,12 +1998,14 @@
       { k: 'cal', t: 'Google Calendar' },
       { k: 'tax', t: 'Sales tax' },
       { k: 'fee', t: 'Shop fee' },
+      { k: 'review', t: 'Google reviews' },
       { k: 'locations', t: 'Locations' }
     ].concat(CFG.features.indexOf('extinv') >= 0 ? [{ k: 'extinv', t: 'Invoicing database' }] : []));
     var s = CFG.settings;
     setTimeout(function () {
       if (!RAIL || RAIL === 'tax') drawTax();
       if (!RAIL || RAIL === 'fee') drawFee();
+      if (!RAIL || RAIL === 'review') drawReview();
       if (!RAIL || RAIL === 'locations') drawLocations();
       if ((!RAIL || RAIL === 'extinv') && CFG.features.indexOf('extinv') >= 0) drawInvoiceSource();
     }, 0);
@@ -2013,7 +2015,7 @@
     function shows(k) { return !RAIL || RAIL === k; }
 
     $('mid').innerHTML = '<div class="pad">' +
-      '<div id="taxCard"></div><div id="feeCard"></div><div id="locCard"></div><div id="invSrcCard"></div>' +
+      '<div id="taxCard"></div><div id="feeCard"></div><div id="reviewCard"></div><div id="locCard"></div><div id="invSrcCard"></div>' +
       (shows('tech') ? '<div class="card2" style="margin:0 0 14px">' +
       '<div class="card2row" style="grid-template-columns:1fr auto">' +
       '<div><div style="font:500 12.5px var(--font)">Technicians see only their own files</div>' +
@@ -2529,6 +2531,27 @@
         }).catch(function (e) { $('feeSave').disabled = false; say(e.message, 'err'); });
       });
     }).catch(function () { el.innerHTML = ''; });
+  }
+
+  /** The link a vehicle return texts when the customer answers Good three times and asks for it. */
+  function drawReview() {
+    var el = $('reviewCard'); if (!el) return;
+    var v = (CFG.settings && CFG.settings.google_review_url) || '';
+    el.innerHTML = '<div class="card2" style="margin:0 0 14px"><div class="card2row" style="grid-template-columns:1fr">' +
+      '<div class="dlbl" style="margin:0 0 4px">Google review link</div>' +
+      '<div class="sub" style="margin-bottom:10px;max-width:600px">When a customer answers Good to all three questions on a vehicle return, ' +
+        'the screen asks if they want a text with this link. Nothing is sent unless they tap Yes, texting is on for the shop and for that customer, ' +
+        'and the Google review text is switched on under Text updates. Leave it empty to never ask.</div>' +
+      '<div class="row" style="gap:12px;align-items:center">' +
+        '<input id="reviewUrl" type="url" placeholder="https://g.page/r/\u2026/review" value="' + esc(v) + '" style="flex:1;min-width:0">' +
+        '<button class="btn" id="reviewSave">Save</button></div></div></div>';
+    $('reviewSave').addEventListener('click', function () {
+      var url = $('reviewUrl').value.trim();
+      api('/api/config/settings', { method: 'PATCH', body: JSON.stringify({ google_review_url: url }) }).then(function () {
+        CFG.settings.google_review_url = url;
+        say(url ? 'Google review link saved.' : 'Google review link removed. Customers will not be asked.', 'ok');
+      }).catch(function (e) { say(e.message, 'err'); });
+    });
   }
 
   function drawLocations() {

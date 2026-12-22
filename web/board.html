@@ -2944,6 +2944,32 @@
         'Opening the file does not.</div>');
     }
 
+    /* Returning the car to the customer, from a phone in their driveway. The
+       survey under it arrives for owners only; the server sends nobody else any. */
+    if ((d.canReturn && !r.voided_at) || (d.returnSurveys || []).length) {
+      L.push('<div class="sec">Vehicle return</div>');
+      if (d.canReturn && !r.voided_at) {
+        L.push('<div style="margin:0 0 10px"><a class="btn btn-solid" href="/return.html?ro=' + r.id + '">' +
+          'Return the vehicle to the customer</a></div>');
+      }
+      var SC = { good: 'Good', okay: 'Okay', poor: 'Poor' };
+      var cell = function (k, v, red) {
+        return '<div><div class="fl2">' + esc(k) + '</div><div class="fv2"' + (red ? ' style="color:var(--stopped)"' : '') + '>' + esc(v) + '</div></div>';
+      };
+      (d.returnSurveys || []).forEach(function (s) {
+        var bad = [s.clean_score, s.comm_score, s.repair_score].some(function (v) { return v && v !== 'good'; });
+        L.push('<div class="hint" style="margin:0 0 8px">Survey, owners only. Returned ' + esc(s.returned_on) + ' by ' + esc(s.user_name || '') +
+          (bad ? '. Every owner was emailed about it.' : '.') + '</div>');
+        L.push('<div class="fieldset" style="margin-bottom:12px">' +
+          [['Cleanliness', s.clean_score], ['Communication', s.comm_score], ['Repairs', s.repair_score]].map(function (a) {
+            return cell(a[0], a[1] ? SC[a[1]] : 'Not answered', a[1] && a[1] !== 'good');
+          }).join('') +
+          '</div><div class="fieldset two" style="margin-bottom:14px">' + cell('Comment', s.comment || 'None') +
+          (s.review_answer ? cell('Google review text', s.review_answer === 'yes' ? 'Customer asked for the link' : 'Customer said no') : '') +
+          '</div>');
+      });
+    }
+
     if (canEdit) {
       /* The number, correctable in place. A voided file is parked on VOID-<id>
          and `canEdit` is already false for it, so the placeholder is never

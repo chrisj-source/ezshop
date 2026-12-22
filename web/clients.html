@@ -402,6 +402,20 @@
       });
     }
 
+    /* The return survey. The server sends it to owners only. */
+    if (d.surveys && d.surveys.length) {
+      var SC = { good: 'Good', okay: 'Okay', poor: 'Poor' };
+      h.push('<div class="sec">Return survey \u00b7 owners only</div>');
+      d.surveys.forEach(function (s) {
+        var ans = [['Cleanliness', s.clean_score], ['Communication', s.comm_score], ['Repairs', s.repair_score]]
+          .map(function (a) { return a[0] + ': ' + (a[1] ? SC[a[1]] : 'not answered'); }).join(' \u00b7 ');
+        h.push('<div class="log"><div class="row" style="gap:8px"><a class="log-b" href="/board.html?ro=' + s.ro_id + '">RO ' + esc(s.ro_number) + '</a>' +
+          '<span class="sub">Returned ' + esc(s.returned_on) + ' by ' + esc(s.user_name || '') + '</span></div>' +
+          '<div class="log-m">' + esc(ans) + '</div>' +
+          (s.comment ? '<div class="log-m">\u201c' + esc(s.comment) + '\u201d</div>' : '') + '</div>');
+      });
+    }
+
     /* What they have sent us. The referred customer's record never says who sent them. */
     if (d.referrer) {
       h.push('<div class="sec">Referrals sent · ' + d.referrer.sent.length +

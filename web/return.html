@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>Vehicle return — Easy Shop</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  /* The customer holds this phone, so it is held to check-in's standard (WCAG 2.1
+     AA): 4.5:1 on every line of text, 44px targets, labels on every field. Light,
+     because it is read outdoors in a driveway. */
+  :root {
+    --ink:#1b1f27; --ink2:#4b5363; --line:#9aa1ad; --soft:#f3f4f7;
+    --acc:#1f4fbf; --accsoft:#eef3ff; --warn:#5b4300; --warnbg:#fff6e0; --err:#a1251b; --errbg:#fdecea;
+    --font:'Inter',system-ui,-apple-system,sans-serif;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; background:#fff; color:var(--ink); font:400 16px/1.45 var(--font); }
+  main { max-width:520px; margin:0 auto; padding:16px 18px calc(28px + env(safe-area-inset-bottom,0px)); }
+  :focus-visible { outline:3px solid var(--acc); outline-offset:2px; }
+  .top { display:flex; justify-content:space-between; align-items:center; font-size:14px; color:var(--ink2); margin-bottom:12px; gap:10px; }
+  .top a { color:var(--acc); }
+  .car { background:var(--soft); border-radius:12px; padding:14px 16px; }
+  .car b { display:block; font-size:18px; font-weight:600; }
+  .car span { font-size:14px; color:var(--ink2); }
+  h1 { font:600 22px/1.3 var(--font); margin:22px 0 4px; }
+  h1:focus { outline:none; }
+  .sub { font-size:15px; color:var(--ink2); margin:0 0 12px; }
+  label.lbl, legend { display:block; font:600 15px var(--font); color:var(--ink); margin:20px 0 8px; padding:0; }
+  fieldset { border:0; margin:20px 0 0; padding:0; min-width:0; }
+  fieldset > legend { margin-top:0; }
+  input[type=date], input[type=text], input[type=number], textarea, select {
+    width:100%; font:16px var(--font); padding:12px; min-height:48px; border:1px solid var(--line); border-radius:10px;
+    color:var(--ink); background:#fff;
+  }
+  textarea { min-height:90px; resize:vertical; }
+  .opt { display:flex; gap:12px; align-items:flex-start; padding:12px 14px; border:1px solid var(--line); border-radius:10px; margin-bottom:8px; cursor:pointer; min-height:52px; }
+  .opt input { width:22px; height:22px; margin:1px 0 0; accent-color:var(--acc); flex:none; }
+  .opt small { display:block; color:var(--ink2); font-size:14px; margin-top:2px; }
+  .opt:has(input:checked) { border-color:var(--acc); background:var(--accsoft); }
+  .note { font-size:15px; padding:12px 14px; border-radius:10px; background:var(--warnbg); color:var(--warn); margin-top:6px; }
+  .row2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .scale { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .scale label { position:relative; }
+  .scale input { position:absolute; opacity:0; inset:0; margin:0; width:100%; height:100%; cursor:pointer; }
+  .scale span { display:block; text-align:center; font:600 16px var(--font); padding:13px 0; border:1px solid var(--line); border-radius:10px; }
+  .scale input:checked + span { background:var(--acc); color:#fff; border-color:var(--acc); }
+  .scale input:focus-visible + span { outline:3px solid var(--acc); outline-offset:2px; }
+  .fuel { grid-template-columns:repeat(5,1fr); }
+  .pad { position:relative; border:1px solid var(--line); border-radius:10px; height:170px; background:#fafbfc; touch-action:none; }
+  .pad canvas { width:100%; height:100%; display:block; border-radius:10px; }
+  .pad .line { position:absolute; left:16px; right:16px; bottom:36px; border-top:1px solid var(--line); pointer-events:none; }
+  .pad .x { position:absolute; left:16px; bottom:40px; font-size:15px; color:var(--ink2); pointer-events:none; }
+  .link { font:500 15px var(--font); background:none; border:0; color:var(--acc); padding:10px 0; min-height:44px; cursor:pointer; text-decoration:underline; text-underline-offset:3px; }
+  .btn { display:block; width:100%; font:600 17px var(--font); padding:15px; min-height:52px; border:0; border-radius:12px; background:var(--acc); color:#fff; margin-top:22px; cursor:pointer; text-align:center; text-decoration:none; }
+  .btn.ghost { background:#fff; color:var(--acc); border:1px solid var(--acc); margin-top:10px; }
+  .btn[disabled] { opacity:.6; cursor:default; }
+  .err { margin-top:14px; padding:12px 14px; border-radius:10px; background:var(--errbg); color:var(--err); font-size:15px; }
+  .err:empty { display:none; }
+  .done { text-align:center; padding-top:30px; }
+  .done .tick { width:64px; height:64px; border-radius:50%; background:var(--accsoft); color:var(--acc); display:grid; place-items:center; margin:0 auto; font-size:32px; }
+  .driver { margin-top:26px; padding:14px; border-radius:10px; background:var(--soft); font-size:15px; text-align:left; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div class="top"><span id="who">Easy Shop</span><a id="back" href="/board.html">Back to the file</a></div>
+  <div class="car" id="car"><b>Loading…</b><span></span></div>
+
+  <!-- 1 · the driver -->
+  <section id="s1" hidden>
+    <h1 tabindex="-1">Return the vehicle</h1>
+    <p class="sub">Fill this in, then hand the phone to the customer.</p>
+    <div class="note" id="earlier" hidden></div>
+
+    <label class="lbl" for="rdate">Date returned</label>
+    <input type="date" id="rdate">
+
+    <fieldset>
+      <legend>Rental or loaner</legend>
+      <p class="sub" id="fileSays" style="margin-top:-4px"></p>
+      <div id="rentals"></div>
+    </fieldset>
+    <div class="note" id="noPick" hidden>We do not pick up Enterprise or Hertz cars. The customer returns it to the rental company.</div>
+
+    <div id="loaner" hidden>
+      <label class="lbl" for="miles">Loaner mileage</label>
+      <input type="text" id="miles" inputmode="numeric" autocomplete="off">
+      <fieldset>
+        <legend>Loaner fuel</legend>
+        <div class="scale fuel" id="fuel"></div>
+      </fieldset>
+    </div>
+
+    <div class="err" id="err1" role="alert"></div>
+    <button class="btn" id="toCust">Hand to the customer</button>
+  </section>
+
+  <!-- 2 · the customer -->
+  <section id="s2" hidden>
+    <h1 tabindex="-1">How did we do?</h1>
+    <p class="sub">Pick one answer for each. You can skip any of them.</p>
+    <div id="survey"></div>
+
+    <label class="lbl" for="comment">Anything else you want to tell us? (optional)</label>
+    <textarea id="comment" maxlength="2000"></textarea>
+
+    <label class="lbl" for="signer">Your name</label>
+    <input type="text" id="signer" autocomplete="name" maxlength="120">
+
+    <label class="lbl" id="sigLbl">Sign below</label>
+    <p class="sub" id="statement" style="margin-top:-4px"></p>
+    <div class="pad"><canvas id="pad" role="img" aria-labelledby="sigLbl"></canvas><div class="line"></div><div class="x" aria-hidden="true">&#x2715;</div></div>
+    <button class="link" id="clear" type="button">Clear signature</button>
+
+    <div class="err" id="err2" role="alert"></div>
+    <button class="btn" id="finish">Sign and finish</button>
+    <button class="link" id="toDriver" type="button">Back to the driver's page</button>
+  </section>
+
+  <!-- 3 · the review question, only after three Goods -->
+  <section id="s3" hidden>
+    <h1 tabindex="-1">Thank you</h1>
+    <p class="sub">May we text you a link to leave us a Google review? It is one text.</p>
+    <div class="err" id="err3" role="alert"></div>
+    <button class="btn" id="revYes">Yes, text me the link</button>
+    <button class="btn ghost" id="revNo">No thanks</button>
+  </section>
+
+  <!-- 4 · done -->
+  <section id="s4" hidden>
+    <div class="done">
+      <div class="tick" aria-hidden="true">&#x2713;</div>
+      <h1 tabindex="-1">Thank you</h1>
+      <p class="sub">Please hand the phone back to the driver.</p>
+    </div>
+    <div class="driver" id="driverDone"></div>
+    <a class="btn" id="toFile" href="/board.html">Back to the file</a>
+  </section>
+</main>
+<script src="/shell.js?v=10"></script>
+<script>
+(function () {
+  var api = Shell.api, esc = Shell.esc;
+  var RO = Number(new URLSearchParams(location.search).get('ro')) || 0;
+  var F = null, RET = null, inked = false, saving = false;
+  var QS = [{ k: 'clean', t: 'Cleanliness of your vehicle' }, { k: 'comm', t: 'Communication during the repair' }, { k: 'repair', t: 'Quality of the repairs' }];
+  var ANS = [{ k: 'good', t: 'Good' }, { k: 'okay', t: 'Okay' }, { k: 'poor', t: 'Poor' }];
+  function $(id) { return document.getElementById(id); }
+  function rental() { var c = document.querySelector('input[name=rental]:checked'); return c ? c.value : ''; }
+  function picking() { return F && F.pickup.indexOf(rental()) >= 0; }
+  function label(p) { return p === 'Loaner' ? 'Shop loaner' : p; }
+  function long(ymd) { var p = ymd.split('-'); return new Date(p[0], p[1] - 1, p[2]).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }); }
+
+  function show(n) {
+    ['s1', 's2', 's3', 's4'].forEach(function (s, i) { $(s).hidden = i !== n - 1; });
+    window.scrollTo(0, 0);
+    var h = $('s' + n).querySelector('h1'); if (h) h.focus();
+  }
+
+  /* Leaving with a half-done return loses the signature, so ask. */
+  window.addEventListener('beforeunload', function (e) {
+    if (!RET && F && (inked || $('s2').hidden === false)) { e.preventDefault(); e.returnValue = ''; }
+  });
+
+  if (!RO) { $('car').innerHTML = '<b>No file chosen</b><span>Open this from a file on the board.</span>'; return; }
+  $('back').href = $('toFile').href = '/board.html?ro=' + RO;
+
+  api('/api/ro/' + RO + '/return').then(function (d) {
+    F = d;
+    $('who').textContent = d.driver;
+    $('car').innerHTML = '<b>' + esc(d.vehicle) + '</b><span>' + esc([d.color, 'RO ' + d.ro, d.customer].filter(Boolean).join(' \u00b7 ')) + '</span>';
+    $('rdate').value = d.today; $('rdate').max = d.today;
+    if (d.earlier.length) {
+      $('earlier').hidden = false;
+      $('earlier').textContent = 'This vehicle already has a return, on ' + long(d.earlier[0].on) + ' by ' + (d.earlier[0].by || 'somebody') +
+        '. Only fill this in again if the customer is signing again.';
+    }
+    $('fileSays').textContent = 'The file says: ' + (d.rental ? label(d.rental) : 'no rental or loaner') + '.';
+    var opts = d.providers.slice().sort(function (a, b) { return (d.pickup.indexOf(b) >= 0) - (d.pickup.indexOf(a) >= 0); })
+      .map(function (p) { return { v: p, t: label(p), s: d.pickup.indexOf(p) >= 0 ? 'We are picking it up' : 'The customer returns it' }; })
+      .concat([{ v: '', t: 'No rental or loaner', s: '' }]);
+    $('rentals').innerHTML = opts.map(function (o) {
+      return '<label class="opt"><input type="radio" name="rental" value="' + esc(o.v) + '"' + (o.v === (d.rental || '') ? ' checked' : '') + '>' +
+        '<span>' + esc(o.t) + (o.s ? '<small>' + esc(o.s) + '</small>' : '') + '</span></label>';
+    }).join('');
+    $('fuel').innerHTML = d.fuel.map(function (f) {
+      var t = f === 'E' ? 'Empty' : f === 'F' ? 'Full' : f;
+      return '<label><input type="radio" name="fuel" value="' + esc(f) + '" aria-label="' + esc(t) + '"><span aria-hidden="true">' + esc(f) + '</span></label>';
+    }).join('');
+    $('rentals').addEventListener('change', syncRental);
+    syncRental();
+    $('survey').innerHTML = QS.map(function (q) {
+      return '<fieldset><legend>' + esc(q.t) + '</legend><div class="scale">' + ANS.map(function (a) {
+        return '<label><input type="radio" name="q_' + q.k + '" value="' + a.k + '"><span>' + a.t + '</span></label>';
+      }).join('') + '</div></fieldset>';
+    }).join('');
+    $('signer').value = d.customer || '';
+    show(1);
+    sizePad();
+  }).catch(function (e) {
+    $('car').innerHTML = '<b>Cannot open this return</b><span>' + esc(e.message) + '</span>';
+  });
+
+  function syncRental() {
+    var r = rental();
+    $('loaner').hidden = !picking();
+    $('noPick').hidden = !(r && !picking());
+    $('statement').textContent = picking()
+      ? 'By signing, you confirm you received your vehicle and handed the loaner back to the driver.'
+      : 'By signing, you confirm you received your vehicle.';
+  }
+
+  $('toCust').addEventListener('click', function () {
+    $('err1').textContent = '';
+    if (!$('rdate').value) { $('err1').textContent = 'Enter the date returned.'; return; }
+    if ($('rdate').value > F.today) { $('err1').textContent = 'The date returned cannot be in the future.'; return; }
+    if (picking()) {
+      if (!/^\d[\d,]{0,8}$/.test($('miles').value.trim())) { $('err1').textContent = 'Enter the loaner\u2019s mileage.'; $('miles').focus(); return; }
+      if (!document.querySelector('input[name=fuel]:checked')) { $('err1').textContent = 'Pick the loaner\u2019s fuel level.'; return; }
+    }
+    $('car').querySelector('span').textContent = 'Returned ' + long($('rdate').value);
+    show(2);
+    sizePad();
+  });
+  $('toDriver').addEventListener('click', function () {
+    $('car').querySelector('span').textContent = [F.color, 'RO ' + F.ro, F.customer].filter(Boolean).join(' \u00b7 ');
+    show(1);
+  });
+
+  /* ---- signature pad: transparent PNG, so the server can tell ink from blank */
+  var c = $('pad'), x = c.getContext('2d'), down = false;
+  function sizePad() {
+    var r = c.getBoundingClientRect(); if (!r.width) return;
+    var k = Math.min(window.devicePixelRatio || 1, 2);
+    c.width = Math.round(r.width * k); c.height = Math.round(r.height * k);
+    x.setTransform(k, 0, 0, k, 0, 0); x.lineWidth = 2.4; x.lineCap = 'round'; x.lineJoin = 'round'; x.strokeStyle = '#1b1f27';
+    inked = false;
+  }
+  function pt(e) { var r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+  c.addEventListener('pointerdown', function (e) { down = true; c.setPointerCapture(e.pointerId); var p = pt(e); x.beginPath(); x.moveTo(p[0], p[1]); x.lineTo(p[0] + 0.1, p[1] + 0.1); x.stroke(); inked = true; e.preventDefault(); });
+  c.addEventListener('pointermove', function (e) { if (!down) return; var p = pt(e); x.lineTo(p[0], p[1]); x.stroke(); });
+  c.addEventListener('pointerup', function () { down = false; });
+  c.addEventListener('pointercancel', function () { down = false; });
+  $('clear').addEventListener('click', function () { x.clearRect(0, 0, c.width, c.height); inked = false; });
+  window.addEventListener('resize', function () { if (!inked) sizePad(); });
+
+  function val(name) { var e = document.querySelector('input[name=' + name + ']:checked'); return e ? e.value : null; }
+
+  $('finish').addEventListener('click', function () {
+    if (saving) return;
+    $('err2').textContent = '';
+    if (!$('signer').value.trim()) { $('err2').textContent = 'Enter your name.'; $('signer').focus(); return; }
+    if (!inked) { $('err2').textContent = 'Please sign in the box.'; return; }
+    saving = true; $('finish').disabled = true; $('finish').textContent = 'Saving…';
+    var body = {
+      returnedOn: $('rdate').value, rental: rental(),
+      miles: picking() ? $('miles').value.trim() : null, fuel: picking() ? val('fuel') : null,
+      clean: val('q_clean'), comm: val('q_comm'), repair: val('q_repair'),
+      comment: $('comment').value, signerName: $('signer').value, signature: c.toDataURL('image/png')
+    };
+    api('/api/ro/' + RO + '/return', { method: 'POST', body: JSON.stringify(body) }).then(function (r) {
+      RET = r;
+      var lines = ['Saved to RO ' + esc(F.ro) + '. The signed PDF is in Photos and documents.'];
+      if (r.movedToPickedUp) lines.push('The file is now Picked Up.');
+      $('driverDone').innerHTML = lines.join('<br>');
+      show(r.offerReview ? 3 : 4);
+    }).catch(function (e) {
+      saving = false; $('finish').disabled = false; $('finish').textContent = 'Sign and finish';
+      $('err2').textContent = e.message;
+    });
+  });
+
+  function answer(yes) {
+    $('revYes').disabled = $('revNo').disabled = true;
+    api('/api/returns/' + RET.returnId + '/review', { method: 'POST', body: JSON.stringify({ yes: yes }) }).then(function (r) {
+      if (yes) $('driverDone').innerHTML += '<br>' + (r.sent ? 'The Google review link was texted to the customer.' : 'The review text did not send: ' + esc(r.reason || 'texting is not available') + '.');
+      show(4);
+    }).catch(function (e) {
+      $('revYes').disabled = $('revNo').disabled = false;
+      $('err3').textContent = e.message;
+    });
+  }
+  $('revYes').addEventListener('click', function () { answer(true); });
+  $('revNo').addEventListener('click', function () { answer(false); });
+})();
+</script>
+</body>
+</html>

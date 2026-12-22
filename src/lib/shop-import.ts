@@ -117,6 +117,8 @@ function plans(from: string, to: string, src: number, dst: number): Plan[] {
 
     /* ---- messages, consent and estimate imports */
     { table: 'sms_messages', id: true, refs: ro, match: `SELECT MIN(t.id) FROM ${to}.sms_messages t WHERE s.twilio_sid IS NOT NULL AND t.twilio_sid = s.twilio_sid` },
+    { table: 'vehicle_returns', id: true, parent: 'ro_id',
+      refs: { ro_id: 'repair_orders', document_id: 'documents', review_sms_id: 'sms_messages' } },
     { table: 'consents', id: true, refs: { funnel_request_id: 'funnel_requests', ro_id: 'repair_orders', lead_id: 'leads', appointment_id: 'appointments' } },
     { table: 'suppression_hits', id: true },
     { table: 'ems_imports', id: true, refs: { matched_ro_id: 'repair_orders' }, set: { storage_key: key('storage_key') } },

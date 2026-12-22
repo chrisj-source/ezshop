@@ -99,6 +99,7 @@ export const DOC_TYPES: Array<{ key: string; label: string; money: boolean }> = 
   { key: 'alignment', label: 'Alignment sheet', money: false },
   { key: 'paint_formula', label: 'Paint formula', money: false },
   { key: 'insurance_letter', label: 'Insurance correspondence', money: false },
+  { key: 'vehicle_return', label: 'Vehicle return', money: false },
   { key: 'other', label: 'Other', money: false }
 ];
 

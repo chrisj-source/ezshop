@@ -163,7 +163,7 @@ export interface SendResult { ok: boolean; id: number | null; state: string; rea
  * suppression.
  */
 export async function sendSms(companyId: number, to: string, body: string, opts: {
-  purpose: 'transactional' | 'marketing' | 'test' | 'staff'; roId?: number | null; sentBy?: number | null;
+  purpose: 'transactional' | 'marketing' | 'test' | 'staff' | 'requested'; roId?: number | null; sentBy?: number | null;
   sentByName?: string | null; triggerKey?: string | null;
 }): Promise<SendResult> {
   const dest = normalise('sms', to);
@@ -191,7 +191,12 @@ export async function sendSms(companyId: number, to: string, body: string, opts:
   /* 'staff' is the shop texting its own people (owner, accounting) on their own
      numbers, set by the owner in Admin. Not a customer, so no consent record;
      STOP from that phone is still honoured above, like every number. */
-  if (opts.purpose !== 'test' && opts.purpose !== 'staff') {
+  /* 'requested' is one text the customer asked for on the shop's own screen a
+     moment ago (the Google review link on a vehicle return). The tap is the
+     consent, and it covers that one message. The caller also requires a live
+     consent on record for the number, so a customer who never had texts on is
+     never asked. STOP above still wins. */
+  if (opts.purpose !== 'test' && opts.purpose !== 'staff' && opts.purpose !== 'requested') {
     const c = await mayContact(companyId, 'sms', dest, opts.purpose, opts.roId ?? null);
     if (!c.allowed) return refuse(c.reason ?? 'No consent on record for this number.');
   }

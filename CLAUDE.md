@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.24**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.25**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -190,7 +190,9 @@ master), set in platform admin. The Auth Token is sealed under
 `lib/sms.ts:sendSms` is the only way a text leaves, and it runs feature,
 verified account, suppression and `mayContact`, in that order; do not add a
 second sender. Twilio's webhooks are authorised by signature alone, against
-that shop's token — never accept one unsigned.
+that shop's token — never accept one unsigned. Purpose `requested` skips `mayContact`
+only: one text the customer asked for on the shop's screen a moment ago (the Google
+review link). Do not use it for anything the customer did not tap for.
 
 - **Status texts bind to slot ids and lane keys** (`lib/sms-status.ts`), never
   labels. Once per file per update; a refused send counts. Quiet when the
@@ -301,6 +303,25 @@ Built 21 Dec 2026, a0.8.17, after a security audit.
   `repair_orders.shop_fee_pct` is NULL while open and stamped at the close, so a later
   change never moves a closed job. A paid line keeps the fee it was paid on.
 - Only through `/api/pay/shop-fee`; the general settings route refuses it.
+
+## Vehicle return
+
+Built 21 Dec 2026, a0.8.25 (`routes/returns.ts`, `web/return.html`, tenant 056). The
+transporter returns the car; the customer answers three questions and signs on the phone.
+
+- **The survey is the owner's only** (`isOwnerHere`, through `lib/survey.ts`). It is not on
+  the signed PDF and not in the file's note, because Documents and notes are read by the
+  whole floor. Any new screen that shows it goes through `surveysFor`.
+- **Not Good emails every owner**, through `sendMail`, so unsubscribe still applies.
+- **The Google review text is offered only after three Goods.** Chris chose this on
+  21 Dec 2026 after being told Google's policy forbids asking only happy customers.
+  Do not change it either way without asking him.
+- It needs the shop's link (`google_review_url`), the `review` text switched on, the
+  shop's texting on, and a live consent for the customer's number. The customer taps Yes.
+- **The return moves the file to Picked Up** through `applyMove` in `routes/ro.ts`, the same
+  code the status route uses. The `vehicle_return` capability is the permission for that
+  one move; a transporter still cannot move a file by status.
+- **The PDF is written by `lib/pdfdoc.ts`**, not a package. Helvetica, Latin-1 text, JPEG images.
 
 ## Sales manager overrides
 
