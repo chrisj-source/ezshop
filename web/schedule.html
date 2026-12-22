@@ -494,7 +494,7 @@
     show('Book an appointment', 'Pick the type, then a day with room');
     $('dBody').innerHTML = '<div class="empty">Loading capacity…</div>';
 
-    api('/api/schedule/openings?kind=drop&days=45').then(function (o) {
+    api('/api/schedule/openings?kind=drop&days=370').then(function (o) {
       OPENINGS = o;
       renderBooking();
     }).catch(function () { OPENINGS = { days: [] }; renderBooking(); });
@@ -591,6 +591,12 @@
     }
   }
 
+  /* What is left of that kind on the day picked. */
+  function leftOn(k) {
+    var n = Number(((OPENINGS.used || {})[PICKED] || {})[k.key] || 0);
+    return n >= k.cap ? 'full' : (k.cap - n) + ' of ' + k.cap + ' left';
+  }
+
   function renderBooking() {
     stashDraft();
     var h = [];
@@ -599,7 +605,7 @@
       META.kinds.map(function (k) {
         return '<button class="typefilter' + (BOOK_KIND === k.key ? ' sel' : '') +
           '" data-kind="' + k.key + '"><span class="tdot" style="background:' + TONE[k.key] +
-          '"></span>' + esc(k.label) + (k.cap ? ' · ' + k.cap + '/day' : '') + '</button>';
+          '"></span>' + esc(k.label) + (k.cap ? ' · ' + leftOn(k) : '') + '</button>';
       }).join('') + '</div>');
 
     h.push('<div class="sec">When</div><div class="bookgrid"><div>' + calendar() + '</div><div>');
@@ -616,7 +622,7 @@
       }).join('') + '</select></div>' +
       '</div>' +
       '<div style="margin-top:12px"><label class="fl">Note</label>' +
-      '<textarea id="bNote" placeholder="Hail damage, wants an estimate"></textarea></div>' +
+      '<textarea id="bNote" maxlength="2000" placeholder="Hail damage, wants an estimate"></textarea></div>' +
       '<div id="bMatch" style="margin-top:12px"></div>' +
       '<div id="bLead" style="margin-top:12px"' + (raises(BOOK_KIND) && !BOOK_LINK ? '' : ' hidden') + '>' +
       leadFields(function () { renderBooking(); }) + '</div>');
@@ -667,7 +673,7 @@
       var full = info && info.cap > 0 && info.open <= 0;
       var cls = 'calcell' + (key === PICKED ? ' sel' : '') + (full && !closed ? ' full' : '');
       var title = closed ? 'Closed' : info
-        ? info.used + ' of ' + (info.cap || '∞') + ' drops booked'
+        ? info.used + ' of ' + (info.cap || '∞') + ' booked'
         : '';
 
       h += '<button class="' + cls + '" data-day="' + key + '"' +
@@ -681,7 +687,7 @@
     Array.prototype.forEach.call($('dBody').querySelectorAll('[data-kind]'), function (b) {
       b.addEventListener('click', function () {
         BOOK_KIND = b.dataset.kind;
-        api('/api/schedule/openings?kind=' + BOOK_KIND + '&days=45').then(function (o) {
+        api('/api/schedule/openings?kind=' + BOOK_KIND + '&days=370').then(function (o) {
           OPENINGS = o;
           renderBooking();
         });
@@ -717,6 +723,7 @@
       method: 'PATCH',
       body: JSON.stringify({
         startsAt: $('mDate').value + 'T' + ($('mTime').value || '09:00'),
+        kind: $('mKind').value,
         override: override
       })
     }).then(function () { closeDrawer(); return load(); })
@@ -832,8 +839,8 @@
     [['Phone', a.phone], ['Vehicle', a.vehicle_text || a.ro_vehicle],
      ['For', who ? who.display_name : null], ['Booked over', a.override_note],
      ['Repair order', a.ro_number], ['Lead', a.lead_number], ['Sales rep', a.lead_owner],
-     ['Status', a.status_label], ['Reminders', a.remind_1d || a.remind_12h ? 'on' : 'off'],
-     ['Note', a.note]].forEach(function (p) {
+     ['Status', a.status_label], ['Reminders', a.remind_1d || a.remind_12h ? 'on' : 'off']
+    ].concat(DATA.canBook === false ? [['Note', a.note]] : []).forEach(function (p) {
       h.push('<div><div class="f-l">' + esc(p[0]) + '</div><div class="f-v">' +
         esc(p[1] || '—') + '</div></div>');
     });
@@ -846,6 +853,9 @@
 
     if (DATA.canBook === false) { $('dBody').innerHTML = h.join(''); return; }
 
+    h.push('<div class="sec">Note</div><textarea id="aNote" aria-label="Note" maxlength="2000" placeholder="Add a note" style="width:100%"></textarea>' +
+      '<div class="row" style="margin-top:9px"><button class="btn btn-ghost" id="aNoteSave">Save note</button><span class="msg" id="aNoteMsg" role="status" style="margin:0"></span></div>');
+
     var canMake = !a.lead_id && !a.ro_id && raises(a.kind);
     var canOpen = a.lead_id && !a.lead_deleted_at && !a.ro_id && !a.lead_ro_id && META.canConvert;
     if (canMake) h.push('<div class="sec">Create a lead</div><div id="mkLead">' + mkLead() + '</div>');
@@ -856,7 +866,12 @@
       '<span class="sub" style="flex:1;min-width:150px">The RO number is the last six of the VIN. The file opens at Vehicle Arrived.</span></div>' +
       '<div class="msg" id="cMsg"></div>');
 
-    h.push('<div class="sec">Move it</div><div class="row">' +
+    if (a.lead_id && !a.lead_deleted_at && META.canLead) h.push('<div class="sec">Notes on the lead</div><div id="aLeadNotes" class="sub">Loading…</div>');
+
+    h.push('<div class="sec">Move or change it</div><div class="row">' +
+      '<select id="mKind" aria-label="Type">' + META.kinds.map(function (k) {
+        return '<option value="' + k.key + '"' + (k.key === a.kind ? ' selected' : '') + '>' + esc(k.label) + '</option>';
+      }).join('') + '</select>' +
       '<input type="date" id="mDate" value="' + iso(wall(a.starts_at)) + '">' +
       '<input type="time" id="mTime" value="' + wall(a.starts_at).toTimeString().slice(0, 5) + '">' +
       '<button class="btn btn-ghost" id="mSave">Save</button></div>');
@@ -867,6 +882,26 @@
 
     $('dBody').innerHTML = h.join('');
 
+    if ($('aLeadNotes')) api('/api/leads/' + a.lead_id).then(function (d) {
+      var box = $('aLeadNotes'); if (!box) return;
+      var list = (d.events || []).filter(function (e) { return e.kind === 'note'; });
+      var out = list.map(function (e) {
+        return '<div style="padding:8px 0;border-bottom:1px solid var(--whisper)"><div style="font:400 12.5px/1.5 var(--font);color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere">' + esc(e.body) + '</div>' +
+          '<div class="sub">' + esc([e.user_name, new Date(e.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })].filter(Boolean).join(' · ')) + '</div></div>';
+      });
+      if (d.lead.damage_note && d.lead.damage_note !== a.note) out.push('<div style="padding:8px 0"><div style="font:400 12.5px/1.5 var(--font);color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere">' + esc(d.lead.damage_note) + '</div><div class="sub">Written when the lead was created</div></div>');
+      box.innerHTML = out.join('') || 'No notes on the lead yet.';
+    }).catch(function () { if ($('aLeadNotes')) $('aLeadNotes').textContent = 'The notes on the lead did not load.'; });
+
+    $('aNote').value = a.note || '';
+    $('aNoteSave').addEventListener('click', function () {
+      var btn = this, msg = $('aNoteMsg'), text = $('aNote').value.trim();
+      btn.disabled = true;
+      api('/api/schedule/' + id, { method: 'PATCH', body: JSON.stringify({ note: text }) }).then(function () {
+        a.note = text; msg.textContent = 'Saved.'; msg.className = 'msg'; load().catch(function () {});
+      }).catch(function (e) { msg.textContent = e.message; msg.className = 'msg err'; })
+        .then(function () { btn.disabled = false; });
+    });
     $('mSave').addEventListener('click', function () { move(id, false); });
     if (canMake) wireMk();
     if (canOpen) {

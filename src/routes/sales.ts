@@ -9,6 +9,8 @@ import { mayReadLeads } from '../permissions';
 import { notify } from '../notify';
 import { consentReady, consentText, normalise, recordConsent } from '../lib/consent';
 import { isSuppressed } from '../lib/suppression';
+import { atShopWallClock, closedReason, dayWindow, shopCalendar } from '../lib/shophours';
+import { pushAppointment } from './gcal';
 import { audit } from '../lib/audit';
 import { actorFrom } from './audit';
 
@@ -41,14 +43,16 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
       .split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
 
     const booked = await tq<RowDataPacket[]>(cid, `
-      SELECT DATE(starts_at) AS day, COUNT(*) AS n
+      SELECT DATE_FORMAT(starts_at, '%Y-%m-%d') AS day, COUNT(*) AS n
       FROM appointments
       WHERE cancelled_at IS NULL AND kind = 'drop'
         AND starts_at >= CURDATE() AND starts_at < DATE_ADD(CURDATE(), INTERVAL ? DAY)
-      GROUP BY DATE(starts_at)`, [days]);
+      GROUP BY day`, [days]);
 
     const used: Record<string, number> = {};
-    for (const b of booked) used[isoDay(b.day as Date)] = Number(b.n);
+    for (const b of booked) used[String(b.day)] = Number(b.n);
+
+    const cal = await shopCalendar(cid, ctx.company!.timezone);
 
     const names = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
     const out = [];
@@ -59,7 +63,8 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
       d.setDate(d.getDate() + i);
       const iso = isoDay(d);
       const weekday = names[d.getDay()];
-      const isClosed = closed.includes(weekday);
+      const win = dayWindow(cal, iso, d.getDay());
+      const isClosed = closed.includes(weekday) || win.closed;
       const u = used[iso] ?? 0;
       out.push({
         day: iso,
@@ -68,7 +73,10 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
         used: u,
         cap,
         open: isClosed ? 0 : Math.max(0, cap - u),
-        closed: isClosed
+        closed: isClosed,
+        /* The times a drop can be promised at. */
+        from: win.open.slice(0, 5),
+        to: win.close.slice(0, 5)
       });
     }
 
@@ -166,6 +174,18 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
 
     const dropDay = (fields.dropDay ?? '').trim();
     const selfDeliver = fields.selfDeliver === '1';
+    /* A phone still on the old screen sends no time, and gets the 9:00 it always did. */
+    const dropTime = (fields.dropTime ?? '').trim() || '09:00';
+    if (dropDay && !selfDeliver) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dropDay) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(dropTime)) {
+        return reply.code(400).send({ error: 'Pick a day and a time for the drop-off.', field: 'dropTime' });
+      }
+      if (fields.dropTime) {
+        const at = atShopWallClock(`${dropDay} ${dropTime}:00`, ctx.company!.timezone);
+        const shut = at ? closedReason(await shopCalendar(cid, ctx.company!.timezone), at) : null;
+        if (shut) return reply.code(409).send({ error: `Pick another time — ${shut}.`, field: 'dropTime' });
+      }
+    }
 
     /**
      * The sales screen asks for more than the counter does, and the shop
@@ -271,7 +291,7 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
           INSERT INTO appointments
             (kind, starts_at, duration_min, lead_id, customer_name, vehicle_text, phone, note, created_by)
           VALUES ('drop', ?, 30, ?, ?, ?, ?, ?, ?)`,
-          [dropDay + ' 09:00:00', leadId, [first, last].filter(Boolean).join(' '),
+          [`${dropDay} ${dropTime}:00`, leadId, [first, last].filter(Boolean).join(' '),
            (fields.vehicleText ?? '').trim() || null, phone,
            'Booked from the sales app', ctx.user.id]);
 
@@ -280,7 +300,7 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
           [appointmentId, 'appraisal_booked', leadId]);
         await c.query(
           `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
-          [leadId, `Drop off booked for ${dropDay}.`, ctx.user.id, ctx.user.name]);
+          [leadId, `Drop off booked for ${dropDay} at ${dropTime}.`, ctx.user.id, ctx.user.name]);
       }
 
       if (selfDeliver) {
@@ -310,6 +330,8 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
       return { leadId, leadNumber: num, appointmentId,
         textUpdates: wantsTexts ? (stopped ? 'stopped' : 'on') : 'off' };
     });
+
+    if (result.appointmentId) pushAppointment(cid, result.appointmentId, 'save').catch(() => {});
 
     if (result.textUpdates === 'on') {
       await audit(cid, actorFrom(req), {

@@ -154,7 +154,7 @@
   var D = {
     firstName: '', lastName: '', phone: '', email: '',
     address: '', city: '', addrState: '', zip: '',
-    vehicleText: '', note: '', dropDay: '', selfDeliver: false, textUpdates: false
+    vehicleText: '', note: '', dropDay: '', dropTime: '', selfDeliver: false, textUpdates: false
   };
   /* The shop's rules, read from the capacity call. Defaults match the server's:
      both required until somebody turns them off. */
@@ -269,7 +269,7 @@
       }
 
       h += '<div class="dayrow">' + CAP.days.map(function (d) {
-        var disabled = d.closed || (CAP.capacity > 0 && d.open <= 0);
+        var disabled = d.closed || (CAP.capacity > 0 && d.open <= 0) || !timesOn(d).length;
         return '<button class="daybtn' + (D.dropDay === d.day ? ' sel' : '') + '" data-day="' + d.day + '"' +
           (disabled ? ' disabled' : '') + '>' +
           '<div><div class="dayl">' + esc(d.label) + '</div>' +
@@ -277,7 +277,11 @@
             CAP.capacity > 0 ? d.used + ' of ' + d.cap + ' booked' : 'no limit') + '</div></div>' +
           '<div class="dayslots" style="color:' + (disabled ? 'var(--dim)' :
             d.open <= 1 && CAP.capacity > 0 ? 'var(--blocked)' : 'var(--done)') + '">' +
-          (d.closed ? '—' : CAP.capacity > 0 ? d.open + ' left' : 'open') + '</div></button>';
+          (d.closed ? '—' : CAP.capacity > 0 ? d.open + ' left' : 'open') + '</div></button>' +
+          (D.dropDay === d.day ? '<div class="fields" style="padding:10px 0 14px"><div><label class="fl" for="dropTime">What time?</label>' +
+            '<select id="dropTime">' + timesOn(d).map(function (t) {
+              return '<option value="' + t + '"' + (t === D.dropTime ? ' selected' : '') + '>' + clock(t) + '</option>';
+            }).join('') + '</select></div></div>' : '');
       }).join('') + '</div>';
 
       h += '<div class="selfdrive"><input type="checkbox" id="selfDeliver"' +
@@ -298,6 +302,22 @@
   function f(key, label, type) {
     return '<div><label class="fl" for="' + key + '">' + esc(label) + '</label>' +
       '<input id="' + key + '" type="' + (type || 'text') + '" value="' + esc(D[key]) + '"></div>';
+  }
+  /* Every half hour the shop is open that day, leaving out times already past. */
+  function timesOn(d) {
+    var m = function (t) { var p = String(t || '').split(':'); return Number(p[0]) * 60 + Number(p[1] || 0); };
+    var p2 = function (n) { return String(n).padStart(2, '0'); };
+    var n = new Date(), today = n.getFullYear() + '-' + p2(n.getMonth() + 1) + '-' + p2(n.getDate());
+    var out = [];
+    for (var t = m(d.from || '08:00'); t < m(d.to || '17:00'); t += 30) {
+      if (d.day === today && t <= n.getHours() * 60 + n.getMinutes()) continue;
+      out.push(p2(Math.floor(t / 60)) + ':' + p2(t % 60));
+    }
+    return out;
+  }
+  function clock(t) {
+    var h = Number(t.slice(0, 2));
+    return ((h % 12) || 12) + ':' + t.slice(3) + (h < 12 ? ' AM' : ' PM');
   }
   /** The rep states the customer agreed. The wording is the shop's, from the server. */
   function textsField() {
@@ -342,6 +362,7 @@
       if (el) D[k] = el.value;
     });
     var self = $('selfDeliver');
+    if ($('dropTime')) D.dropTime = $('dropTime').value;
     if (self) D.selfDeliver = self.checked;
     var tu = $('textUpdates');
     if (tu) D.textUpdates = tu.checked;
@@ -383,6 +404,9 @@
         collect();
         D.dropDay = D.dropDay === b.dataset.day ? '' : b.dataset.day;
         D.selfDeliver = false;
+        /* 9:00 when the shop is open then, or the first time it is. */
+        var day = CAP.days.filter(function (x) { return x.day === D.dropDay; })[0], times = day ? timesOn(day) : [];
+        if (times.indexOf(D.dropTime) < 0) D.dropTime = times.indexOf('09:00') >= 0 ? '09:00' : times[0] || '';
         render();
       });
     });
@@ -427,7 +451,7 @@
      'vehicleText', 'note'].forEach(function (k) {
       if (D[k]) fd.append(k, D[k]);
     });
-    if (D.dropDay) fd.append('dropDay', D.dropDay);
+    if (D.dropDay) { fd.append('dropDay', D.dropDay); fd.append('dropTime', D.dropTime || ''); }
     if (D.selfDeliver) fd.append('selfDeliver', '1');
     if (D.textUpdates) fd.append('textUpdates', '1');
 
@@ -447,7 +471,7 @@
         '<div class="finishednum">' + esc(res.j.leadNumber) + '</div>' +
         '<div class="stepnote">' +
         (res.j.appointmentId
-          ? 'Drop off booked for ' + esc(D.dropDay) + '. The shop has it.'
+          ? 'Drop off booked for ' + esc(D.dropDay) + (D.dropTime ? ' at ' + clock(D.dropTime) : '') + '. The shop has it.'
           : 'You are bringing it in. The shop has the lead.') +
         (res.j.photos ? '<br>' + res.j.photos + ' photo' + (res.j.photos === 1 ? '' : 's') + ' filed.' : '') +
         (res.j.textUpdates === 'on' ? '<br>Text updates are on.' : '') +
@@ -461,7 +485,7 @@
       $('again').addEventListener('click', function () {
         D = { firstName: '', lastName: '', phone: '', email: '', vehicleText: '', note: '',
               address: '', city: '', addrState: '', zip: '',
-              dropDay: '', selfDeliver: false, textUpdates: false };
+              dropDay: '', dropTime: '', selfDeliver: false, textUpdates: false };
         SHOTS = [];
         STEP = 0;
         api('/api/sales/capacity?days=10').then(function (c) { CAP = c; render(); });
@@ -505,7 +529,7 @@
             '<div class="hint" style="margin-top:2px">' + esc([
               o.lead_number, o.vehicle_text, o.phone,
               o.drop_at ? 'drops ' + Shell.wall(o.drop_at).toLocaleDateString('en-US',
-                { month: 'short', day: 'numeric' }) : null,
+                { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : null,
               o.photos ? o.photos + ' photo' + (o.photos === 1 ? '' : 's') : null
             ].filter(Boolean).join(' · ')) + '</div></div>' +
             '<span class="state" style="color:' + TONE[o.state] + ';border:1px solid ' + TONE[o.state] +

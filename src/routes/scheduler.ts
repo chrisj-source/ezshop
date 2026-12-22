@@ -180,7 +180,7 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
 
     const q = req.query as { kind?: string; days?: string };
     const kind = (KINDS as readonly string[]).includes(q.kind ?? '') ? q.kind as Kind : 'drop';
-    const days = Math.min(Math.max(Number(q.days ?? 14), 1), 60);
+    const days = Math.min(Math.max(Number(q.days ?? 14), 1), 400);
 
     const capRow = await tqOne<RowDataPacket & { setting_value: string }>(ctx.company!.id,
       'SELECT setting_value FROM shop_settings WHERE setting_key = ?', ['cap_' + kind]);
@@ -196,6 +196,15 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
       WHERE cancelled_at IS NULL AND kind = ?
         AND starts_at >= CURDATE() AND starts_at < DATE_ADD(CURDATE(), INTERVAL ? DAY)
       GROUP BY DATE(starts_at)`, [kind, days]);
+
+    /* Every kind, by day, so the buttons can say what is left on the day picked. */
+    const all = await tq<RowDataPacket[]>(ctx.company!.id, `
+      SELECT DATE_FORMAT(starts_at, '%Y-%m-%d') AS day, kind, COUNT(*) AS n
+      FROM appointments
+      WHERE cancelled_at IS NULL AND starts_at >= CURDATE() AND starts_at < DATE_ADD(CURDATE(), INTERVAL ? DAY)
+      GROUP BY day, kind`, [days]);
+    const used: Record<string, Record<string, number>> = {};
+    for (const r of all) (used[String(r.day)] ??= {})[String(r.kind)] = Number(r.n);
 
     const byDay: Record<string, number> = {};
     for (const r of rows) byDay[isoDay(r.day as Date)] = Number(r.n);
@@ -218,7 +227,7 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
       });
     }
 
-    return { kind, capacity: cap, days: out };
+    return { kind, capacity: cap, days: out, used };
   });
 
   /**

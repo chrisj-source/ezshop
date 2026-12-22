@@ -1,3 +1,22 @@
+# a0.8.30 — notes on appointments — 22 Dec 2026
+
+- A booked appointment on the Schedule has a note box that can be typed in and saved. It was
+  display only, so a note could be written while booking and never after.
+- The Book window on a lead has a note. It carries over when the appointment is moved, and the
+  lead shows it with the appointment.
+
+- An appointment on the Schedule shows the notes written on its lead, to people who can see leads.
+- An appointment can be changed to another type, drop off to pick up included, under Move or
+  change it. The Book window on a lead has Pick up; moving one from there used to make it a drop off.
+- The type buttons on the booking form showed the daily limit, which never changes. They now show
+  what is left on the day picked, for a year ahead.
+- The sales app takes a drop-off time, inside shop hours. Every one used to be saved as 9:00. Its
+  days follow holidays and closed dates, and its bookings go to Google Calendar.
+- A note over 255 characters failed the whole booking with a server error. Appointment notes and
+  the lead's own note now hold 2,000, and the boxes stop there.
+
+Migration: tenant 059.
+
 # a0.8.29 — booking from a lead, week by week — 22 Dec 2026
 
 - The Book window on a lead shows seven days at a time, with arrows forward and back and a

@@ -1191,7 +1191,7 @@
           [[30, '30 min'], [60, '1 hr'], [90, '1.5 hr'], [120, '2 hr']].map(function (k) {
             return '<option value="' + k[0] + '">' + k[1] + '</option>';
           }).join('') + '</select>' +
-          '<input id="bNote" class="detsel" style="flex:1;min-width:140px;width:auto" placeholder="Note — optional">' +
+          '<input id="bNote" maxlength="2000" class="detsel" style="flex:1;min-width:140px;width:auto" placeholder="Note — optional">' +
           '<button class="btn btn-solid" id="bSave">Add to calendar</button></div>' +
           '<div class="msg" id="bMsg" style="margin-top:7px"></div></div>');
       }
@@ -1642,7 +1642,7 @@
       '<div><div class="detlbl">State</div><input id="nState" class="detsel" maxlength="2" placeholder="TX"></div>' +
       '<div><div class="detlbl">ZIP</div><input id="nZip" class="detsel" maxlength="10"></div></div>' +
       '<div><div class="detlbl">Vehicle</div><input id="nVehicle" class="detsel" placeholder="2022 Honda CR-V EX"></div>' +
-      '<div><div class="detlbl">What is wrong</div><input id="nNote" class="detsel" placeholder="Hail on the roof and hood"></div>' +
+      '<div><div class="detlbl">What is wrong</div><input id="nNote" maxlength="2000" class="detsel" placeholder="Hail on the roof and hood"></div>' +
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:9px">' +
       '<div><div class="detlbl">Source</div><select id="nSource" class="detsel">' +
       META.sources.map(function (s) { return '<option value="' + esc(s) + '">' + esc(s) + '</option>'; }).join('') +
