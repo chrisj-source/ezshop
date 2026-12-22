@@ -1,3 +1,13 @@
+# a0.8.29 — booking from a lead, week by week — 22 Dec 2026
+
+- The Book window on a lead shows seven days at a time, with arrows forward and back and a
+  This week button. The slot and the person picked stay picked while the weeks are turned.
+- Fixed: moving an appointment from a lead cancelled the old one before the new time was
+  accepted. A refused time left the customer with none. The server now does both, in order.
+- Fixed: an appointment booked from a lead was not sent to the shop's Google Calendar.
+
+No migration.
+
 # a0.8.28 — work order photos on a lead — 22 Dec 2026
 
 - The new lead form takes one or more work order photos, or a PDF. They can also be added,

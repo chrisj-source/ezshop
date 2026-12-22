@@ -20,6 +20,7 @@ import {
   workingHoursBetween, shopCalendar, Calendar
 } from '../lib/shophours';
 import { scheduleGuards, Kind } from './scheduler';
+import { pushAppointment } from './gcal';
 
 /**
  * Re-measure the onboarding clock in WORKING hours.
@@ -428,6 +429,8 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     const b = req.body as {
       startsAt: string; kind?: string; durationMin?: number;
       note?: string; assignedUserId?: number | null; override?: boolean;
+      /** Moving: the appointment this one takes the place of. */
+      replaces?: number | null;
     };
     const when = b.startsAt ? wallClock(b.startsAt) : null;
     if (!when) {
@@ -442,11 +445,15 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
        into `appointments` that skipped all of it, so a lead could be booked for
        a Sunday, onto a full day, or onto somebody's time off — none of which
        the counter could have done. */
+    const old = b.replaces ? await tqOne<RowDataPacket>(cid,
+      'SELECT id FROM appointments WHERE id = ? AND lead_id = ? AND cancelled_at IS NULL', [Number(b.replaces), id]) : null;
+    if (b.replaces && !old) return reply.code(409).send({ error: 'The appointment being moved has already been changed or cancelled. Open the lead again.' });
+
     const guard = await scheduleGuards({
       cid, tz: ctx.company!.timezone, kind, when,
       durationMin: b.durationMin ?? 30,
       assignedUserId: b.assignedUserId ?? null,
-      ignoreApptId: null, isOwner: isOwnerHere(ctx), override: !!b.override
+      ignoreApptId: old ? Number(old.id) : null, isOwner: isOwnerHere(ctx), override: !!b.override
     });
     if ('refuse' in guard) return reply.code(409).send(guard.refuse);
     const hoursNote = guard.note;
@@ -467,6 +474,14 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [kind, when, b.durationMin ?? 30, id, who, lead.vehicle_text, lead.phone,
        b.note ?? null, b.assignedUserId ?? null, ctx.user.id, hoursNote]);
+
+    pushAppointment(cid, res.insertId, 'save').catch(() => {});
+    /* Only now that the new time is booked. The screen used to cancel first, so
+       a refused time left the customer with no appointment at all. */
+    if (old) {
+      await texec(cid, 'UPDATE appointments SET cancelled_at = NOW() WHERE id = ?', [old.id]);
+      pushAppointment(cid, Number(old.id), 'cancel').catch(() => {});
+    }
 
     /* The lead points at its appointment too, so the scheduler and the lead
        agree without a join in either direction. */

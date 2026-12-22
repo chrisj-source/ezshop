@@ -226,16 +226,32 @@
     var hm = function (t) { var p = String(t || '').split(':'); return Number(p[0]) * 60 + Number(p[1] || 0); };
     var KIND = cur && cur.kind === 'estimate' ? 'estimate' : 'drop';
     var LABEL = { drop: 'Drop-off', estimate: 'Eval' };
-    var from = new Date();
-    Promise.all([C.api('/api/schedule?from=' + iso(from) + '&days=21'), C.api('/api/config/hours')]).then(function (x) {
+    /* A page is seven days, the first one starting today. The slot picked and the
+       person assigned stay picked while the weeks are turned. */
+    var now = new Date(), week = 0, turn = 0, who = l.owner_user_id ? String(l.owner_user_id) : '';
+    var startOf = function (w) { return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7 * w); };
+    var fetchWeek = function (w) { return C.api('/api/schedule?from=' + iso(startOf(w)) + '&days=7'); };
+    Promise.all([fetchWeek(0), C.api('/api/config/hours')]).then(function (x) {
       var s = x[0], hours = (x[1] && x[1].hours) || [];
       var dayHours = function (day) {
         var r = hours.filter(function (h) { return Number(h.dow) === day.getDay(); })[0];
         if (!r) return day.getDay() === 0 || day.getDay() === 6 ? null : { open: 8 * 60, close: 17 * 60 };
         return Number(r.closed) ? null : { open: hm(r.open_time), close: hm(r.close_time) };
       };
-      var days = [], y = new Date(from.getFullYear(), from.getMonth(), from.getDate());
-      for (var i = 0; i < 30 && days.length < 8; i++) { var hh = dayHours(y); if (hh) days.push({ d: new Date(y), h: hh }); y.setDate(y.getDate() + 1); }
+      var days = [];
+      var layout = function () {
+        days = [];
+        for (var i = 0, y = startOf(week); i < 7; i++, y.setDate(y.getDate() + 1)) { var hh = dayHours(y); if (hh) days.push({ d: new Date(y), h: hh }); }
+      };
+      var goWeek = function (w) {
+        if (w < 0 || w === week) return;
+        var mine = ++turn;
+        fetchWeek(w).then(function (d) {
+          if (mine !== turn || !document.getElementById('bGo')) return;
+          s = d; week = w; layout(); render();
+        }).catch(C.fail);
+      };
+      layout();
       var pick = null;
       var render = function () {
         var cap = Number((s.capacity || {})[KIND] || 0);
@@ -243,11 +259,16 @@
           var on = k === KIND;
           return '<span data-kind="' + k + '" style="font:500 11.5px var(--font);padding:6px 14px;cursor:pointer;background:' + (on ? 'var(--chip)' : 'transparent') + ';color:' + (on ? 'var(--acc)' : 'var(--dim)') + '">' + LABEL[k] + '</span>';
         }).join('') + '</div>';
+        var a0 = startOf(week), a1 = startOf(week + 1); a1.setDate(a1.getDate() - 1);
+        var md = function (z) { return z.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: z.getFullYear() === now.getFullYear() ? undefined : 'numeric' }); };
+        var wb = function (to, text, label, off) { return '<button type="button" data-week="' + to + '" aria-label="' + label + '" title="' + label + '"' + (off ? ' disabled' : '') + ' style="font:500 12px var(--font);min-height:0;padding:6px 12px;border-radius:4px;border:1px solid var(--line);background:transparent;color:var(--text);cursor:pointer;opacity:' + (off ? '.35' : '1') + '">' + text + '</button>'; };
+        var nav = '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' + wb(week - 1, '←', 'Back a week', week === 0) + wb(week + 1, '→', 'Forward a week') +
+          '<span style="font:500 13px var(--font)">' + md(a0) + ' – ' + md(a1) + '</span>' + (week ? wb(0, 'This week', 'Back to this week') : '') + '</div>';
         var h = '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font:500 17px var(--font)">Book</span>' + seg +
           '<span style="font:400 12px var(--font);color:var(--muted)">' + C.esc(name + (l.vehicle_text ? ' · ' + l.vehicle_text : '')) + '</span>' +
           (cur ? '<span style="font:400 11.5px var(--font);color:var(--dim)">Now: ' + LABEL[cur.kind === 'estimate' ? 'estimate' : 'drop'] + ' ' + C.esc(C.when(C.wall(cur.starts_at))) + '</span>' : '') +
           '<span data-close="1" style="margin-left:auto;color:var(--dim);cursor:pointer;font:500 14px var(--font)">×</span></div>' +
-          '<div style="display:grid;grid-template-columns:repeat(' + days.length + ',minmax(0,1fr));gap:6px;max-height:60vh;overflow-y:auto">' + days.map(function (dd) {
+          nav + '<div id="bGrid" style="display:grid;grid-template-columns:repeat(' + (days.length || 1) + ',minmax(74px,1fr));gap:6px;max-height:60vh;overflow:auto">' + (days.length ? '' : '<span style="font:400 12px var(--font);color:var(--muted);padding:20px 0">The shop is not open on any day this week.</span>') + days.map(function (dd) {
             var day = dd.d, key = iso(day), used = (s.used[key] || {})[KIND] || 0, full = cap > 0 && used >= cap;
             var appts = s.appointments.filter(function (a) { return !a.cancelled_at && a.kind === KIND && iso(C.wall(a.starts_at)) === key; });
             var slots = [];
@@ -262,10 +283,13 @@
               '<span style="font:400 10.5px var(--font);color:' + (full ? 'var(--stopped)' : 'var(--dim)') + '">' + (cap ? (full ? 'Full' : (cap - used) + ' left') : used + ' booked') + '</span></div>' + slots.join('') + '</div>';
           }).join('') + '</div>' +
           '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font:400 11px var(--font);color:var(--dim)">' + (cap ? 'Day limit ' + cap + ' ' + (KIND === 'drop' ? 'drop-offs' : 'evals') + ', shared with the schedule and the web booking form.' : 'Open hours only, from Shop hours.') + '</span>' +
-          '<select id="bWho" style="' + INP + ';font-size:11.5px;padding:5px 8px"><option value="">Assigned to…</option>' + (C.staff || []).map(function (p) { return '<option value="' + p.userId + '"' + (Number(l.owner_user_id) === p.userId ? ' selected' : '') + '>' + C.esc(p.name) + '</option>'; }).join('') + '</select>' +
+          '<select id="bWho" style="' + INP + ';font-size:11.5px;padding:5px 8px"><option value="">Assigned to…</option>' + (C.staff || []).map(function (p) { return '<option value="' + p.userId + '"' + (who === String(p.userId) ? ' selected' : '') + '>' + C.esc(p.name) + '</option>'; }).join('') + '</select>' +
           '<span style="margin-left:auto;font:500 12px var(--font)">' + (pick ? LABEL[KIND] + ' ' + C.esc(C.when(pick)) : 'Pick a slot') + '</span>' +
           '<span id="bGo" style="font:500 11.5px var(--font);color:var(--bg);background:var(--acc);border-radius:4px;padding:8px 16px;cursor:pointer;opacity:' + (pick ? 1 : .4) + '">Book</span></div>';
-        var m = modal('1060px', h);
+        var g0 = document.getElementById('bGrid'), sx = g0 ? g0.scrollLeft : 0, sy = g0 ? g0.scrollTop : 0;
+        var m = modal('1060px', h), g1 = m.querySelector('#bGrid'); g1.scrollLeft = sx; g1.scrollTop = sy;
+        C.each(m, '[data-week]', function (b) { b.addEventListener('click', function () { goWeek(Number(b.dataset.week)); }); });
+        m.querySelector('#bWho').addEventListener('change', function (e) { who = e.target.value; });
         C.each(m, '[data-kind]', function (b) { b.addEventListener('click', function () { if (KIND !== b.dataset.kind) { KIND = b.dataset.kind; pick = null; render(); } }); });
         C.each(m, '[data-slot]', function (b) { if (!b.dataset.dis) b.addEventListener('click', function () { pick = new Date(Number(b.dataset.slot)); render(); }); });
         m.querySelector('#bGo').addEventListener('click', function () { if (pick) go(false, m); });
@@ -273,9 +297,8 @@
       var go = function (ov, m) {
         var p = function (n) { return String(n).padStart(2, '0'); };
         var body = { startsAt: iso(pick) + ' ' + p(pick.getHours()) + ':' + p(pick.getMinutes()) + ':00', kind: KIND, durationMin: KIND === 'drop' ? 30 : 45, override: ov,
-          assignedUserId: m.querySelector('#bWho').value ? Number(m.querySelector('#bWho').value) : undefined };
-        var pre = cur ? C.api('/api/schedule/' + cur.id, { method: 'DELETE' }) : Promise.resolve();
-        pre.then(function () { return C.api('/api/leads/' + l.id + '/appointment', { method: 'POST', body: JSON.stringify(body) }); })
+          assignedUserId: who ? Number(who) : undefined, replaces: cur ? cur.id : undefined };
+        C.api('/api/leads/' + l.id + '/appointment', { method: 'POST', body: JSON.stringify(body) })
           .then(function () { C.closeModal(); after(LABEL[KIND] + (cur ? ' moved to ' : ' booked for ') + C.when(pick) + '.'); })
           .catch(function (e) {
             var x = e.data || {};
