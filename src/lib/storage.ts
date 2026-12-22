@@ -90,6 +90,8 @@ export const DOC_TYPES: Array<{ key: string; label: string; money: boolean }> = 
   /* A pay screen or receipt. Anyone who can upload may file one; only `money`
      can open it afterwards, the uploader included. */
   { key: 'payment_proof', label: 'Proof of payment', money: true },
+  /* The signed work order photographed on a lead. Not financial: the floor works from it. */
+  { key: 'work_order', label: 'Work order', money: false },
   { key: 'authorization', label: 'Authorization', money: false },
   { key: 'photos_intake', label: 'Intake photos', money: false },
   { key: 'photos_teardown', label: 'Teardown photos', money: false },

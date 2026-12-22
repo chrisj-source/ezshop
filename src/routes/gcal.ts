@@ -5,6 +5,7 @@ import { config } from '../config';
 import { texec, tqOne } from '../db/tenant';
 import { requireCompany } from '../middleware/context';
 import { seal, unseal } from '../lib/secretbox';
+import { isOwnerHere } from '../lib/people-guard';
 
 /**
  * Google Calendar — push only.
@@ -191,7 +192,7 @@ export async function registerCalendar(app: FastifyInstance): Promise<void> {
     const conn = await connectionFor(ctx.company!.id);
     return {
       configured: googleConfigured(),
-      canConnect: ctx.role === 'owner',
+      canConnect: isOwnerHere(ctx),
       direction: 'push',
       connection: conn ? {
         accountEmail: conn.account_email,
@@ -209,7 +210,7 @@ export async function registerCalendar(app: FastifyInstance): Promise<void> {
   app.get('/api/calendar/connect', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    if (ctx.role !== 'owner') return reply.code(403).send({ error: 'Owner only' });
+    if (!isOwnerHere(ctx)) return reply.code(403).send({ error: 'Owner only' });
     if (!googleConfigured()) {
       return reply.code(400).send({
         error: 'Google is not set up on this server. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to .env.'
@@ -290,7 +291,7 @@ export async function registerCalendar(app: FastifyInstance): Promise<void> {
   app.get('/api/calendar/calendars', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    if (ctx.role !== 'owner') return reply.code(403).send({ error: 'Owner only' });
+    if (!isOwnerHere(ctx)) return reply.code(403).send({ error: 'Owner only' });
 
     const conn = await connectionFor(ctx.company!.id);
     if (!conn) return reply.code(400).send({ error: 'Google Calendar is not connected.' });
@@ -323,7 +324,7 @@ export async function registerCalendar(app: FastifyInstance): Promise<void> {
   app.patch('/api/calendar', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    if (ctx.role !== 'owner') return reply.code(403).send({ error: 'Owner only' });
+    if (!isOwnerHere(ctx)) return reply.code(403).send({ error: 'Owner only' });
 
     const b = req.body as { calendarId?: string; calendarName?: string };
     if (!b.calendarId) return reply.code(400).send({ error: 'Pick a calendar.' });
@@ -337,7 +338,7 @@ export async function registerCalendar(app: FastifyInstance): Promise<void> {
   app.delete('/api/calendar', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    if (ctx.role !== 'owner') return reply.code(403).send({ error: 'Owner only' });
+    if (!isOwnerHere(ctx)) return reply.code(403).send({ error: 'Owner only' });
 
     await texec(ctx.company!.id,
       `UPDATE calendar_connections

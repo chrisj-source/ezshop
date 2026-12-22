@@ -981,6 +981,9 @@
       }).join('');
 
     // A technician's own board opens on their own work — their listed trade.
+    // Only when Technician is all they are: an owner or estimator who also works
+    // a trade opens on the whole board.
+    if (!(ME.roles || [ME.role]).every(function (r) { return r === 'technician'; })) return;
     var myTrades = (ME.positionKeys && ME.positionKeys.length)
       ? ME.positionKeys
       : (ME.positionKey ? [ME.positionKey] : []);

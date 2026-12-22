@@ -212,6 +212,8 @@
 </div>
 
 <script src="/shell.js?v=10"></script>
+<script src="/photos.js?v=5"></script>
+<script src="/lead-photos.js?v=1"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc;
@@ -1338,6 +1340,7 @@
         }
       }
 
+      h.push('<div id="leadPhotos" style="margin-top:16px"></div>');
       h.push('<div style="margin-top:16px"><div class="detlbl">Activity</div>');
       h.push('<div style="display:flex;gap:7px;margin-bottom:8px">' +
         '<input id="noteBody" placeholder="Called, left a voicemail" class="detsel" style="flex:1">' +
@@ -1371,6 +1374,7 @@
       }
 
       $('detBody').innerHTML = h.join('');
+      LeadPhotos.panel($('leadPhotos'), lead.id, !!ME.caps.manageLeads && !lead.deleted_at && !lead.moved_to_company_id);
       wireDetail(lead);
     }).catch(function (e) {
       $('detBody').innerHTML = '<div class="msg err" style="display:block">' + esc(e.message) + '</div>';
@@ -1654,11 +1658,14 @@
       '</select></div></div>' +
       splitEditor('n', null) +
       refBlock() +
+      '<div id="nPhotos" style="margin-top:14px"></div>' +
       '<div class="msg" id="nMsg"></div>' +
       '<button class="winbtn" id="saveLead">Save lead</button>' +
       '<div style="text-align:center;margin-top:9px">' +
       '<button class="btn btn-ghost" id="cancelLead">Cancel</button></div>';
 
+    var pics = LeadPhotos.picker();
+    pics.mount($('nPhotos'));
     wireSplit('n');
     REFPICK = null; REFNEW = null; wireRef();
     $('cancelLead').addEventListener('click', function () { ADDING = false; renderDetail(); });
@@ -1682,9 +1689,16 @@
         split: readSplit('n'),
         referral: readRef()
       };
+      var btn = $('saveLead'); btn.disabled = true;
+      msg.textContent = pics.count() ? 'Saving the photos…' : ''; msg.className = 'msg';
       api('/api/leads', { method: 'POST', body: JSON.stringify(body) })
-        .then(function (r) { ADDING = false; SEL = r.id; return load(); })
-        .catch(function (e) { msg.textContent = e.message; msg.className = 'msg err'; });
+        .then(function (r) {
+          return pics.send(r.id).then(function (bad) {
+            if (bad) window.alert('The lead was saved, but the photo was not: ' + bad + ' Add it again on the lead.');
+            ADDING = false; SEL = r.id; return load();
+          });
+        })
+        .catch(function (e) { btn.disabled = false; msg.textContent = e.message; msg.className = 'msg err'; });
     });
   }
 

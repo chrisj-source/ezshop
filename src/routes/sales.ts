@@ -2,7 +2,9 @@ import { FastifyInstance } from 'fastify';
 import { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { tq, texec, tqOne, withTenantTx } from '../db/tenant';
 import { requireCompany, requireFeature } from '../middleware/context';
-import { extAllowed, extOfKey, extensionOf, serveAs, storageKey, writeStream } from '../lib/storage';
+import { extAllowed, extOfKey, extensionOf, removeFile, serveAs, storageKey, writeBuffer, writeStream } from '../lib/storage';
+import { EDGES, heicToJpeg, imageSize, resizeToKey } from '../lib/media';
+import { leadPhotosToFile } from '../lib/leaddocs';
 import { mayReadLeads } from '../permissions';
 import { notify } from '../notify';
 import { consentReady, consentText, normalise, recordConsent } from '../lib/consent';
@@ -352,7 +354,7 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
       SELECT l.id, l.lead_number, l.first_name, l.last_name, l.phone, l.vehicle_text,
              l.state, l.received_at, l.ro_id, r.ro_number,
              a.starts_at AS drop_at,
-             (SELECT COUNT(*) FROM lead_documents d WHERE d.lead_id = l.id) AS photos
+             (SELECT COUNT(*) FROM lead_documents d WHERE d.lead_id = l.id AND d.deleted_at IS NULL) AS photos
       FROM leads l
       LEFT JOIN repair_orders r ON r.id = l.ro_id
       LEFT JOIN appointments a ON a.id = l.appointment_id
@@ -378,6 +380,110 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
     };
   });
 
+  /**
+   * Add work order photos to a lead. From the new lead screen, straight after
+   * the lead is made, or later from the lead itself.
+   */
+  app.post('/api/leads/:id/documents', async (req, reply) => {
+    const ctx = requireCompany(req, reply);
+    if (!ctx) return;
+    if (!requireFeature(ctx, 'leads', reply)) return;
+    if (!ctx.caps.manageLeads) return reply.code(403).send({ error: 'Not permitted' });
+    if (!req.isMultipart()) return reply.code(400).send({ error: 'Expected a file upload' });
+    const cid = ctx.company!.id;
+    const id = Number((req.params as { id: string }).id);
+    const lead = await tqOne<RowDataPacket>(cid, 'SELECT ro_id, deleted_at FROM leads WHERE id = ?', [id]);
+    if (!lead) return reply.code(404).send({ error: 'No such lead' });
+    if (lead.deleted_at) return reply.code(400).send({ error: 'That lead is deleted. Restore it first.' });
+
+    const main = new Map<string, { key: string; bytes: number; mime: string; name: string }>();
+    const thumbs = new Map<string, string>();
+    const dims = new Map<string, string>();
+    const drop = async () => { for (const k of [...[...main.values()].map(m => m.key), ...thumbs.values()]) await removeFile(k); };
+
+    for await (const part of req.parts()) {
+      if (part.type === 'field') {
+        if (part.fieldname.startsWith('dim')) dims.set(part.fieldname.slice(3), String(part.value));
+        continue;
+      }
+      const ext = extensionOf(part.filename ?? '', part.mimetype);
+      if (!extAllowed(ext)) {
+        part.file.resume();
+        await drop();
+        return reply.code(415).send({ error: `Cannot accept a .${ext} file. Photos (JPEG, PNG, HEIC, GIF) and PDFs only.` });
+      }
+      const key = storageKey(cid, ext);
+      const bytes = await writeStream(key, part.file);
+      if ((part.file as unknown as { truncated?: boolean }).truncated) {
+        await removeFile(key);
+        await drop();
+        return reply.code(413).send({ error: 'That file is too large. 25 MB maximum.' });
+      }
+      const i = part.fieldname.replace(/^(file|thumb)/, '');
+      if (part.fieldname.startsWith('thumb')) thumbs.set(i, key);
+      else main.set(i, { key, bytes, mime: part.mimetype ?? '', name: part.filename || 'work order' });
+    }
+    if (!main.size) { await drop(); return reply.code(400).send({ error: 'No file received' }); }
+
+    for (const [i, m] of main) {
+      let [w, h] = (dims.get(i) ?? '').split('x').map(Number);
+      let thumb = thumbs.get(i) ?? null;
+      /* The browser makes the small version of anything it can read. What it
+         could not (an iPhone HEIC on a PC) is turned into a JPEG here. */
+      if (/^hei[cf]$/.test(extOfKey(m.key))) {
+        const jpg = await heicToJpeg(m.key).catch(() => null);
+        if (jpg) {
+          const k = storageKey(cid, 'jpg');
+          m.bytes = await writeBuffer(k, jpg);
+          await removeFile(m.key);
+          m.key = k; m.mime = 'image/jpeg'; m.name = m.name.replace(/\.[^.]+$/, '') + '.jpg';
+          const t = await resizeToKey(k, storageKey(cid, 'jpg'), EDGES.thumb, 72).catch(() => null);
+          if (t) thumb = t.key;
+          const size = await imageSize(k);
+          if (size) { w = size.width; h = size.height; }
+        }
+      }
+      await texec(cid, `
+        INSERT INTO lead_documents
+          (lead_id, label, storage_key, thumb_key, mime_type, width, height, size_bytes, uploaded_by, uploaded_name)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, m.name.slice(0, 190), m.key, thumb, m.mime.slice(0, 96), w || null, h || null, m.bytes, ctx.user.id, ctx.user.name]);
+    }
+    const n = main.size;
+    await texec(cid, `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
+      [id, `${n} work order photo${n === 1 ? '' : 's'} added.`, ctx.user.id, ctx.user.name]);
+    if (lead.ro_id) await leadPhotosToFile(cid, id, Number(lead.ro_id), ctx.user);
+    return { ok: true, photos: n };
+  });
+
+  /** Off the lead. A copy already on the repair order stays there. */
+  app.delete('/api/lead-documents/:id', async (req, reply) => {
+    const ctx = requireCompany(req, reply);
+    if (!ctx) return;
+    const cid = ctx.company!.id;
+    const id = Number((req.params as { id: string }).id);
+    if (!ctx.caps.manageLeads) return reply.code(403).send({ error: 'Not permitted' });
+    const d = await tqOne<RowDataPacket>(cid, `
+      SELECT d.lead_id, d.label, d.storage_key, d.thumb_key, d.uploaded_by, l.lead_number, l.moved_to_company_id
+        FROM lead_documents d JOIN leads l ON l.id = d.lead_id WHERE d.id = ? AND d.deleted_at IS NULL`, [id]);
+    if (!d) return reply.code(404).send({ error: 'No such photo' });
+    if (d.moved_to_company_id) return reply.code(409).send({ error: 'This lead was moved to another location. Work on it there.' });
+    if (Number(d.uploaded_by) !== ctx.user.id && !ctx.caps.deleteDocuments) {
+      return reply.code(403).send({ error: 'Only the person who added it, or somebody who can delete documents, can remove it.' });
+    }
+    await texec(cid, 'UPDATE lead_documents SET deleted_at = NOW() WHERE id = ?', [id]);
+    await removeFile(String(d.storage_key));
+    if (d.thumb_key) await removeFile(String(d.thumb_key));
+    await texec(cid, `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
+      [d.lead_id, 'Work order photo removed.', ctx.user.id, ctx.user.name]);
+    await audit(cid, actorFrom(req), {
+      entity: 'lead', entityId: Number(d.lead_id), action: 'lead_photo_deleted', area: 'Lead',
+      label: `Removed work order photo from lead ${d.lead_number}`,
+      changes: [{ field: 'Photo', from: String(d.label), to: null }]
+    });
+    return { ok: true };
+  });
+
   /** Photos filed against a lead. */
   app.get('/api/leads/:id/documents', async (req, reply) => {
     const ctx = requireCompany(req, reply);
@@ -387,10 +493,13 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
 
     const rows = await tq<RowDataPacket[]>(ctx.company!.id, `
       SELECT id, label, width, height, size_bytes, thumb_key IS NOT NULL AS has_thumb,
-             uploaded_name, created_at
+             storage_key, uploaded_by, uploaded_name, created_at
       FROM lead_documents WHERE lead_id = ? AND deleted_at IS NULL ORDER BY id`, [id]);
 
-    return { documents: rows };
+    return { documents: rows.map(({ storage_key, uploaded_by, ...d }) => ({
+      ...d, kind: extOfKey(String(storage_key)),
+      canRemove: ctx.caps.manageLeads && (Number(uploaded_by) === ctx.user.id || ctx.caps.deleteDocuments)
+    })) };
   });
 
   app.get('/api/lead-documents/:id', async (req, reply) => {

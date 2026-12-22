@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { SplitInput, splitColumns, splitError, warnNoPlan, salesFromLead } from '../lib/splits';
 import { NewReferrer, referralFor, mayEditFee } from '../lib/referrals';
 import { LeadRef, leadIntake, touched } from '../lib/leadops';
+import { leadPhotosOffFile, leadPhotosToFile } from '../lib/leaddocs';
 import { reconcile } from '../lib/pay';
 import { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { mq } from '../db/master';
@@ -11,6 +12,7 @@ import { requireCompany, requireFeature } from '../middleware/context';
 import { notify } from '../notify';
 import { daysBetweenSql, shopToday, tzOffset, wallClock } from '../lib/shoptime';
 import { audit } from '../lib/audit';
+import { isOwnerHere } from '../lib/people-guard';
 import { actorFrom } from './audit';
 import { isSuppressed, noteSuppressionHit, refuseEmail } from '../lib/suppression';
 import { mayReadLeads, scrubCustomer } from '../permissions';
@@ -444,7 +446,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       cid, tz: ctx.company!.timezone, kind, when,
       durationMin: b.durationMin ?? 30,
       assignedUserId: b.assignedUserId ?? null,
-      ignoreApptId: null, isOwner: ctx.role === 'owner', override: !!b.override
+      ignoreApptId: null, isOwner: isOwnerHere(ctx), override: !!b.override
     });
     if ('refuse' in guard) return reply.code(409).send(guard.refuse);
     const hoursNote = guard.note;
@@ -981,7 +983,10 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       wantRo
         ? [ctx.user.id, ctx.user.name, note, wantRo, ctx.user.id, id]
         : [ctx.user.id, ctx.user.name, note, id]);
-    if (wantRo) await consentToFile(cid, id, wantRo);
+    if (wantRo) {
+      await consentToFile(cid, id, wantRo);
+      await leadPhotosToFile(cid, id, wantRo, ctx.user);
+    }
 
     const body = (file
       ? `Marked won by hand and linked to RO ${file.ro_number}, which was already open.`
@@ -1053,6 +1058,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       SET ro_id = ?, ro_link_kind = 'linked', ro_linked_at = NOW(), ro_linked_by = ?
       WHERE id = ?`, [roId, ctx.user.id, id]);
     await consentToFile(cid, id, roId);
+    await leadPhotosToFile(cid, id, roId, ctx.user);
 
     if (rename) {
       await texec(cid, 'UPDATE clients SET name = ? WHERE id = ?', [rename.to, rename.clientId]);
@@ -1117,6 +1123,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       `UPDATE leads SET ro_id = NULL, ro_link_kind = NULL, ro_linked_at = NULL, ro_linked_by = NULL
        WHERE id = ?`, [id]);
     await releaseFromFile(cid, id, lead.ro_id);
+    await leadPhotosOffFile(cid, id, lead.ro_id);
     await texec(cid,
       `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name)
        VALUES (?, 'auto', ?, ?, ?)`,
@@ -1216,6 +1223,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
 
       return r.insertId;
     });
+    await leadPhotosToFile(cid, id, roId, ctx.user);
 
     await notify({
       companyId: cid, event: 'assign.file', roId,

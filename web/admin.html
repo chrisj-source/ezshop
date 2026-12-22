@@ -1931,7 +1931,7 @@
   function drawInvoiceSource(note) {
     api('/api/admin/invoice-source').then(function (s) {
       var el = $('invSrcCard'); if (!el) return;
-      var isOwner = ME.role === 'owner' || ME.impersonating;
+      var isOwner = (ME.roles || [ME.role]).indexOf('owner') >= 0 || ME.impersonating;
       var inp = 'width:100%;box-sizing:border-box;background:transparent;border:1px solid var(--line);border-radius:4px;color:var(--text);font:400 11.5px var(--font);padding:6px 8px';
       function f(id, label, v, extra) {
         return '<label style="display:block"><div class="dlbl">' + label + '</div><input id="' + id + '" value="' + esc(v == null ? '' : String(v)) + '" style="' + inp + '" ' + (extra || '') + (isOwner ? '' : ' disabled') + '></label>';
@@ -2205,7 +2205,7 @@
 
   function tzControl() {
     var cur = CFG.company.timezone || 'America/Chicago';
-    if (!(ME.role === 'owner' || ME.impersonating)) return esc(cur);
+    if (!((ME.roles || [ME.role]).indexOf('owner') >= 0 || ME.impersonating)) return esc(cur);
     var us = [
       ['America/New_York', 'Eastern'], ['America/Chicago', 'Central'],
       ['America/Denver', 'Mountain'], ['America/Phoenix', 'Arizona (no DST)'],

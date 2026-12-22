@@ -4,7 +4,7 @@ import { texec, tq } from '../db/tenant';
 import { mq } from '../db/master';
 import { seatUse } from '../lib/billing';
 import { requireCompany } from '../middleware/context';
-import { primaryRole, Role, ROLE_LABEL, sortRoles } from '../permissions';
+import { primaryRole, primaryRoleOf, Role, ROLE_LABEL, sortRoles } from '../permissions';
 import { holidaysFor } from '../lib/holidays';
 
 export async function registerShopConfig(app: FastifyInstance): Promise<void> {
@@ -434,9 +434,9 @@ export async function registerShopConfig(app: FastifyInstance): Promise<void> {
           ...m,
           /* Names and roles are for everybody. Sign-in details are the admin's. */
           ...(ctx.caps.admin ? {} : { email: undefined, last_login_at: undefined, user_status: undefined }),
-          role: primaryRole(roles) ?? m.role,
+          role: primaryRoleOf(roles, ctx.roleRows)?.role_key ?? primaryRole(roles) ?? m.role,
           roles,
-          roleLabels: roles.map(r => ROLE_LABEL[r]),
+          roleLabels: roles.map(r => ctx.roleRows.find(x => x.role_key === r)?.label ?? ROLE_LABEL[r] ?? r),
           positionKeys,
           profile: ctx.caps.admin || !byId.has(id) ? byId.get(id) ?? null
             : { ...byId.get(id), commission_rate: undefined, efficiency: undefined },

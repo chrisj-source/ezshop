@@ -4,6 +4,7 @@ import { RowDataPacket } from 'mysql2/promise';
 import { texec, tqOne } from '../db/tenant';
 import { companyFeatures, requireCompany, requirePlatformOwner } from '../middleware/context';
 import { invoicesForRo, removeSource, saveSource, sourceSummary, stageOf, syncInvoices, testSource } from '../lib/extinvoices';
+import { isOwnerHere } from '../lib/people-guard';
 import { mayTouch } from './ro';
 
 async function paudit(actor: number, companyId: number, action: string, detail: unknown): Promise<void> {
@@ -35,7 +36,7 @@ export async function registerExtInvoices(app: FastifyInstance): Promise<void> {
   app.put('/api/admin/invoice-source', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    if (ctx.role !== 'owner' && !ctx.impersonating) return reply.code(403).send({ error: 'The shop owner sets this.' });
+    if (!isOwnerHere(ctx) && !ctx.impersonating) return reply.code(403).send({ error: 'The shop owner sets this.' });
     if (!ctx.features.has('extinv')) return reply.code(404).send({ error: 'Not available' });
     const cid = ctx.company!.id;
     try {

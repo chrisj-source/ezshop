@@ -1,0 +1,98 @@
+/* Work order photos on a lead. Used by the new lead form, where they wait in the
+   browser until the lead exists, and by the lead itself, on both lead screens. */
+window.LeadPhotos = (function () {
+  var CSS = '.lp{display:flex;flex-direction:column;gap:8px}.lp-h{font:600 8.5px var(--font);letter-spacing:.13em;text-transform:uppercase;color:var(--acc2)}' +
+    '.lp-g{display:flex;flex-wrap:wrap;gap:8px}.lp-t{position:relative;width:84px;height:84px;border:1px solid var(--line);border-radius:5px;background:var(--bg);overflow:visible}' +
+    '.lp-t img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:4px;display:block}.lp-t a,.lp-t .lp-f{display:grid;place-items:center;width:100%;height:100%;color:var(--muted);font:600 12px var(--font);text-decoration:none}' +
+    '.lp-t .lp-x{position:absolute;top:-8px;right:-8px;width:30px;height:30px;min-width:0;min-height:0;border-radius:50%;border:1px solid var(--line);background:var(--surf);color:var(--text);font:500 14px/1 var(--font);cursor:pointer;padding:0}' +
+    '.lp-add{position:relative;align-self:flex-start;display:inline-flex;align-items:center;gap:8px;font:500 12px var(--font);color:var(--acc);border:1px dashed var(--acc);border-radius:5px;padding:10px 14px;cursor:pointer}' +
+    '.lp-add:focus-within{outline:2px solid var(--acc);outline-offset:2px}.lp-add input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}' +
+    '.lp-m{font:400 11.5px/1.45 var(--font);color:var(--muted)}.lp-m.err{color:var(--stopped)}.lp-m:empty{display:none}';
+  function css() { if (!document.getElementById('lpCss')) { var s = document.createElement('style'); s.id = 'lpCss'; s.textContent = CSS; document.head.appendChild(s); } }
+  function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
+  /* A label around the input: some phones ignore a scripted click on a hidden one. */
+  function add(text) { return '<label class="lp-add"><span>' + text + '</span><input type="file" accept="image/*,application/pdf" multiple></label>'; }
+
+  function upload(leadId, files) {
+    return Photos.prepareAll(files).then(function (items) {
+      var fd = new FormData();
+      items.forEach(function (it, i) { Photos.appendTo(fd, i, it.file, it.prepared); });
+      return fetch('/api/leads/' + leadId + '/documents', { method: 'POST', body: fd });
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok) throw new Error(j.error || 'The photo did not upload. Try again.');
+        return j;
+      });
+    });
+  }
+
+  /* Holds the chosen files. mount() may be called again after a redraw. */
+  function picker() {
+    var list = [], el = null;
+    function draw() {
+      if (!el) return;
+      css();
+      el.innerHTML = '<div class="lp"><div class="lp-h">Work order photo</div>' +
+        (list.length ? '<div class="lp-g">' + list.map(function (s, i) {
+          return '<div class="lp-t">' + (Photos.isImage(s.file) ? '<img src="' + s.url + '" alt="' + esc(s.file.name) + '">' : '<span class="lp-f">' + (/pdf$/i.test(s.file.name) ? 'PDF' : 'Photo') + '</span>') +
+            '<button type="button" class="lp-x" data-rm="' + i + '" aria-label="Remove ' + esc(s.file.name) + '">&times;</button></div>';
+        }).join('') + '</div>' : '') + add(list.length ? 'Add another photo' : 'Add a work order photo') + '</div>';
+      el.querySelector('input').addEventListener('change', function (e) {
+        Array.prototype.forEach.call(e.target.files, function (f) { list.push({ file: f, url: URL.createObjectURL(f) }); });
+        draw();
+      });
+      Array.prototype.forEach.call(el.querySelectorAll('[data-rm]'), function (b) {
+        b.addEventListener('click', function () { URL.revokeObjectURL(list.splice(Number(b.dataset.rm), 1)[0].url); draw(); });
+      });
+    }
+    return {
+      mount: function (e) { el = e; draw(); },
+      count: function () { return list.length; },
+      /* Never rejects: the lead is already saved by now. Answers an error message, or null. */
+      send: function (leadId) {
+        if (!list.length) return Promise.resolve(null);
+        return upload(leadId, list.map(function (s) { return s.file; })).then(function () {
+          list.forEach(function (s) { URL.revokeObjectURL(s.url); });
+          return null;
+        }, function (e) { return e.message; });
+      }
+    };
+  }
+
+  function panel(el, leadId, canAdd, changed) {
+    if (!el) return;
+    css();
+    fetch('/api/leads/' + leadId + '/documents').then(function (r) { if (!r.ok) throw new Error(); return r.json(); }).then(function (d) {
+      if (!el.isConnected || (!d.documents.length && !canAdd)) return;
+      el.innerHTML = '<div class="lp"><div class="lp-h">Work order photos</div>' +
+        (d.documents.length ? '<div class="lp-g">' + d.documents.map(function (p) {
+          var u = '/api/lead-documents/' + p.id;
+          return '<div class="lp-t"><a href="' + u + '" target="_blank" rel="noopener" title="' + esc((p.uploaded_name ? 'Added by ' + p.uploaded_name + ' · ' : '') + p.label) + '">' +
+            (Number(p.has_thumb) || /^(jpe?g|png|gif)$/.test(p.kind) ? '<img src="' + u + '?variant=thumb" alt="' + esc(p.label) + '">' : p.kind === 'pdf' ? 'PDF' : 'Photo') + '</a>' +
+            (canAdd && p.canRemove ? '<button type="button" class="lp-x" data-del="' + p.id + '" aria-label="Remove ' + esc(p.label) + '">&times;</button>' : '') + '</div>';
+        }).join('') + '</div>' : '') + (canAdd ? add(d.documents.length ? 'Add another photo' : 'Add a work order photo') : '') +
+        '<div class="lp-m" role="status"></div></div>';
+      var msg = el.querySelector('.lp-m');
+      function fail(e) { msg.textContent = e.message; msg.className = 'lp-m err'; }
+      var inp = el.querySelector('input');
+      if (inp) inp.addEventListener('change', function () {
+        if (!inp.files.length) return;
+        msg.textContent = 'Uploading…'; msg.className = 'lp-m';
+        var files = Array.prototype.slice.call(inp.files);
+        inp.disabled = true;
+        upload(leadId, files).then(function () { panel(el, leadId, canAdd, changed); if (changed) changed('Photo added.'); })
+          .catch(function (e) { inp.disabled = false; inp.value = ''; fail(e); });
+      });
+      Array.prototype.forEach.call(el.querySelectorAll('[data-del]'), function (b) {
+        b.addEventListener('click', function () {
+          if (!window.confirm('Remove this photo from the lead? It cannot be brought back.')) return;
+          fetch('/api/lead-documents/' + b.dataset.del, { method: 'DELETE' }).then(function (r) {
+            return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.error || 'The photo was not removed.'); });
+          }).then(function () { panel(el, leadId, canAdd, changed); if (changed) changed('Photo removed.'); }).catch(fail);
+        });
+      });
+    }).catch(function () { if (el.isConnected) el.innerHTML = '<div class="lp-m err">The work order photos did not load.</div>'; });
+  }
+
+  return { picker: picker, panel: panel };
+})();

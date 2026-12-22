@@ -282,7 +282,9 @@ export function capsFromRows(roleKeys: string[], roles: RoleRow[], caps: CapRow[
   }
 
   out.seesAllRepairOrders = seesWide;
-  out.ownWorkOnly = out.seesRepairOrders && !seesWide;
+  /* Every role held, not "no wide role sees files": a role that covers the whole
+     shop without the files tick must not be narrowed by adding Technician. */
+  out.ownWorkOnly = out.seesRepairOrders && held.every(r => r.own_only);
   return out;
 }
 

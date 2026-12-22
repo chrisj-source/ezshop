@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.26**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.28**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -268,6 +268,18 @@ A return or a sublet does not: that car is already here.
 - **A phone number with exactly one open lead joins it** instead of making a second one.
 - **Converting a lead puts its appointments on the new file.**
 
+## Work order photos on a lead
+
+Built 22 Dec 2026, a0.8.28 (`web/lead-photos.js`, `lib/leaddocs.ts`, tenant 058). Added on the
+new lead form, on the lead, or as the contract photo in the sales app.
+
+- **They go onto the repair order** when the lead is converted, linked or won onto a file.
+  Anything new that puts a lead on a file has to call `leadPhotosToFile`, as with `consentToFile`.
+- **The file gets its own copy of the bytes.** Deleting a document deletes it from disk, so the
+  two must never share a key. `lead_documents.ro_document_id` stops a photo being filed twice.
+- **Unlinking takes them back off the file.** Removing one from the lead does not.
+- Filed as `work_order`, which is not a financial document.
+
 ## Added statuses
 
 Built 2 Oct 2026, a0.8.1 (`lib/statuses.ts`, tenant 038). Admin adds from the
@@ -308,6 +320,9 @@ Built 21 Dec 2026, a0.8.17, after a security audit.
   permission they do not hold (`exceeds` in `routes/roles.ts`).
 - **A locked account answers the same as a wrong password.** Do not add a separate
   message: it tells somebody guessing when they are right.
+- **A second role or a trade only ever adds access.** Permissions are the union of every
+  role held. Test an owner with `isOwnerHere`, never `ctx.role`, which is only the top-ranked
+  one. The board opens on a person's own cars only when Technician is their only role.
 - **Hiding a menu item is not access control.** A list route checks a `may…` helper
   in `permissions.ts`; anything on one file checks `mayTouch`.
 - **Uploads go through `extAllowed` and come back through `serveAs`.** Never serve

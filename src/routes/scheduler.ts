@@ -10,6 +10,7 @@ import { mexec } from '../db/master';
 import { PoolConnection } from 'mysql2/promise';
 import { LeadIntake, LeadRef, leadIntake } from '../lib/leadops';
 import { LANES } from '../lib/pipeline';
+import { isOwnerHere } from '../lib/people-guard';
 
 const KINDS = ['drop', 'pickup', 'return', 'estimate', 'appraiser', 'sublet'] as const;
 export type Kind = typeof KINDS[number];
@@ -110,8 +111,8 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
       kinds: KINDS.map(k => ({ key: k, label: KIND_LABEL[k], cap: Number(map['cap_' + k] ?? 0) })),
       closedDays: (map.closed_days ?? '').split(',').map(s => s.trim()).filter(Boolean),
       weekStart: map.week_start || 'monday',
-      canOverbook: ctx.role === 'owner',
-      canEditTimeOff: ctx.role === 'owner',
+      canOverbook: isOwnerHere(ctx),
+      canEditTimeOff: isOwnerHere(ctx),
       raisesLead: RAISES_LEAD,
       canLead: ctx.caps.viewLeads,
       canConvert: ctx.caps.editRepairOrders
@@ -264,7 +265,7 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
     const guard = await scheduleGuards({
       cid, tz: ctx.company!.timezone, kind: b.kind, when,
       durationMin: b.durationMin ?? 30, assignedUserId,
-      ignoreApptId: null, isOwner: ctx.role === 'owner', override: !!b.override
+      ignoreApptId: null, isOwner: isOwnerHere(ctx), override: !!b.override
     });
     if ('refuse' in guard) return reply.code(409).send(guard.refuse);
     const overrideNote = guard.note;
@@ -423,7 +424,7 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
         /* Its own row must not count against the day's limit or clash with
            itself when it is the thing being moved. */
         ignoreApptId: id,
-        isOwner: ctx.role === 'owner', override: !!b.override,
+        isOwner: isOwnerHere(ctx), override: !!b.override,
         moving: true
       });
       if ('refuse' in guard) return reply.code(409).send(guard.refuse);
@@ -495,7 +496,7 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
         AND starts_on < DATE_ADD(?, INTERVAL ? DAY) AND ends_on >= ?
       ORDER BY starts_on, display_name`, [from, days, from]);
 
-    return { from, days, timeOff: rows, canEdit: ctx.role === 'owner' };
+    return { from, days, timeOff: rows, canEdit: isOwnerHere(ctx) };
   });
 
   /**
@@ -506,7 +507,7 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
   app.post('/api/time-off', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    if (ctx.role !== 'owner') return reply.code(403).send({ error: 'Owner only' });
+    if (!isOwnerHere(ctx)) return reply.code(403).send({ error: 'Owner only' });
 
     const cid = ctx.company!.id;
     const b = req.body as OffBody;
@@ -541,7 +542,7 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
   app.patch('/api/time-off/:id', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    if (ctx.role !== 'owner') return reply.code(403).send({ error: 'Owner only' });
+    if (!isOwnerHere(ctx)) return reply.code(403).send({ error: 'Owner only' });
 
     const cid = ctx.company!.id;
     const id = Number((req.params as { id: string }).id);
@@ -590,7 +591,7 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
   app.put('/api/shop/timezone', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    if (ctx.role !== 'owner') return reply.code(403).send({ error: 'Owner only' });
+    if (!isOwnerHere(ctx)) return reply.code(403).send({ error: 'Owner only' });
 
     const tz = String((req.body as { timezone?: string }).timezone ?? '').trim();
     try {
@@ -613,7 +614,7 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
   app.delete('/api/time-off/:id', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    if (ctx.role !== 'owner') return reply.code(403).send({ error: 'Owner only' });
+    if (!isOwnerHere(ctx)) return reply.code(403).send({ error: 'Owner only' });
 
     const id = Number((req.params as { id: string }).id);
     const res = await texec(ctx.company!.id,

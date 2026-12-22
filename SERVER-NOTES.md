@@ -1,3 +1,28 @@
+# a0.8.28 — work order photos on a lead — 22 Dec 2026
+
+- The new lead form takes one or more work order photos, or a PDF. They can also be added,
+  opened and removed on the lead. Both lead screens.
+- Contract photos from the sales app now show on the lead. No desk screen showed them before.
+- The photos go onto the repair order when the lead is converted, linked or won onto a file.
+  That was described in the code and never built. Leads already on a file are not backfilled.
+- Tested: 19 checks, moving a lead and a file with photos, the moving, schedule, security, return and earlier suites, schema audit,
+  and both screens in a browser. Not tested: a real phone camera, and an iPhone HEIC file.
+
+Migration: tenant 058.
+
+# a0.8.27 — a tech role no longer takes access away — 22 Dec 2026
+
+- The board opened on "assigned to me" for anybody with a trade, owners included. It now does
+  that only for somebody whose only role is Technician.
+- Adding Technician to a role that covers the whole shop, but has no "Sees files on the board"
+  tick, cut the person to their own leads. It no longer does.
+- Owner-only controls (Google Calendar, time off, overbooking, invoice connection) looked at the
+  top-ranked role only. They now check for the Owner role itself.
+- The People list named somebody with a custom role and Technician as Technician. It now uses the
+  shop's own role order.
+
+No migration.
+
 # a0.8.26 — moving records between locations, and leads from the schedule — 22 Dec 2026
 
 - Owners move or copy a file, client or lead to another location in the group, from the board

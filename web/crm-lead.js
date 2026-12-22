@@ -66,7 +66,7 @@
       '<span data-cancel="' + appt.id + '" style="margin-left:auto;font:500 11px var(--font);color:var(--stopped);cursor:pointer">Cancel appointment</span></div>';
     if (cb) extra += '<div style="font:400 12px var(--font);color:' + (new Date(cb.due_at) < new Date() ? 'var(--stopped)' : 'var(--acc)') + '">Callback ' + C.esc(C.when(new Date(cb.due_at))) + (cb.note ? ' · ' + C.esc(cb.note) : '') + '</div>';
     if (lost) extra += '<div style="font:400 12px var(--font);color:var(--stopped)">Lost: ' + C.esc(l.lost_reason || '—') + '</div>';
-    extra += '<div id="tfLead"></div>';
+    extra += '<div id="lPhotos"></div><div id="tfLead"></div>';
     var lad = ln.ladderMin || [60, 240, 1440], q = Number(l.quiet_hours || 0) * 60, stopped = !!appt || !!l.ro_id || lost || (C.meta.closed || []).indexOf(st.key) >= 0;
     var step = stopped ? 0 : q >= lad[2] ? 3 : q >= lad[1] ? 2 : q >= lad[0] ? 1 : 0;
     var who = [d.ownerName || 'Lead owner', ln.step2Who || 'Sales managers', 'Owner'];
@@ -111,6 +111,7 @@
   function after(msg) { if (msg) C.toast(msg); draw(); C.refresh(); }
   function wire() {
     var el = host(), l = L.d.lead;
+    LeadPhotos.panel(el.querySelector('#lPhotos'), L.id, !!C.me.caps.manageLeads && !l.moved_to_company_id && !l.deleted_at, after);
     Transfer.button(el.querySelector('#tfLead'), { leadId: L.id }, function (mode) { if (mode === 'move') C.closeLead(); C.refresh(); });
     C.each(el, '[data-act]', function (b) {
       b.addEventListener('click', function () {
@@ -290,7 +291,7 @@
      referral, and where it goes. Matching on phone/email against referrers and
      clients happens when a new referrer is typed. */
   C.newLead = function () {
-    var N = { src: 'phone', ref: '', newRef: false };
+    var N = { src: 'phone', ref: '', newRef: false }, pics = LeadPhotos.picker(), busy = false;
     var SRC = [['website', 'Internet'], ['walk-in', 'Walk-in'], ['phone', 'Phone'], ['referral', 'Referral'], ['sales app', 'Field sales']];
     C.api('/api/referrers').then(function (rd) {
       var refs = rd.referrers;
@@ -318,11 +319,12 @@
             '<label style="' + FLD + '">Their email<input id="rEmail" style="' + INP + '"></label><label style="' + FLD + ';grid-column:1/-1">Company / agency<input id="rCompany" style="' + INP + '"></label>' +
             '<div id="rMatch" style="grid-column:1/-1"></div></div>';
         }
-        h += '<label style="' + FLD + '">Note<textarea id="nNote" rows="2" style="' + INP + ';resize:vertical"></textarea></label>' +
+        h += '<label style="' + FLD + '">Note<textarea id="nNote" rows="2" style="' + INP + ';resize:vertical"></textarea></label><div id="nPhotos"></div>' +
           '<div style="display:flex;align-items:center;gap:12px;padding-top:4px;border-top:1px solid var(--line)"><span style="font:400 11.5px var(--font);color:var(--muted);padding-top:12px">Goes to ' + C.esc(N.src === 'sales app' ? 'the rep who wrote it' : (lane.route || 'sales managers, round robin').toLowerCase()) + '</span>' +
           '<span id="nGo" style="margin-left:auto;margin-top:12px;font:500 11.5px var(--font);color:var(--bg);background:var(--acc);border-radius:4px;padding:8px 16px;cursor:pointer">Create lead</span></div>';
         var m = modal('620px', h);
         Object.keys(keep).forEach(function (k) { var e = m.querySelector('#' + k); if (e) e.value = keep[k]; });
+        pics.mount(m.querySelector('#nPhotos'));
         C.each(m, '[data-nsrc]', function (b) { b.addEventListener('click', function () { N.src = b.dataset.nsrc; render(); }); });
         var rs = m.querySelector('#nRef'); if (rs) rs.addEventListener('change', function () { N.newRef = rs.value === 'new'; N.ref = N.newRef ? '' : rs.value; render(); });
         var rk = m.querySelector('#rKind'); if (rk) rk.addEventListener('change', render);
@@ -342,6 +344,7 @@
         };
         ['#rPhone', '#rEmail'].forEach(function (k) { var e = m.querySelector(k); if (e) e.addEventListener('blur', check); });
         m.querySelector('#nGo').addEventListener('click', function () {
+          if (busy) return;
           var nm = m.querySelector('#nName').value.trim().split(/\s+/), first = nm.length > 1 ? nm.slice(0, -1).join(' ') : '', last = nm[nm.length - 1] || '';
           var body = { firstName: first || undefined, lastName: last || undefined, phone: m.querySelector('#nPhone').value.trim() || undefined, email: m.querySelector('#nEmail').value.trim() || undefined,
             vehicleText: [m.querySelector('#nVeh').value.trim(), m.querySelector('#nVin').value.trim().toUpperCase()].filter(Boolean).join(' · ') || undefined,
@@ -354,9 +357,14 @@
             if (N.newRef) body.referral.newReferrer = { kind: m.querySelector('#rKind').value, name: m.querySelector('#rName').value.trim(), phone: m.querySelector('#rPhone').value.trim(), email: m.querySelector('#rEmail').value.trim(), company: m.querySelector('#rCompany').value.trim() };
             else if (N.ref) body.referral.referrerId = Number(N.ref);
           }
+          busy = true;
+          var go = m.querySelector('#nGo'); go.textContent = pics.count() ? 'Saving the photos…' : 'Saving…';
           C.api('/api/leads', { method: 'POST', body: JSON.stringify(body) }).then(function (r) {
-            C.closeModal(); C.toast('Lead created.'); C.refresh(); C.openLead(r.id);
-          }).catch(C.fail);
+            return pics.send(r.id).then(function (bad) {
+              C.closeModal(); C.refresh(); C.openLead(r.id);
+              C.toast(bad ? 'Lead created, but the photo was not saved: ' + bad + ' Add it again on the lead.' : 'Lead created.');
+            });
+          }).catch(function (e) { busy = false; go.textContent = 'Create lead'; C.fail(e); });
         });
       };
       modal('620px', ''); render();
