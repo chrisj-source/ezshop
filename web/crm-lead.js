@@ -16,7 +16,9 @@
   function draw() {
     var el = host(); if (!el || !L.id) return;
     if (!L.d || L.d.lead.id !== L.id) el.innerHTML = shell('<div style="padding:20px">' + C.loading() + '</div>');
-    C.api('/api/leads/' + L.id).then(function (d) { L.d = d; paint(); }).catch(function (e) { el.innerHTML = shell('<div style="padding:20px;color:var(--stopped)">' + C.esc(e.message) + '</div>'); });
+    /* Opened by a link, the lead can arrive before the staff list, and the owner would read Unassigned. */
+    var staff = (C.staff || []).length ? null : C.api('/api/pipeline').then(function (p) { C.staff = p.staff; });
+    Promise.all([C.api('/api/leads/' + L.id), staff]).then(function (r) { L.d = r[0]; paint(); }).catch(function (e) { el.innerHTML = shell('<div style="padding:20px;color:var(--stopped)">' + C.esc(e.message) + '</div>'); });
   }
   function shell(inner) {
     return '<div style="position:absolute;top:0;right:0;bottom:0;width:' + (L.full ? '100%' : '500px') + ';max-width:100%;background:var(--surf);border-left:1px solid var(--line);box-shadow:-10px 0 24px rgba(0,0,0,.35);display:flex;flex-direction:column;z-index:20">' + inner + '</div>';
@@ -64,6 +66,7 @@
       '<span data-cancel="' + appt.id + '" style="margin-left:auto;font:500 11px var(--font);color:var(--stopped);cursor:pointer">Cancel appointment</span></div>';
     if (cb) extra += '<div style="font:400 12px var(--font);color:' + (new Date(cb.due_at) < new Date() ? 'var(--stopped)' : 'var(--acc)') + '">Callback ' + C.esc(C.when(new Date(cb.due_at))) + (cb.note ? ' · ' + C.esc(cb.note) : '') + '</div>';
     if (lost) extra += '<div style="font:400 12px var(--font);color:var(--stopped)">Lost: ' + C.esc(l.lost_reason || '—') + '</div>';
+    extra += '<div id="tfLead"></div>';
     var lad = ln.ladderMin || [60, 240, 1440], q = Number(l.quiet_hours || 0) * 60, stopped = !!appt || !!l.ro_id || lost || (C.meta.closed || []).indexOf(st.key) >= 0;
     var step = stopped ? 0 : q >= lad[2] ? 3 : q >= lad[1] ? 2 : q >= lad[0] ? 1 : 0;
     var who = [d.ownerName || 'Lead owner', ln.step2Who || 'Sales managers', 'Owner'];
@@ -108,6 +111,7 @@
   function after(msg) { if (msg) C.toast(msg); draw(); C.refresh(); }
   function wire() {
     var el = host(), l = L.d.lead;
+    Transfer.button(el.querySelector('#tfLead'), { leadId: L.id }, function (mode) { if (mode === 'move') C.closeLead(); C.refresh(); });
     C.each(el, '[data-act]', function (b) {
       b.addEventListener('click', function () {
         var a = b.dataset.act;

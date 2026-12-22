@@ -1344,10 +1344,11 @@ export async function registerRepairOrders(app: FastifyInstance): Promise<void> 
 
     const result = await withTenantTx(cid, async (c) => {
       const [rows] = await c.query<RowDataPacket[]>(
-        `SELECT id, ro_number, voided_at, voided_days FROM repair_orders WHERE id = ? FOR UPDATE`, [id]);
+        `SELECT id, ro_number, voided_at, voided_days, moved_to_company_id FROM repair_orders WHERE id = ? FOR UPDATE`, [id]);
       const ro = rows[0];
       if (!ro) return { error: 'No such repair order', code: 404 };
       if (!ro.voided_at) return { error: 'That file is not voided.', code: 409 };
+      if (ro.moved_to_company_id) return { error: 'That file was moved to another location. Move it back from there.', code: 409 };
 
       const [vrows] = await c.query<RowDataPacket[]>(
         `SELECT id, ro_number FROM ro_voids WHERE ro_id = ? AND reopened_at IS NULL

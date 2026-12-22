@@ -140,6 +140,7 @@ export async function linesBetween(
     LEFT JOIN clients c ON c.id = r.client_id
     WHERE e.user_id IS NOT NULL
       AND r.voided_at IS NULL
+      AND e.paid_elsewhere = 0
       AND e.counts_at > ? AND e.counts_at <= ?
     GROUP BY e.user_id, e.ro_id, e.position_key, r.ro_number, r.closed_at,
              v.year, v.make, v.model, c.name, r.total_loss_at, r.amount_cents

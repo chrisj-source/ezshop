@@ -7,6 +7,9 @@ import { mayBook } from '../permissions';
 import { atShopWallClock, closedReason, nextOpen, shopCalendar } from '../lib/shophours';
 import { wallClock } from '../lib/shoptime';
 import { mexec } from '../db/master';
+import { PoolConnection } from 'mysql2/promise';
+import { LeadIntake, LeadRef, leadIntake } from '../lib/leadops';
+import { LANES } from '../lib/pipeline';
 
 const KINDS = ['drop', 'pickup', 'return', 'estimate', 'appraiser', 'sublet'] as const;
 export type Kind = typeof KINDS[number];
@@ -18,6 +21,79 @@ const KIND_LABEL: Record<Kind, string> = {
      is still a car leaving on a date somebody has to remember. */
   sublet: 'Out to sublet'
 };
+
+/**
+ * Kinds that are a customer coming in, or a car coming to the shop. Booked with
+ * no file and no lead behind them, they raise one. A return or a sublet is about
+ * a car that is already here.
+ */
+const RAISES_LEAD: Kind[] = ['estimate', 'drop', 'appraiser', 'pickup'];
+const SOURCES = LANES.flatMap(l => l.sources);
+
+/** An open lead: still being worked, and not on a file. */
+const OPEN_LEAD = `l.deleted_at IS NULL AND l.ro_id IS NULL AND l.state NOT IN ('won','lost')
+  AND COALESCE(l.pipe_status, '') NOT IN ('junk','unqualified','vendor','not_repairing')`;
+const TEN = (c: string) => `RIGHT(REGEXP_REPLACE(COALESCE(${c}, ''), '[^0-9]', ''), 10)`;
+const ten = (v: unknown) => { const d = String(v ?? '').replace(/\D/g, ''); return d.length >= 10 ? d.slice(-10) : ''; };
+
+/** The lead already open for this phone number, when there is exactly one. */
+async function openLeadFor(cid: number, phone: unknown): Promise<number | null> {
+  const p = ten(phone);
+  if (!p) return null;
+  const r = await tq<Array<RowDataPacket & { id: number }>>(cid,
+    `SELECT l.id FROM leads l WHERE ${OPEN_LEAD} AND ${TEN('l.phone')} = ? LIMIT 2`, [p]);
+  return r.length === 1 ? Number(r[0].id) : null;
+}
+
+/** A booking's new lead, in the lane its source belongs to and already at Appointment set. */
+async function raiseLead(c: PoolConnection, a: {
+  apptId: number; name: string; phone: string | null; vehicle: string | null; note: string | null;
+  source: string; ownerId: number; ref: LeadRef | null; why: string; userId: number; userName: string;
+}): Promise<number> {
+  const [seq] = await c.query<RowDataPacket[]>(
+    `SELECT COALESCE(MAX(CAST(SUBSTRING(lead_number, 2) AS UNSIGNED)), 0) + 1 AS n FROM leads`);
+  const num = 'L' + String(Number(seq[0].n ?? 1)).padStart(5, '0');
+  const name = a.name.trim().split(/\s+/);
+  const last = name.pop() ?? '';
+  const [l] = await c.query<ResultSetHeader>(`
+    INSERT INTO leads
+      (lead_number, source, state, first_name, last_name, phone, vehicle_text, damage_note, owner_user_id,
+       appointment_id, pipe_status, pipe_status_at, first_reply_at, last_followup_at,
+       referrer_id, referral_no_fee, referral_fee_cents, referral_payee)
+    VALUES (?, ?, 'appraisal_booked', ?, ?, ?, ?, ?, ?, ?, 'appointment_set', NOW(), NOW(), NOW(), ?, ?, ?, ?)`,
+    [num, a.source, name.join(' ') || null, last, a.phone, a.vehicle, a.note, a.ownerId, a.apptId,
+     a.ref?.id ?? null, a.ref?.noFee ? 1 : 0, a.ref?.fee ?? null, a.ref?.payee ?? null]);
+  await c.query(`INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
+    [l.insertId, a.why, a.userId, a.userName]);
+  await c.query('UPDATE appointments SET lead_id = ? WHERE id = ?', [l.insertId, a.apptId]);
+  return l.insertId;
+}
+
+/** Put a booking on a lead that already exists, the same as booking it from the lead. */
+async function bookOnLead(c: PoolConnection, leadId: number, apptId: number, why: string, userId: number, userName: string): Promise<void> {
+  await c.query('UPDATE appointments SET lead_id = ? WHERE id = ?', [leadId, apptId]);
+  await c.query(`UPDATE leads SET appointment_id = ?, state = IF(state IN ('new','contacted'), 'appraisal_booked', state),
+      first_reply_at = COALESCE(first_reply_at, NOW()), last_followup_at = NOW(), chase_notified_at = NULL WHERE id = ?`, [apptId, leadId]);
+  await c.query(`INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'appointment', ?, ?, ?)`,
+    [leadId, why, userId, userName]);
+}
+
+/** The source and the rest of the intake, or a refusal already sent. */
+async function readIntake(cid: number, b: LeadIntake, userId: number,
+  reply: { code: (n: number) => { send: (x: unknown) => unknown } }): Promise<{ source: string; ownerId: number; ref: LeadRef | null } | null> {
+  const source = String(b.source ?? 'phone').toLowerCase();
+  if (!SOURCES.includes(source)) { reply.code(400).send({ error: 'Pick how they came in.', field: 'source' }); return null; }
+  if (b.ownerUserId && !await tqOne<RowDataPacket>(cid, 'SELECT user_id FROM staff WHERE user_id = ? AND active = 1', [Number(b.ownerUserId)])) {
+    reply.code(400).send({ error: 'That sales rep is not on this shop.', field: 'ownerUserId' });
+    return null;
+  }
+  try { return { source, ...await leadIntake(cid, { ...b, source }, userId) }; } catch (e) {
+    const x = e as Error & { code?: number; field?: string };
+    if (typeof x.code !== 'number') throw e;
+    reply.code(x.code).send({ error: x.message, field: x.field });
+    return null;
+  }
+}
 
 export async function registerScheduler(app: FastifyInstance): Promise<void> {
 
@@ -35,7 +111,10 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
       closedDays: (map.closed_days ?? '').split(',').map(s => s.trim()).filter(Boolean),
       weekStart: map.week_start || 'monday',
       canOverbook: ctx.role === 'owner',
-      canEditTimeOff: ctx.role === 'owner'
+      canEditTimeOff: ctx.role === 'owner',
+      raisesLead: RAISES_LEAD,
+      canLead: ctx.caps.viewLeads,
+      canConvert: ctx.caps.editRepairOrders
     };
   });
 
@@ -50,12 +129,14 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
     const days = Math.min(Math.max(Number(q.days ?? 7), 1), 31);
 
     const rows = await tq<RowDataPacket[]>(ctx.company!.id, `
-      SELECT a.*, r.ro_number, l.lead_number,
+      SELECT a.*, r.ro_number, l.lead_number, l.source AS lead_source, l.ro_id AS lead_ro_id,
+             l.deleted_at AS lead_deleted_at, lo.display_name AS lead_owner,
              CONCAT_WS(' ', v.year, v.make, v.model) AS ro_vehicle,
              s.label AS status_label
       FROM appointments a
       LEFT JOIN repair_orders r ON r.id = a.ro_id
       LEFT JOIN leads l ON l.id = a.lead_id
+      LEFT JOIN staff lo ON lo.user_id = l.owner_user_id
       LEFT JOIN vehicles v ON v.id = r.vehicle_id
       LEFT JOIN statuses s ON s.slot_id = r.status_slot
       WHERE a.cancelled_at IS NULL
@@ -141,8 +222,9 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
 
   /**
    * Book something. Two rules from the shop floor: the daily cap is enforced
-   * for everyone but the owner, and an estimate appointment or an unrecognised
-   * drop raises a lead so nothing walks in unrecorded.
+   * for everyone but the owner, and a booking for a car with no file (see
+   * RAISES_LEAD) lands on a lead, so nothing walks in unrecorded: the one picked,
+   * the one already open for that phone number, or a new one.
    */
   app.post('/api/schedule', async (req, reply) => {
     const ctx = requireCompany(req, reply);
@@ -161,7 +243,9 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
       carrier?: string;
       /* Sublet only: when the vendor says it is coming back. */
       dueBack?: string;
-    };
+      /* A new lead even though one is open for this phone number. */
+      newLead?: boolean;
+    } & LeadIntake;
 
     if (!(KINDS as readonly string[]).includes(b.kind)) {
       return reply.code(400).send({ error: 'Unknown appointment type.' });
@@ -184,13 +268,23 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
     });
     if ('refuse' in guard) return reply.code(409).send(guard.refuse);
     const overrideNote = guard.note;
+
+    let leadId: number | null = b.roId ? null : Number(b.leadId) || null;
+    if (leadId && !await tqOne<RowDataPacket>(cid, 'SELECT id FROM leads WHERE id = ? AND deleted_at IS NULL', [leadId])) {
+      return reply.code(404).send({ error: 'That lead no longer exists.' });
+    }
+    const wantsLead = !b.roId && !leadId && RAISES_LEAD.includes(b.kind);
+    if (wantsLead && !b.newLead) leadId = await openLeadFor(cid, b.phone);
+    const intake = wantsLead && !leadId ? await readIntake(cid, b, ctx.user.id, reply) : null;
+    if (wantsLead && !leadId && !intake) return;
+
     const result = await withTenantTx(cid, async (c) => {
       const [r] = await c.query<ResultSetHeader>(`
         INSERT INTO appointments
           (kind, starts_at, duration_min, ro_id, lead_id, customer_name, vehicle_text, phone, note,
            created_by, assigned_user_id, override_note, carrier, due_back)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [b.kind, when, b.durationMin ?? 30, b.roId ?? null, b.leadId ?? null,
+        [b.kind, when, b.durationMin ?? 30, b.roId ?? null, leadId,
          b.customerName.trim(), b.vehicleText ?? null, b.phone ?? null, b.note ?? null,
          ctx.user.id, assignedUserId, overrideNote,
          /* Who is carrying the car: a transport company on a pickup, the vendor
@@ -201,35 +295,12 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
          b.kind === 'sublet' ? (b.dueBack || null) : null]);
 
       const apptId = r.insertId;
-      let leadId: number | null = b.leadId ?? null;
-
-      // An estimate booking is a lead by definition. So is a drop for a car we
-      // have never seen — that is the gap the shop kept losing work through.
-      const shouldRaise = !leadId && !b.roId && (b.kind === 'estimate' || b.kind === 'drop');
-
-      if (shouldRaise) {
-        const [seq] = await c.query<RowDataPacket[]>(
-          `SELECT COALESCE(MAX(CAST(SUBSTRING(lead_number, 2) AS UNSIGNED)), 0) + 1 AS n FROM leads`);
-        const num = 'L' + String(Number(seq[0].n ?? 1)).padStart(5, '0');
-
-        const name = b.customerName.trim().split(/\s+/);
-        const [l] = await c.query<ResultSetHeader>(`
-          INSERT INTO leads
-            (lead_number, source, state, first_name, last_name, phone, vehicle_text,
-             damage_note, owner_user_id, appointment_id)
-          VALUES (?, 'scheduler', 'appraisal_booked', ?, ?, ?, ?, ?, ?, ?)`,
-          [num, name.length > 1 ? name[0] : null, name[name.length - 1],
-           b.phone ?? null, b.vehicleText ?? null, b.note ?? null, ctx.user.id, apptId]);
-
-        leadId = l.insertId;
-
-        await c.query(
-          `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
-          [leadId,
-           `Raised from a ${KIND_LABEL[b.kind].toLowerCase()} booked for ${day}.`,
-           ctx.user.id, ctx.user.name]);
-
-        await c.query('UPDATE appointments SET lead_id = ? WHERE id = ?', [leadId, apptId]);
+      const booked = `${KIND_LABEL[b.kind]} booked for ${day}.`;
+      const onLead = leadId;
+      if (leadId) await bookOnLead(c, leadId, apptId, booked, ctx.user.id, ctx.user.name);
+      else if (intake) {
+        leadId = await raiseLead(c, { apptId, name: b.customerName, phone: b.phone ?? null, vehicle: b.vehicleText ?? null,
+          note: b.note ?? null, ...intake, why: `Lead created from the schedule. ${booked}`, userId: ctx.user.id, userName: ctx.user.name });
       }
 
       if (b.roId) {
@@ -238,7 +309,7 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
           [b.roId, `${KIND_LABEL[b.kind]} booked for ${day}.`, ctx.user.id, ctx.user.name]);
       }
 
-      return { id: apptId, leadId };
+      return { id: apptId, leadId, leadCreated: !!leadId && !onLead };
     });
 
     // Google is push only and best effort: a calendar that is down must not
@@ -246,6 +317,57 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
     pushAppointment(cid, result.id, 'save').catch(() => {});
 
     return { ok: true, overrode: overrideNote, ...result };
+  });
+
+  /** Open leads and files that look like the person being booked, by phone or by name. */
+  app.get('/api/schedule/match', async (req, reply) => {
+    const ctx = requireCompany(req, reply);
+    if (!ctx) return;
+    if (!mayBook(ctx.caps)) return reply.code(403).send({ error: 'Not permitted' });
+    const q = req.query as { phone?: string; name?: string };
+    const phone = ten(q.phone), name = String(q.name ?? '').trim();
+    if (!phone && name.length < 3) return { leads: [], files: [] };
+    const like = '%' + name.replace(/[\\%_]/g, '\\$&') + '%';
+    const cid = ctx.company!.id;
+    const [leads, files] = await Promise.all([
+      tq<RowDataPacket[]>(cid, `
+        SELECT l.id, l.lead_number, TRIM(CONCAT_WS(' ', l.first_name, l.last_name)) AS name, l.vehicle_text, s.display_name AS owner
+          FROM leads l LEFT JOIN staff s ON s.user_id = l.owner_user_id
+         WHERE ${OPEN_LEAD} AND ${phone ? `${TEN('l.phone')} = ?` : "TRIM(CONCAT_WS(' ', l.first_name, l.last_name)) LIKE ?"}
+         ORDER BY l.received_at DESC LIMIT 5`, [phone || like]),
+      tq<RowDataPacket[]>(cid, `
+        SELECT r.id, r.ro_number, c.name, CONCAT_WS(' ', v.year, v.make, v.model) AS vehicle_text
+          FROM repair_orders r JOIN clients c ON c.id = r.client_id LEFT JOIN vehicles v ON v.id = r.vehicle_id
+         WHERE r.closed_at IS NULL AND r.close_date IS NULL AND r.voided_at IS NULL
+           AND ${phone ? `${TEN('c.phone')} = ?` : 'c.name LIKE ?'}
+         ORDER BY r.opened_at DESC LIMIT 5`, [phone || like])
+    ]);
+    return { leads, files };
+  });
+
+  /** Give an appointment that has neither a lead nor a file a lead of its own. */
+  app.post('/api/schedule/:id/lead', async (req, reply) => {
+    const ctx = requireCompany(req, reply);
+    if (!ctx) return;
+    if (!mayBook(ctx.caps)) return reply.code(403).send({ error: 'You can see the schedule but not change it.' });
+    const cid = ctx.company!.id, id = Number((req.params as { id: string }).id);
+    const b = (req.body ?? {}) as LeadIntake & { newLead?: boolean };
+    const a = await tqOne<RowDataPacket>(cid, 'SELECT * FROM appointments WHERE id = ? AND cancelled_at IS NULL', [id]);
+    if (!a) return reply.code(404).send({ error: 'That appointment no longer exists.' });
+    if (a.lead_id || a.ro_id) return reply.code(409).send({ error: 'That appointment is already on a lead or a file.' });
+    const had = b.newLead ? null : await openLeadFor(cid, a.phone);
+    const intake = had ? null : await readIntake(cid, b, ctx.user.id, reply);
+    if (!had && !intake) return;
+    const booked = `${KIND_LABEL[a.kind as Kind]} booked for ${storedWallClock(a.starts_at as Date).slice(0, 10)}.`;
+    const leadId = await withTenantTx(cid, async c => {
+      /* Two people pressing it at once must not make two leads. */
+      const [now] = await c.query<RowDataPacket[]>('SELECT lead_id FROM appointments WHERE id = ? FOR UPDATE', [id]);
+      if (now[0]?.lead_id) return Number(now[0].lead_id);
+      if (had) { await bookOnLead(c, had, id, booked, ctx.user.id, ctx.user.name); return had; }
+      return raiseLead(c, { apptId: id, name: String(a.customer_name), phone: a.phone, vehicle: a.vehicle_text, note: a.note,
+        ...intake!, why: `Lead created from the schedule. ${booked}`, userId: ctx.user.id, userName: ctx.user.name });
+    });
+    return { ok: true, leadId, leadCreated: !had };
   });
 
   app.patch('/api/schedule/:id', async (req, reply) => {

@@ -754,6 +754,7 @@
 
 <script src="/photos.js?v=5"></script>
 <script src="/shell.js?v=10"></script>
+<script src="/transfer.js?v=1"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc;
@@ -2169,7 +2170,7 @@
           (f.length === 1 ? ' file matches' : ' files match') + ' \u201c' + esc(q) + '\u201d:</div>' +
           '<div style="display:flex;flex-direction:column;gap:6px;max-width:560px;' + (shown.length ? '' : 'margin:0 auto;') + 'text-align:left">' +
           f.map(function (r) {
-            var state = r.voided_at ? 'Voided ' + day(r.voided_at)
+            var state = r.moved_to_company_id ? 'Moved ' + day(r.voided_at) : r.voided_at ? 'Voided ' + day(r.voided_at)
               : r.close_date ? 'Closed ' + day(r.close_date)
               : (r.picked_up_at || r.closed_at) ? 'Picked up ' + day(r.picked_up_at || r.closed_at) + ' · not closed'
               : (r.status_label || 'Open');
@@ -2909,13 +2910,13 @@
       var v0 = (d.voids || [])[0] || {};
       L.push('<div class="log" style="border-color:var(--stopped);margin-bottom:14px">' +
         '<div class="row" style="gap:7px;align-items:baseline">' +
-        '<span class="flag" style="color:var(--stopped);border:1px solid var(--stopped)">voided</span>' +
+        '<span class="flag" style="color:var(--stopped);border:1px solid var(--stopped)">' + (r.moved_to_company_id ? 'moved' : 'voided') + '</span>' +
         '<span style="font:400 11px var(--font);color:var(--muted)">' +
         esc(v0.reason || 'No reason recorded') + '</span>' +
         '<span class="log-m" style="margin:0 0 0 auto">' + when(r.voided_at) + '</span></div>' +
         '<div class="log-b" style="margin-top:4px;color:var(--muted)">Was RO ' +
-        esc(v0.ro_number || r.ro_number) + ', that number is free to reuse. ' +
-        (v0.voided_by_name ? 'Voided by ' + esc(v0.voided_by_name) + '. ' : '') +
+        esc(v0.ro_number || r.ro_number) + (r.moved_to_company_id ? '. This record is locked. ' : ', that number is free to reuse. ') +
+        (v0.voided_by_name ? (r.moved_to_company_id ? 'Moved' : 'Voided') + ' by ' + esc(v0.voided_by_name) + '. ' : '') +
         (Number(v0.parts_flagged) ? v0.parts_flagged + ' ordered part line' +
           (Number(v0.parts_flagged) === 1 ? '' : 's') + ' flagged for return. ' : '') +
         'The cycle clock is stopped.</div>' +
@@ -3665,7 +3666,10 @@
       }
     }
 
-    if (r.voided_at && d.canVoid) {
+    /* Filled in for an owner with another location. */
+    if (!r.voided_at) LAST.push('<div id="tfRo" style="margin-top:14px"></div>');
+
+    if (r.voided_at && !r.moved_to_company_id && d.canVoid) {
       LAST.push('<div class="sec">Bring it back</div>');
       LAST.push('<div class="stack">' +
         '<input type="text" id="vNumber" aria-label="New RO number" placeholder="New RO number — blank takes the next in sequence" ' +
@@ -3979,6 +3983,7 @@
         .then(endDone).catch(function (er) { say(er.message, 'err'); });
     });
 
+    Transfer.button($('tfRo'), { roId: OPEN }, function () { reopen(); load(); });
     var dv = $('doVoid');
     if (dv) dv.addEventListener('click', function () {
       var pick = $('vReason').value;

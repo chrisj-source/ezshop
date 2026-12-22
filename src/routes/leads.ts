@@ -1,8 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { SplitInput, splitColumns, splitError, warnNoPlan, salesFromLead } from '../lib/splits';
-import { createReferrer, NewReferrer, referralFor, referrerById, mayEditFee } from '../lib/referrals';
-import { pickOwner, touched } from '../lib/leadops';
-import { laneOf } from '../lib/pipeline';
+import { NewReferrer, referralFor, mayEditFee } from '../lib/referrals';
+import { LeadRef, leadIntake, touched } from '../lib/leadops';
 import { reconcile } from '../lib/pay';
 import { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { mq } from '../db/master';
@@ -587,28 +586,14 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     const refused = await refuseEmail(cid, b.email, 'new lead');
     if (refused) return reply.code(409).send({ error: refused, field: 'email' });
 
-    /* A referral lead must have a referrer — picked, made from a client, or
-       made here. The fee is set now: Fee / No fee, amount defaulting from the
-       referrer. */
-    let ref: { id: number; noFee: boolean; fee: number | null; payee: string | null } | null = null;
-    if (String(b.source ?? '').toLowerCase() === 'referral') {
-      const r = b.referral ?? {};
-      let rid = r.referrerId ? Number(r.referrerId) : 0;
-      if (!rid && r.newReferrer) {
-        try { rid = (await createReferrer(cid, r.newReferrer, ctx.user.id)).id; }
-        catch (e) { const x = e as Error & { code?: number }; return reply.code(typeof x.code === 'number' ? x.code : 500).send({ error: x.message, field: 'referrer' }); }
-      }
-      const f = rid ? await referrerById(cid, rid) : null;
-      if (!f) return reply.code(400).send({ error: 'A referral needs a referrer. Pick one or add them.', field: 'referrer' });
-      const fee = r.noFee ? null : (r.feeCents !== undefined && r.feeCents !== null ? Math.max(0, Math.round(Number(r.feeCents))) : (f.default_fee_cents ?? null));
-      ref = { id: rid, noFee: !!r.noFee, fee: fee === null ? null : Number(fee), payee: r.payee ? String(r.payee).trim() : null };
-    }
-
-    /* Who owns it: picked on the form, or the lane's routing. Field sales is
-       always the rep who wrote it. */
-    if (!b.ownerUserId) {
-      const lane = laneOf(b.source ?? 'phone');
-      b.ownerUserId = lane.key === 'field' ? ctx.user.id : ((await pickOwner(cid, lane.key, ctx.user.id).catch(() => null)) ?? ctx.user.id);
+    let ref: LeadRef | null = null;
+    try {
+      const got = await leadIntake(cid, b, ctx.user.id);
+      ref = got.ref;
+      b.ownerUserId = got.ownerId;
+    } catch (e) {
+      const x = e as Error & { code?: number; field?: string };
+      return reply.code(typeof x.code === 'number' ? x.code : 500).send({ error: x.message, field: x.field });
     }
     const owner1 = b.ownerUserId ?? ctx.user.id;
     if (b.split) {
@@ -710,9 +695,10 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     const id = Number((req.params as { id: string }).id);
     const cid = ctx.company!.id;
     const lead = await tqOne<RowDataPacket>(cid,
-      `SELECT lead_number, deleted_at FROM leads WHERE id = ?`, [id]);
+      `SELECT lead_number, deleted_at, moved_to_company_id FROM leads WHERE id = ?`, [id]);
     if (!lead) return reply.code(404).send({ error: 'No such lead' });
     if (!lead.deleted_at) return reply.code(400).send({ error: 'That lead is not deleted.' });
+    if (lead.moved_to_company_id) return reply.code(409).send({ error: 'That lead was moved to another location. Move it back from there.' });
 
     await texec(cid,
       `UPDATE leads SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = ?`,
@@ -1220,6 +1206,9 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
            ro_link_kind = 'converted', ro_linked_at = NOW(), ro_linked_by = ?,
            first_reply_at = COALESCE(first_reply_at, NOW())
          WHERE id = ?`, [r.insertId, ctx.user.id, id]);
+
+      /* What was booked for the lead is now booked for the file. */
+      await c.query('UPDATE appointments SET ro_id = ? WHERE lead_id = ? AND ro_id IS NULL', [r.insertId, id]);
 
       await c.query(
         `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,

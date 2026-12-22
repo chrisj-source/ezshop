@@ -1,3 +1,18 @@
+# a0.8.26 — moving records between locations, and leads from the schedule — 22 Dec 2026
+
+- Owners move or copy a file, client or lead to another location in the group, from the board
+  drawer, the client page and the lead panel. The window checks first and lists what goes, what
+  pay is still owed, and who does not work there. One transaction; a failure changes nothing.
+- The old record is locked and marked Moved. The file can be moved back under its own number.
+- Booking an estimate, drop off, appraiser or pick up creates a lead with its source, lane and
+  sales rep, or joins the lead already open for that phone. Older appointments can be given a
+  lead, and a lead converted to a repair order, from the appointment.
+- Fixed: a lead opened by link showed its owner as Unassigned. White text boxes on the booking form.
+- Tested: transfers 64 checks, schedule 32, whole-shop copy 45, and the earlier suites. Schema
+  audit clean. Not tested: Google calendar events on a move.
+
+Migrations: tenant 057, master 016.
+
 # a0.8.25 — vehicle return — 21 Dec 2026
 
 - **Return the vehicle to the customer**: a button at the top of the file, for the

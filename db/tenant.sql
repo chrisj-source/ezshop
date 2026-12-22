@@ -202,6 +202,7 @@ CREATE TABLE repair_orders (
   commission_payable TINYINT(1)   NOT NULL DEFAULT 1 COMMENT 'marked on the sales pay side, per file',
   shop_fee_on       TINYINT(1)    NOT NULL DEFAULT 1 COMMENT 'the shop fee comes off this job',
   shop_fee_pct      DECIMAL(6,3)  NULL COMMENT 'the percentage it closed at, NULL follows the shop',
+  moved_to_company_id BIGINT UNSIGNED NULL COMMENT 'the location this file was moved to; the record here is locked',
   picked_up_at      DATETIME      NULL COMMENT 'Date picked up — stamped at Picked Up (tenant 047)',
   sales_pct         DECIMAL(5,2)  NULL COMMENT 'salesperson 1 share; NULL = no split',
   sales2_user_id    BIGINT UNSIGNED NULL,
@@ -527,6 +528,7 @@ CREATE TABLE leads (
   deleted_at      DATETIME      NULL COMMENT 'soft delete, like a void',
   deleted_by      BIGINT UNSIGNED NULL,
   delete_reason   VARCHAR(64)   NULL,
+  moved_to_company_id BIGINT UNSIGNED NULL COMMENT 'the location this lead was moved to',
   UNIQUE KEY uq_lead_number (lead_number),
   -- A file answers to one lead, whether it was converted or linked by hand.
   UNIQUE KEY uq_lead_ro (ro_id),
@@ -1175,6 +1177,7 @@ CREATE TABLE ro_flag_entries (
   flag_at       DATETIME      NOT NULL COMMENT 'the date the person gave',
   counts_at     DATETIME      NOT NULL COMMENT 'what payroll windows on',
   source        VARCHAR(16)   NOT NULL DEFAULT 'flag' COMMENT 'flag, close, backfill, backfill_paid',
+  paid_elsewhere TINYINT(1)   NOT NULL DEFAULT 0 COMMENT 'paid by another location before the file came here; payroll here never pays it',
   backfill_key  VARCHAR(80)   NULL,
   entered_by    BIGINT UNSIGNED NULL,
   entered_by_name VARCHAR(120) NULL,

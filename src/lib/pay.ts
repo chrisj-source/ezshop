@@ -420,6 +420,9 @@ interface LedgerRow extends RowDataPacket {
  * in — never a silent restatement of money already handed over.
  */
 export async function reconcile(companyId: number, roId: number, why: string): Promise<void> {
+  /* A file moved to another location is settled there. The record left here is
+     voided, and working it out again would take back what was already paid. */
+  if (await tqOne<RowDataPacket>(companyId, 'SELECT id FROM repair_orders WHERE id = ? AND moved_to_company_id IS NOT NULL', [roId])) return;
   const endDay = await payPeriodEnd(companyId);
   const { userId, lines } = await targetLines(companyId, roId);
   if (!userId) return;

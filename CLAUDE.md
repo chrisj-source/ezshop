@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.25**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.26**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -238,6 +238,35 @@ records are only read; the target keeps its own setup and gains the records.
   changed at the source. Do not make it sync.
 - Both shops hold the same history afterwards, so a report that adds locations
   together must leave one of them out.
+
+## Moving records between locations
+
+Built 22 Dec 2026, a0.8.26 (`lib/transfer.ts`, `routes/transfer.ts`, `web/transfer.js`, tenant 057,
+master 016). An owner of both locations moves or copies a file, a client or a lead.
+
+- **It is `copyRecords` in `lib/shop-import.ts` with a `Selection`**, the same code as the
+  whole-shop copy. A new tenant table that hangs off no parent also needs a line in `picks()`,
+  or a move leaves it behind.
+- **A move leaves a voided record with `moved_to_company_id` set.** Nothing on it changes there:
+  the hook in `routes/transfer.ts` refuses every write. Test that column, not the void reason.
+- **`reconcile` returns at once on a moved file.** Without that it takes back commission the
+  first shop already paid.
+- **Pay already paid stays with the shop that paid it.** Unpaid sales pay and flags go to the new
+  shop. `ro_flag_entries.paid_elsewhere` marks a flag the new shop must never pay.
+- **A copy leaves unpaid pay owed at both.** Chris chose that; the window says so.
+- **Nobody blocks a move by not working there.** Their name, work and pay go; access does not.
+- **Nothing is sent to the customer.**
+
+## Leads from the schedule
+
+Built 22 Dec 2026, a0.8.26. Booking an estimate, drop off, appraiser or pick up for somebody with
+no file and no lead creates a lead at Appointment set (`RAISES_LEAD` in `routes/scheduler.ts`).
+A return or a sublet does not: that car is already here.
+
+- **The lead form and the schedule share `leadIntake`** in `lib/leadops.ts` for the lane, the rep
+  and the referrer. Do not give either its own rules.
+- **A phone number with exactly one open lead joins it** instead of making a second one.
+- **Converting a lead puts its appointments on the new file.**
 
 ## Added statuses
 

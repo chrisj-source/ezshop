@@ -152,14 +152,14 @@ export async function syncFlagLedger(
      before anything is written, so a refusal leaves nothing half-done. */
   const redate: number[] = [];
   for (const m of moves) {
-    const last = await tqOne<RowDataPacket & { id: number; flag_day: string; counts_at: string }>(companyId, `
+    const last = await tqOne<RowDataPacket & { id: number; flag_day: string; counts_at: string; paid_elsewhere: number }>(companyId, `
       SELECT id, DATE_FORMAT(flag_at, '%Y-%m-%d') AS flag_day,
-             DATE_FORMAT(counts_at, '%Y-%m-%d %H:%i:%s') AS counts_at
+             DATE_FORMAT(counts_at, '%Y-%m-%d %H:%i:%s') AS counts_at, paid_elsewhere
         FROM ro_flag_entries WHERE ro_id = ? AND position_key = ? AND user_id = ?
        ORDER BY id DESC LIMIT 1`, [roId, m.trade, m.userId]);
     if (!last || last.flag_day === opts.at.slice(0, 10)) continue;
     const from = periodEndForMoment(String(last.counts_at), closeDay, cutoff);
-    if (paid.has(from)) throw new PaidWeekError(from);
+    if (Number(last.paid_elsewhere) || paid.has(from)) throw new PaidWeekError(from);
     redate.push(last.id);
     changed.add(m.trade);
   }

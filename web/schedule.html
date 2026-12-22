@@ -147,6 +147,8 @@
     #offBtn, #limitsBtn, #bookBtn { order:2; flex:1 1 0; }
     .summaryrow { padding:0 14px 10px; }
   }
+  .matchrow { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:6px 0;
+    font:400 12px var(--font); border-bottom:1px solid var(--line); }
 </style>
 </head>
 <body>
@@ -212,7 +214,7 @@
      the name away — and picking it first threw it away when you changed your
      mind. The values are held here and put back after each redraw. */
   var BOOK_DRAFT = {};
-  var DRAFT_FIELDS = ['bName', 'bPhone', 'bVehicle', 'bTime', 'bWho', 'bNote'];
+  var DRAFT_FIELDS = ['bName', 'bPhone', 'bVehicle', 'bTime', 'bWho', 'bNote', 'bSrc', 'bRep', 'bRef', 'bRKind', 'bRName', 'bRPhone'];
 
   function stashDraft() {
     DRAFT_FIELDS.forEach(function (id) {
@@ -438,7 +440,7 @@
             '<div class="aprow"><div class="apro" style="color:' +
             (a.ro_number ? 'var(--muted)' : 'var(--dim)') + ';border:1px ' +
             (a.ro_number ? 'solid' : 'dashed') + ' var(--line)">' +
-            (a.ro_number ? 'RO ' + esc(a.ro_number) : 'No RO yet') + '</div>' +
+            (a.ro_number ? 'RO ' + esc(a.ro_number) : a.lead_number ? 'Lead ' + esc(a.lead_number) : 'No RO yet') + '</div>' +
             '<div class="aprem">' + (a.remind_1d || a.remind_12h ? 'texts on' : 'no texts') + '</div>' +
             '</div></div>';
         }).join('') +
@@ -485,6 +487,7 @@
     PICKED = day || iso(new Date());
     BOOK_KIND = null;
     BOOK_DRAFT = {};
+    BOOK_LINK = null; BOOK_NEW = false; MATCH = null; MATCH_KEY = '';
     CAL_MONTH = new Date(PICKED + 'T12:00');
     CAL_MONTH.setDate(1);
 
@@ -495,6 +498,97 @@
       OPENINGS = o;
       renderBooking();
     }).catch(function () { OPENINGS = { days: [] }; renderBooking(); });
+  }
+
+  /* How they came in: the lane the lead goes to in the pipeline. */
+  var SOURCES = [['phone', 'Phone'], ['walk-in', 'Walk-in'], ['website', 'Internet'], ['referral', 'Referral'], ['sales app', 'Field sales']];
+  var REF_KINDS = [['agent', 'Insurance agent'], ['adjuster', 'Adjuster / carrier'], ['dealer', 'Dealer'], ['past_customer', 'Past customer']];
+  var REFERRERS = null;
+  /* The lead or file this booking is for, when one was picked. */
+  var BOOK_LINK = null, BOOK_NEW = false, MATCH = null, MATCH_KEY = '';
+
+  function raises(kind) { return (META.raisesLead || []).indexOf(kind) >= 0; }
+
+  /* Source, sales rep and referrer. The same fields on the booking sheet and on
+     an appointment that has no lead yet. */
+  function leadFields(refresh) {
+    var src = BOOK_DRAFT.bSrc || 'phone';
+    var h = '<div class="grid2"><div><label class="fl" for="bSrc">How did they come in</label><select id="bSrc" style="width:100%">' +
+      SOURCES.filter(function (x) { return x[0] !== 'referral' || META.canLead; }).map(function (x) {
+        return '<option value="' + x[0] + '"' + (x[0] === src ? ' selected' : '') + '>' + x[1] + '</option>';
+      }).join('') + '</select></div>' +
+      '<div><label class="fl" for="bRep">Sales rep</label><select id="bRep" style="width:100%">' +
+      '<option value="">' + (src === 'sales app' ? 'Me' : 'Automatic') + '</option>' + STAFF.map(function (st) {
+        return '<option value="' + st.user_id + '">' + esc(st.display_name) + '</option>';
+      }).join('') + '</select></div>';
+    if (src === 'referral') {
+      h += '<div><label class="fl" for="bRef">Referred by</label><select id="bRef" style="width:100%"><option value="">Pick one…</option>' +
+        (REFERRERS || []).map(function (r) {
+          return '<option value="' + r.id + '">' + esc(r.name + (r.company ? ' · ' + r.company : '')) + '</option>';
+        }).join('') + '<option value="new">New referrer…</option></select></div>';
+      if (BOOK_DRAFT.bRef === 'new') h += '<div><label class="fl" for="bRKind">Type</label><select id="bRKind" style="width:100%">' +
+        REF_KINDS.map(function (k) { return '<option value="' + k[0] + '">' + k[1] + '</option>'; }).join('') + '</select></div>' +
+        '<div><label class="fl" for="bRName">Referrer name</label><input type="text" id="bRName" style="width:100%"></div>' +
+        '<div><label class="fl" for="bRPhone">Referrer phone</label><input id="bRPhone" type="tel" style="width:100%"></div>';
+    }
+    if (src === 'referral' && !REFERRERS) api('/api/referrers').then(function (d) { REFERRERS = d.referrers || []; if ($('bSrc')) refresh(); })
+      .catch(function () { REFERRERS = []; });
+    return h + '</div>';
+  }
+  function wireLeadFields(refresh) {
+    ['bSrc', 'bRef'].forEach(function (k) { if ($(k)) $(k).addEventListener('change', refresh); });
+  }
+  function leadBody() {
+    if (!$('bSrc')) return {};
+    var out = { source: $('bSrc').value, ownerUserId: $('bRep').value ? Number($('bRep').value) : undefined };
+    if (out.source === 'referral') {
+      out.referral = $('bRef').value === 'new'
+        ? { newReferrer: { kind: $('bRKind').value, name: $('bRName').value.trim(), phone: $('bRPhone').value.trim() || undefined } }
+        : { referrerId: Number($('bRef').value) || undefined };
+    }
+    return out;
+  }
+
+  /* Somebody already being worked, or already in the shop, is offered before a
+     second lead is made for them. */
+  function lookUp() {
+    if (!$('bName') || BOOK_LINK || BOOK_NEW) return;
+    var phone = $('bPhone').value.replace(/\D/g, ''), name = $('bName').value.trim();
+    var key = phone.length >= 10 ? 'phone=' + phone : name.length >= 3 ? 'name=' + encodeURIComponent(name) : '';
+    if (!key || key === MATCH_KEY) return;
+    MATCH_KEY = key;
+    api('/api/schedule/match?' + key).then(function (d) {
+      if (key !== MATCH_KEY) return;
+      MATCH = d; drawMatch();
+    }).catch(function () {});
+  }
+  function drawMatch() {
+    var box = $('bMatch'); if (!box) return;
+    var h = '';
+    if (BOOK_LINK) h = '<div class="matchrow"><span>Booking this for ' + esc(BOOK_LINK.text) + '</span><button class="btn btn-ghost" id="bUnlink">Change</button></div>';
+    else if (!BOOK_NEW && MATCH && (MATCH.leads.length || MATCH.files.length)) {
+      h = '<div class="sub" style="margin-bottom:6px">Already in the system. Is it one of these?</div>' +
+        MATCH.files.map(function (f, i) { return row('RO ' + f.ro_number, f.name, f.vehicle_text, 'f' + i); }).join('') +
+        MATCH.leads.map(function (l, i) { return row('Lead ' + l.lead_number, l.name, l.vehicle_text, 'l' + i); }).join('') +
+        '<button class="btn btn-ghost" id="bIsNew" style="margin-top:6px">None of these</button>';
+    }
+    box.innerHTML = h;
+    if ($('bLead')) $('bLead').hidden = !!BOOK_LINK || !raises(BOOK_KIND);
+    if ($('bUnlink')) $('bUnlink').addEventListener('click', function () { BOOK_LINK = null; drawMatch(); });
+    if ($('bIsNew')) $('bIsNew').addEventListener('click', function () { BOOK_NEW = true; drawMatch(); });
+    Array.prototype.forEach.call(box.querySelectorAll('[data-m]'), function (b) {
+      b.addEventListener('click', function () {
+        var file = b.dataset.m[0] === 'f', r = MATCH[file ? 'files' : 'leads'][Number(b.dataset.m.slice(1))];
+        BOOK_LINK = { file: file, id: r.id, text: (file ? 'RO ' + r.ro_number : 'lead ' + r.lead_number) + ', ' + r.name };
+        $('bName').value = r.name || $('bName').value;
+        if (r.vehicle_text && !$('bVehicle').value) $('bVehicle').value = r.vehicle_text;
+        drawMatch();
+      });
+    });
+    function row(what, name, car, key) {
+      return '<div class="matchrow"><span><b>' + esc(what) + '</b> ' + esc([name, car].filter(Boolean).join(' · ')) + '</span>' +
+        '<button class="btn btn-ghost" data-m="' + key + '">Use this one</button></div>';
+    }
   }
 
   function renderBooking() {
@@ -511,9 +605,9 @@
     h.push('<div class="sec">When</div><div class="bookgrid"><div>' + calendar() + '</div><div>');
 
     h.push('<div class="grid2">' +
-      '<div><label class="fl">Name</label><input id="bName" style="width:100%"></div>' +
+      '<div><label class="fl">Name</label><input type="text" id="bName" style="width:100%"></div>' +
       '<div><label class="fl">Phone</label><input id="bPhone" type="tel" style="width:100%"></div>' +
-      '<div><label class="fl">Vehicle</label><input id="bVehicle" placeholder="2020 Silverado" style="width:100%"></div>' +
+      '<div><label class="fl">Vehicle</label><input type="text" id="bVehicle" placeholder="2020 Silverado" style="width:100%"></div>' +
       '<div><label class="fl">Time</label><input id="bTime" type="time" value="09:00" style="width:100%"></div>' +
       '<div><label class="fl">Who is it for</label><select id="bWho" style="width:100%">' +
       '<option value="">Nobody in particular</option>' +
@@ -522,7 +616,10 @@
       }).join('') + '</select></div>' +
       '</div>' +
       '<div style="margin-top:12px"><label class="fl">Note</label>' +
-      '<textarea id="bNote" placeholder="Hail damage, wants an estimate"></textarea></div>');
+      '<textarea id="bNote" placeholder="Hail damage, wants an estimate"></textarea></div>' +
+      '<div id="bMatch" style="margin-top:12px"></div>' +
+      '<div id="bLead" style="margin-top:12px"' + (raises(BOOK_KIND) && !BOOK_LINK ? '' : ' hidden') + '>' +
+      leadFields(function () { renderBooking(); }) + '</div>');
 
     h.push('<div class="capline" id="capLine"></div>');
     h.push('</div></div>');
@@ -531,12 +628,15 @@
       '<button class="btn btn-solid" id="bSave" disabled>Pick a type and a day</button></div>' +
       '<div class="msg" id="bMsg"></div>');
 
-    h.push('<div class="sub" style="margin-top:14px">An estimate appointment, or a drop for a car ' +
-      'that is not already on the board, raises a lead automatically.</div>');
+    h.push('<div class="sub" style="margin-top:14px">Booking a drop off, pick up, estimate or appraiser for ' +
+      'somebody new creates a lead in the sales pipeline at Appointment set. Returns and sublets do not.</div>');
 
     $('dBody').innerHTML = h.join('');
     wireBooking();
     restoreDraft();
+    wireLeadFields(renderBooking);
+    drawMatch();
+    ['bPhone', 'bName'].forEach(function (k) { $(k).addEventListener('change', lookUp); });
   }
 
   function calendar() {
@@ -675,7 +775,10 @@
 
     api('/api/schedule', {
       method: 'POST',
-      body: JSON.stringify({
+      body: JSON.stringify(Object.assign(BOOK_LINK ? {} : leadBody(), {
+        roId: BOOK_LINK && BOOK_LINK.file ? BOOK_LINK.id : undefined,
+        leadId: BOOK_LINK && !BOOK_LINK.file ? BOOK_LINK.id : undefined,
+        newLead: BOOK_NEW || undefined,
         kind: BOOK_KIND,
         startsAt: PICKED + 'T' + ($('bTime').value || '09:00'),
         customerName: name,
@@ -684,13 +787,13 @@
         note: $('bNote').value.trim() || undefined,
         assignedUserId: $('bWho') && $('bWho').value ? Number($('bWho').value) : undefined,
         override: override
-      })
+      }))
     }).then(function (r) {
       closeDrawer();
       return load().then(function () {
         var s = $('weekSummary');
         var was = s.textContent;
-        s.textContent = r.leadId ? 'Booked, and a lead was raised.' : 'Booked.';
+        s.textContent = r.leadCreated ? 'Booked, and a lead was created.' : r.leadId ? 'Booked on the lead they already have.' : 'Booked.';
         s.style.color = 'var(--done)';
         setTimeout(function () { s.textContent = was; s.style.color = ''; }, 3500);
       });
@@ -715,6 +818,7 @@
   function openAppt(id) {
     var a = DATA.appointments.filter(function (x) { return x.id === id; })[0];
     if (!a) return;
+    BOOK_DRAFT = {};
 
     show(a.customer_name, kindLabel(a.kind) + ' · ' +
       wall(a.starts_at).toLocaleDateString('en-US',
@@ -727,7 +831,7 @@
 
     [['Phone', a.phone], ['Vehicle', a.vehicle_text || a.ro_vehicle],
      ['For', who ? who.display_name : null], ['Booked over', a.override_note],
-     ['Repair order', a.ro_number], ['Lead', a.lead_number],
+     ['Repair order', a.ro_number], ['Lead', a.lead_number], ['Sales rep', a.lead_owner],
      ['Status', a.status_label], ['Reminders', a.remind_1d || a.remind_12h ? 'on' : 'off'],
      ['Note', a.note]].forEach(function (p) {
       h.push('<div><div class="f-l">' + esc(p[0]) + '</div><div class="f-v">' +
@@ -737,10 +841,20 @@
 
     if (a.ro_id) h.push('<div class="row" style="margin-top:16px">' +
       '<a class="btn btn-ghost" href="/board.html?ro=' + a.ro_id + '">Open the file</a></div>');
-    if (a.lead_id) h.push('<div class="row" style="margin-top:9px">' +
-      '<a class="btn btn-ghost" href="/leads.html">Go to leads</a></div>');
+    if (a.lead_id && !a.lead_deleted_at && META.canLead) h.push('<div class="row" style="margin-top:9px">' +
+      '<a class="btn btn-ghost" href="/crm.html?lead=' + a.lead_id + '">Open the lead</a></div>');
 
     if (DATA.canBook === false) { $('dBody').innerHTML = h.join(''); return; }
+
+    var canMake = !a.lead_id && !a.ro_id && raises(a.kind);
+    var canOpen = a.lead_id && !a.lead_deleted_at && !a.ro_id && !a.lead_ro_id && META.canConvert;
+    if (canMake) h.push('<div class="sec">Create a lead</div><div id="mkLead">' + mkLead() + '</div>');
+    if (canOpen) h.push('<div class="sec">Convert to a repair order</div>' +
+      '<div class="grid2"><div><label class="fl" for="cVin">VIN</label><input type="text" id="cVin" maxlength="17" style="width:100%;text-transform:uppercase"></div>' +
+      '<div><label class="fl" for="cRo">RO number</label><input type="text" id="cRo" style="width:100%"></div></div>' +
+      '<div class="row" style="margin-top:12px"><button class="btn btn-solid" id="cGo">Convert to RO</button>' +
+      '<span class="sub" style="flex:1;min-width:150px">The RO number is the last six of the VIN. The file opens at Vehicle Arrived.</span></div>' +
+      '<div class="msg" id="cMsg"></div>');
 
     h.push('<div class="sec">Move it</div><div class="row">' +
       '<input type="date" id="mDate" value="' + iso(wall(a.starts_at)) + '">' +
@@ -754,6 +868,38 @@
     $('dBody').innerHTML = h.join('');
 
     $('mSave').addEventListener('click', function () { move(id, false); });
+    if (canMake) wireMk();
+    if (canOpen) {
+      $('cVin').addEventListener('input', function () {
+        var v = this.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+        this.value = v;
+        if (v.length >= 6) $('cRo').value = v.slice(-6);
+      });
+      $('cGo').addEventListener('click', function () {
+        var ro = $('cRo').value.trim(), btn = this;
+        if (!ro) { $('cMsg').textContent = 'An RO number is required.'; $('cMsg').className = 'msg err'; return; }
+        btn.disabled = true;
+        api('/api/leads/' + a.lead_id + '/convert', { method: 'POST', body: JSON.stringify({ roNumber: ro, vin: $('cVin').value.trim() || undefined }) })
+          .then(function (r) { location.href = '/board.html?ro=' + r.roId; })
+          .catch(function (e) { btn.disabled = false; $('cMsg').textContent = e.message; $('cMsg').className = 'msg err'; });
+      });
+    }
+    function mkLead() {
+      return leadFields(redoMk) + '<div class="row" style="margin-top:12px"><button class="btn btn-solid" id="mkGo">Create the lead</button></div><div class="msg" id="mkMsg"></div>';
+    }
+    function redoMk() {
+      if (!$('mkLead')) return;
+      stashDraft(); $('mkLead').innerHTML = mkLead(); restoreDraft(); wireMk();
+    }
+    function wireMk() {
+      wireLeadFields(redoMk);
+      $('mkGo').addEventListener('click', function () {
+        var btn = this; btn.disabled = true;
+        api('/api/schedule/' + id + '/lead', { method: 'POST', body: JSON.stringify(leadBody()) })
+          .then(function () { return load(); }).then(function () { openAppt(id); })
+          .catch(function (e) { btn.disabled = false; $('mkMsg').textContent = e.message; $('mkMsg').className = 'msg err'; });
+      });
+    }
 
     $('cancelAppt').addEventListener('click', function () {
       if (!confirm('Cancel this appointment?')) return;
@@ -794,7 +940,7 @@
             esc(st.display_name) + '</option>';
         }).join('') + '</select></div>' +
         '<div><label class="fl">Reason</label>' +
-        '<input id="oReason" placeholder="Vacation, appointment, training" style="width:100%" value="' +
+        '<input type="text" id="oReason" placeholder="Vacation, appointment, training" style="width:100%" value="' +
         esc(e ? e.reason || '' : '') + '"></div>' +
         '<div><label class="fl">First day</label>' +
         '<input type="date" id="oFrom" value="' + (e ? dayKey(e.starts_on) : iso(new Date())) + '" style="width:100%"></div>' +

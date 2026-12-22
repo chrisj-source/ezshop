@@ -33,6 +33,7 @@ import { registerPay } from './routes/pay';
 import { registerTotalLoss } from './routes/totalloss';
 import { registerCloseout } from './routes/closeout';
 import { registerReturns } from './routes/returns';
+import { registerTransfer } from './routes/transfer';
 import { registerAudit } from './routes/audit';
 import { registerPayroll } from './routes/payroll';
 import { registerCalendar } from './routes/gcal';
@@ -107,6 +108,7 @@ async function main(): Promise<void> {
   await registerTotalLoss(app);
   await registerCloseout(app);
   await registerReturns(app);
+  await registerTransfer(app);
   await registerAudit(app);
   await registerPayroll(app);
   await registerCalendar(app);

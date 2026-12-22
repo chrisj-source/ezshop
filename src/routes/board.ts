@@ -53,7 +53,7 @@ export async function registerBoard(app: FastifyInstance): Promise<void> {
     }
 
     const files = await tq<RowDataPacket[]>(ctx.company!.id, `
-      SELECT r.id, r.ro_number, r.opened_at, r.close_date, r.closed_at, r.voided_at,
+      SELECT r.id, r.ro_number, r.opened_at, r.close_date, r.closed_at, r.voided_at, r.moved_to_company_id,
              v.vin, v.plate, v.color,
              TRIM(CONCAT_WS(' ', v.year, v.make, v.model)) AS vehicle,
              s.label AS status_label

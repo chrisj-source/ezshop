@@ -76,6 +76,7 @@
 </aside>
 
 <script src="/shell.js?v=10"></script>
+<script src="/transfer.js?v=1"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc;
@@ -376,6 +377,8 @@
       }
     }
 
+    if (!isI) h.push('<div id="tfClient" style="margin-top:14px"></div>');
+
     h.push('<div class="sec">Volume</div><div class="grid2">' +
       '<div><div class="f-l">Open files</div><div class="f-v">' + c.open_files + '</div></div>' +
       '<div><div class="f-l">Files this year</div><div class="f-v">' + c.ytd_files + '</div></div>' +
@@ -436,6 +439,7 @@
   }
 
   function wireClient(c) {
+    Transfer.button($('tfClient'), { clientId: c.id }, function (mode) { if (mode === 'move') closeClient(); load(); });
     var drp = $('eDrp');
     if (drp) drp.addEventListener('click', function () {
       var on = drp.dataset.on !== '1';

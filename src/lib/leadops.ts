@@ -4,6 +4,7 @@ import { tq, tqOne, texec } from '../db/tenant';
 import { capsAt } from '../middleware/context';
 import { notify } from '../notify';
 import { LANES, laneOf, PARKED } from './pipeline';
+import { createReferrer, NewReferrer, referrerById } from './referrals';
 
 /**
  * Who owns a new lead, and the escalation ladder.
@@ -114,6 +115,41 @@ export async function routeUnowned(cid: number): Promise<number> {
     n++;
   }
   return n;
+}
+
+/** What a new lead needs besides the customer: where it came from, who gets it, who sent it. */
+export interface LeadIntake {
+  source?: string; ownerUserId?: number | null;
+  referral?: { referrerId?: number; newReferrer?: NewReferrer; noFee?: boolean; feeCents?: number | null; payee?: string | null };
+}
+export interface LeadRef { id: number; noFee: boolean; fee: number | null; payee: string | null }
+
+/**
+ * Settle a new lead's referrer and owner. One set of rules for the lead form and
+ * the schedule. A referral must have a referrer: picked, made from a client, or
+ * made here. The owner is whoever was picked, or the lane's routing; field sales
+ * is the rep who wrote it. Throws an error carrying `code` and `field`.
+ */
+export async function leadIntake(cid: number, b: LeadIntake, writerId: number): Promise<{ ownerId: number; ref: LeadRef | null }> {
+  let ref: LeadRef | null = null;
+  if (String(b.source ?? '').toLowerCase() === 'referral') {
+    const r = b.referral ?? {};
+    let rid = r.referrerId ? Number(r.referrerId) : 0;
+    if (!rid && r.newReferrer) {
+      try { rid = (await createReferrer(cid, r.newReferrer, writerId)).id; }
+      catch (e) { throw Object.assign(e as Error, { field: 'referrer' }); }
+    }
+    const f = rid ? await referrerById(cid, rid) : null;
+    if (!f) throw Object.assign(new Error('A referral needs a referrer. Pick one or add them.'), { code: 400, field: 'referrer' });
+    const fee = r.noFee ? null : (r.feeCents !== undefined && r.feeCents !== null ? Math.max(0, Math.round(Number(r.feeCents))) : (f.default_fee_cents ?? null));
+    ref = { id: rid, noFee: !!r.noFee, fee: fee === null ? null : Number(fee), payee: r.payee ? String(r.payee).trim() : null };
+  }
+  let ownerId = b.ownerUserId ? Number(b.ownerUserId) : 0;
+  if (!ownerId) {
+    const lane = laneOf(b.source ?? 'phone');
+    ownerId = lane.key === 'field' ? writerId : ((await pickOwner(cid, lane.key, writerId).catch(() => null)) ?? writerId);
+  }
+  return { ownerId, ref };
 }
 
 /** A touch: resets the clock and the ladder. */

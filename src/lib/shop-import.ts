@@ -70,7 +70,7 @@ function plans(from: string, to: string, src: number, dst: number): Plan[] {
 
     /* ---- files and everything on them */
     { table: 'repair_orders', id: true,
-      refs: { client_id: 'clients', vehicle_id: 'vehicles', insurer_client_id: 'clients', web_request_id: 'funnel_requests' },
+      refs: { client_id: 'clients', vehicle_id: 'vehicles', insurer_client_id: 'clients', web_request_id: 'funnel_requests' }, plain: ['moved_to_company_id'],
       set: { ro_number: 'COALESCE(m.new_number, s.ro_number)' } },
     roChild('ro_end_fees'),
     roChild('ro_voids', { id: true }),
@@ -91,7 +91,7 @@ function plans(from: string, to: string, src: number, dst: number): Plan[] {
 
     /* ---- leads */
     { table: 'leads', id: true,
-      refs: { ro_id: 'repair_orders', referrer_id: 'referrers', contract_doc_id: 'lead_documents', appointment_id: 'appointments' },
+      refs: { ro_id: 'repair_orders', referrer_id: 'referrers', contract_doc_id: 'lead_documents', appointment_id: 'appointments' }, plain: ['moved_to_company_id'],
       set: { lead_number: 'COALESCE(m.new_number, s.lead_number)' } },
     { table: 'lead_events', id: true, refs: { lead_id: 'leads' }, parent: 'lead_id' },
     { table: 'lead_documents', id: true, refs: { lead_id: 'leads' }, parent: 'lead_id', set: { storage_key: key('storage_key'), thumb_key: key('thumb_key') } },
@@ -148,9 +148,9 @@ const LEFT = ['shop_settings', 'shop_hours', 'shop_closures', 'shop_holiday_pref
   'funnel_domains', 'funnel_hours', 'funnel_blocks', 'funnel_fields', 'funnel_emails', 'funnel_consent', 'document_pages',
   'retention_runs', 'shop_import_map'];
 
-interface Shop { id: number; name: string; status: string; db: string; host: string; version: number }
+export interface Shop { id: number; name: string; status: string; db: string; host: string; version: number }
 
-async function shop(id: number): Promise<Shop> {
+export async function shop(id: number): Promise<Shop> {
   const r = await mqOne<RowDataPacket>(`SELECT c.id, c.name, c.status, d.db_name, d.db_host, d.db_port, d.schema_version
     FROM companies c JOIN company_databases d ON d.company_id = c.id WHERE c.id = ?`, [id]);
   if (!r) throw new Error('No such shop.');
@@ -159,12 +159,12 @@ async function shop(id: number): Promise<Shop> {
     host: `${r.db_host}:${r.db_port}`, version: Number(r.schema_version) };
 }
 
-async function rows(c: Connection, sql: string, params: unknown[] = []): Promise<RowDataPacket[]> {
+export async function rows(c: Connection, sql: string, params: unknown[] = []): Promise<RowDataPacket[]> {
   const [r] = await c.query<RowDataPacket[]>(sql, params as never);
   return r;
 }
 const bare = (db: string) => db.replace(/`/g, '');
-const money = (cents: unknown) => (Number(cents ?? 0) < 0 ? '-$' : '$') +
+export const money = (cents: unknown) => (Number(cents ?? 0) < 0 ? '-$' : '$') +
   (Math.abs(Number(cents ?? 0)) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 /** "RO 1, 2, 3 and 4 more" */
 const some = (list: RowDataPacket[], n = 12) => 'RO ' + list.slice(0, n).map(r => r.ro_number).join(', ') + (list.length > n ? ` and ${list.length - n} more` : '');
@@ -184,7 +184,7 @@ async function columns(c: Connection, a: Shop, b: Shop, table: string): Promise<
  * or a link to another record, must be added to the plan above: without this
  * it would be left behind, or point at the wrong file, and nobody would know.
  */
-async function unknowns(c: Connection, a: Shop, b: Shop): Promise<string[]> {
+export async function unknowns(c: Connection, a: Shop, b: Shop): Promise<string[]> {
   const list = plans(a.db, b.db, a.id, b.id), out: string[] = [];
   const known = new Set([...list.map(p => p.table), ...SPECIAL, ...LEFT]);
   const cols = await rows(c, `SELECT x.TABLE_NAME AS t, x.COLUMN_NAME AS c, x.COLUMN_TYPE AS y, z.COLUMN_NAME IS NOT NULL AS there
@@ -289,7 +289,7 @@ export async function checkImport(fromId: number, toId: number): Promise<ImportC
       'Pay that is still owed will show as owed at both shops, so pay it at one shop only.');
     if (Number(f.open)) out.notes.push(`Open files will be open at both shops. Work them at ${b.name} only. A status change can text the customer, so changing it at both can text them twice.`);
 
-    const before = await mqOne<RowDataPacket>("SELECT finished_at FROM shop_imports WHERE source_company_id = ? AND target_company_id = ? AND state = 'done' ORDER BY id DESC LIMIT 1", [a.id, b.id]);
+    const before = await mqOne<RowDataPacket>("SELECT finished_at FROM shop_imports WHERE source_company_id = ? AND target_company_id = ? AND state = 'done' AND kind = 'shop' ORDER BY id DESC LIMIT 1", [a.id, b.id]);
     if (before) {
       const ch = await rows(c, `SELECT s.ro_number FROM ${a.db}.repair_orders s
         JOIN ${b.db}.shop_import_map z ON z.source_company_id = ? AND z.table_name = 'repair_orders' AND z.old_id = s.id
@@ -340,11 +340,13 @@ function movedKey(key: string, src: number, dst: number): string {
   return key.startsWith(`${src}/`) ? `${dst}/${key.slice(String(src).length + 1)}` : `${dst}/from-${src}/${key}`;
 }
 
-async function bringFiles(c: Connection, a: Shop, b: Shop): Promise<{ files: number; missing: number }> {
+export async function bringFiles(c: Connection, a: Shop, b: Shop, sel?: Selection): Promise<{ files: number; missing: number }> {
+  const only = (col: string, ids?: number[]) => ids ? `WHERE ${col} IN (${inList(ids)})` : '';
+  const ro = only('ro_id', sel?.ros), lead = only('lead_id', sel?.leads);
   const keys = (await rows(c, `
-    SELECT storage_key AS k FROM ${a.db}.documents UNION SELECT thumb_key FROM ${a.db}.documents
-    UNION SELECT storage_key FROM ${a.db}.lead_documents UNION SELECT thumb_key FROM ${a.db}.lead_documents
-    UNION SELECT storage_key FROM ${a.db}.ems_imports`)).map(r => String(r.k ?? '')).filter(Boolean);
+    SELECT storage_key AS k FROM ${a.db}.documents ${ro} UNION SELECT thumb_key FROM ${a.db}.documents ${ro}
+    UNION SELECT storage_key FROM ${a.db}.lead_documents ${lead} UNION SELECT thumb_key FROM ${a.db}.lead_documents ${lead}
+    UNION SELECT storage_key FROM ${a.db}.ems_imports ${only('matched_ro_id', sel?.ros)}`)).map(r => String(r.k ?? '')).filter(Boolean);
   let missing = 0, next = 0;
   await Promise.all(Array.from({ length: 8 }, async () => {
     while (next < keys.length) {
@@ -355,9 +357,45 @@ async function bringFiles(c: Connection, a: Shop, b: Shop): Promise<{ files: num
   return { files: keys.length - missing, missing };
 }
 
+/** Some of a shop's records instead of all of them. See lib/transfer.ts. */
+export interface Selection {
+  ros: number[]; leads: number[]; clients: number[];
+  /** Everybody named on them. */
+  users: number[];
+  /** Ten-digit phones and lowercased emails of the customers. */
+  phones: string[]; emails: string[];
+}
+export const inList = (ids: number[]): string => ids.map(Number).join(', ') || '0';
+
+/**
+ * Which rows of each table a selection takes. A table that hangs off a parent
+ * follows it and needs no line here. Any other table missing from this list is
+ * left where it is: payroll runs, time off and the like belong to the shop.
+ */
+function picks(from: string, sel: Selection, c: Connection): Record<string, string> {
+  const ros = inList(sel.ros), leads = inList(sel.leads), clients = inList(sel.clients);
+  const phones = sel.phones.length ? c.escape(sel.phones) : "''";
+  return {
+    clients: `s.id IN (${clients})`,
+    vehicles: `(s.client_id IN (${clients}) AND NOT EXISTS (SELECT 1 FROM ${from}.repair_orders r WHERE r.vehicle_id = s.id AND r.id NOT IN (${ros}))
+      OR s.id IN (SELECT vehicle_id FROM ${from}.repair_orders WHERE id IN (${ros})))`,
+    vendors: `s.id IN (SELECT vendor_id FROM ${from}.parts_lines WHERE ro_id IN (${ros}))`,
+    referrers: `(s.client_id IN (${clients}) OR s.id IN (SELECT referrer_id FROM ${from}.leads WHERE id IN (${leads})))`,
+    repair_orders: `s.id IN (${ros})`,
+    leads: `s.id IN (${leads})`,
+    appointments: `(s.ro_id IN (${ros}) OR s.lead_id IN (${leads}))`,
+    funnel_requests: `(s.ro_id IN (${ros}) OR s.lead_id IN (${leads}))`,
+    sms_messages: `(s.ro_id IN (${ros}) OR (s.ro_id IS NULL AND s.destination IN (${phones})))`,
+    consents: `(s.ro_id IN (${ros}) OR s.lead_id IN (${leads}) OR (s.ro_id IS NULL AND s.lead_id IS NULL AND s.channel = 'sms' AND s.destination IN (${phones})))`,
+    ems_imports: `s.matched_ro_id IN (${ros})`,
+    audit_log: `(s.ro_id IN (${ros}) OR (s.entity IN ('ro', 'repair_order') AND s.entity_id IN (${ros})) OR (s.entity = 'lead' AND s.entity_id IN (${leads}))
+      OR (s.entity = 'client' AND s.entity_id IN (${clients})))`
+  };
+}
+
 /* ------------------------------------------------------------------- run */
 
-const LOCK = 'easyshop_shop_import';
+export const LOCK = 'easyshop_shop_import';
 
 /** Start it and come back. The screen asks `importsFor` how it is going. */
 export async function startImport(fromId: number, toId: number, opts: { people: boolean }, actor: { id: number; name: string },
@@ -381,12 +419,23 @@ export async function startImport(fromId: number, toId: number, opts: { people: 
   return { id, done };
 }
 
-async function run(c: Connection, id: number, a: Shop, b: Shop, opts: { people: boolean }, actor: { id: number; name: string }): Promise<void> {
-  const step = (s: string) => mexec('UPDATE shop_imports SET step = ? WHERE id = ?', [s, id]);
-  await bringFiles(c, a, b);
-  await step('Copying records');
+/** A record that first came from the shop it is going back to is that shop's own record. */
+function cameFrom(a: Shop, b: Shop, p: Plan): string {
+  return `COALESCE((SELECT MIN(r.old_id) FROM ${a.db}.shop_import_map r JOIN ${b.db}.${p.table} t ON t.id = r.old_id
+    WHERE r.source_company_id = ${b.id} AND r.table_name = '${p.table}' AND r.new_id = s.id AND r.is_new = 1), (${p.match}))`;
+}
 
-  const list = plans(a.db, b.db, a.id, b.id);
+/**
+ * Write the records at the target, all in one transaction. With `sel`, only
+ * those. `before` and `after` run inside it, so what they do is kept or undone
+ * with the rest.
+ */
+export async function copyRecords(c: Connection, id: number, a: Shop, b: Shop, people: boolean, sel?: Selection,
+  before?: () => Promise<void>, after?: (result: Record<string, unknown>) => Promise<void>): Promise<Record<string, unknown>> {
+  const pick = sel ? picks(a.db, sel, c) : null;
+  /* `1` when everything is wanted; a selection takes nothing it does not name. */
+  const wanted = (p: Plan) => pick ? pick[p.table] ?? (p.parent ? '1' : '0') : '1';
+  const list = plans(a.db, b.db, a.id, b.id).filter(p => wanted(p) !== '0');
   const cols = new Map<string, string[]>();
   for (const t of [...list.map(p => p.table), ...SPECIAL]) cols.set(t, await columns(c, a, b, t));
 
@@ -410,15 +459,16 @@ async function run(c: Connection, id: number, a: Shop, b: Shop, opts: { people: 
   await c.query('SET SESSION foreign_key_checks = 0');
   await c.beginTransaction();
   try {
+    if (before) await before();
     for (const p of list.filter(x => x.id)) {
       await c.query(`INSERT INTO ${map} (source_company_id, table_name, old_id, new_id, import_id, is_new)
         SELECT ${a.id}, '${p.table}', x.id, COALESCE(x.hit, x.id + ${offset.get(p.table)}), ${id}, x.hit IS NULL FROM (
-          SELECT s.id, ${p.match ? `(${p.match})` : 'NULL'} AS hit FROM ${a.db}.${p.table} s
-           WHERE ${notYet(b.db, a.id, p.table)} AND ${bringParent(p)} AND ${p.where ?? '1'}) x`);
+          SELECT s.id, ${p.match ? `(${sel ? cameFrom(a, b, p) : p.match})` : 'NULL'} AS hit FROM ${a.db}.${p.table} s
+           WHERE ${notYet(b.db, a.id, p.table)} AND ${bringParent(p)} AND ${p.where ?? '1'} AND ${wanted(p)}) x`);
     }
     result.renumbered = { files: await numberFiles(c, a, b, id), leads: await numberLeads(c, a, b, id) };
 
-    await setup(c, a, b, cols, opts.people);
+    await setup(c, a, b, cols, people, sel);
 
     for (const p of list) {
       const names = cols.get(p.table)!;
@@ -431,7 +481,7 @@ async function run(c: Connection, id: number, a: Shop, b: Shop, opts: { people: 
       await c.query(`INSERT INTO ${b.db}.${p.table} (${names.map(n => `\`${n}\``).join(', ')})
         SELECT ${read.join(', ')} FROM ${a.db}.${p.table} s ${p.id
           ? `JOIN ${map} m ON m.source_company_id = ${a.id} AND m.table_name = '${p.table}' AND m.old_id = s.id AND m.import_id = ${id} AND m.is_new = 1`
-          : `WHERE ${bringParent(p)} AND ${p.where ?? '1'}`}
+          : `WHERE ${bringParent(p)} AND ${p.where ?? '1'} AND ${wanted(p)}`}
         ${p.onDuplicate ? `ON DUPLICATE KEY UPDATE ${p.onDuplicate.replace(/(\w+) = \1 \+/g, `$1 = ${p.table}.$1 +`)}` : ''}`);
     }
 
@@ -445,6 +495,7 @@ async function run(c: Connection, id: number, a: Shop, b: Shop, opts: { people: 
     await carryNumbers(c, a, b, id);
     result.totals = await compare(c, a, b, id);
     result.customers = (await rows(c, `SELECT COALESCE(SUM(is_new), 0) AS added, COALESCE(SUM(is_new = 0), 0) AS matched FROM ${map} WHERE import_id = ? AND table_name = 'clients'`, [id]))[0];
+    if (after) await after(result);
     await c.commit();
   } catch (e) {
     await c.rollback();
@@ -452,6 +503,23 @@ async function run(c: Connection, id: number, a: Shop, b: Shop, opts: { people: 
   } finally {
     await c.query('SET SESSION foreign_key_checks = 1').catch(() => undefined);
   }
+  return result;
+}
+
+/** Thumbnails the source had not made yet are made here. */
+export async function queueThumbs(c: Connection, b: Shop, id: number): Promise<void> {
+  const waiting = await rows(c, `SELECT t.id FROM ${b.db}.documents t JOIN ${b.db}.shop_import_map m ON m.table_name = 'documents' AND m.new_id = t.id AND m.import_id = ?
+    WHERE t.thumb_state = 'pending' AND t.deleted_at IS NULL`, [id]);
+  for (const d of waiting) if (!await enqueueDerivative({ companyId: b.id, documentId: Number(d.id) })) break;
+}
+
+async function run(c: Connection, id: number, a: Shop, b: Shop, opts: { people: boolean }, actor: { id: number; name: string }): Promise<void> {
+  const step = (s: string) => mexec('UPDATE shop_imports SET step = ? WHERE id = ?', [s, id]);
+  await bringFiles(c, a, b);
+  await step('Copying records');
+
+  const result = await copyRecords(c, id, a, b, opts.people);
+  const map = `${b.db}.shop_import_map`;
 
   /* The records are in. What follows can be repeated, and a failure in it must
      not read as a failed copy. */
@@ -460,9 +528,7 @@ async function run(c: Connection, id: number, a: Shop, b: Shop, opts: { people: 
   try {
     /* Again, for anything uploaded or converted while the first pass ran. */
     result.files = await bringFiles(c, a, b);
-    const waiting = await rows(c, `SELECT t.id FROM ${b.db}.documents t JOIN ${map} m ON m.table_name = 'documents' AND m.new_id = t.id AND m.import_id = ?
-      WHERE t.thumb_state = 'pending' AND t.deleted_at IS NULL`, [id]);
-    for (const d of waiting) if (!await enqueueDerivative({ companyId: b.id, documentId: Number(d.id) })) break;
+    await queueThumbs(c, b, id);
   } catch (e) { after.push(`Some photos did not copy: ${(e as Error).message}`); }
   if (opts.people) {
     try { result.people = await joinPeople(a, b); } catch (e) { after.push(`People were not given access: ${(e as Error).message}`); }
@@ -522,7 +588,10 @@ async function carryNumbers(c: Connection, a: Shop, b: Shop, id: number): Promis
 }
 
 /** Statuses and trades the files need, people's pay setup, and the block list. */
-async function setup(c: Connection, a: Shop, b: Shop, cols: Map<string, string[]>, people: boolean): Promise<void> {
+async function setup(c: Connection, a: Shop, b: Shop, cols: Map<string, string[]>, people: boolean, sel?: Selection): Promise<void> {
+  /* With a selection, only what those files use and the people named on them. */
+  const ros = sel ? inList(sel.ros) : '', users = sel ? inList(sel.users) : '';
+  const mine = sel ? `s.user_id IN (${users})` : '1';
   const copy = async (t: string, where = '1', set: Record<string, string> = {}) => {
     const names = cols.get(t)!;
     await c.query(`INSERT IGNORE INTO ${b.db}.${t} (${names.map(n => `\`${n}\``).join(', ')})
@@ -531,8 +600,8 @@ async function setup(c: Connection, a: Shop, b: Shop, cols: Map<string, string[]
   const lacks = (t: string, on: string) => `NOT EXISTS (SELECT 1 FROM ${b.db}.${t} t WHERE ${on})`;
 
   const slots = (await rows(c, `SELECT x.slot_id FROM ${a.db}.statuses x WHERE ${lacks('statuses', 't.slot_id = x.slot_id')}
-    AND (x.is_custom = 1 OR EXISTS (SELECT 1 FROM ${a.db}.repair_orders r WHERE r.status_slot = x.slot_id OR r.suspended_from = x.slot_id)
-      OR x.slot_id IN (SELECT to_slot FROM ${a.db}.ro_status_history))`)).map(r => c.escape(String(r.slot_id))).join(', ');
+    AND (${sel ? '0' : 'x.is_custom = 1'} OR EXISTS (SELECT 1 FROM ${a.db}.repair_orders r WHERE (r.status_slot = x.slot_id OR r.suspended_from = x.slot_id)${sel ? ` AND r.id IN (${ros})` : ''})
+      OR x.slot_id IN (SELECT to_slot FROM ${a.db}.ro_status_history${sel ? ` WHERE ro_id IN (${ros})` : ''}))`)).map(r => c.escape(String(r.slot_id))).join(', ');
   if (slots) {
     await copy('status_groups', `s.group_id IN (SELECT group_id FROM ${a.db}.statuses WHERE slot_id IN (${slots}))`);
     await copy('lanes', `s.lane_key IN (SELECT lane_key FROM ${a.db}.statuses WHERE slot_id IN (${slots}))`);
@@ -540,34 +609,39 @@ async function setup(c: Connection, a: Shop, b: Shop, cols: Map<string, string[]
     /* Its text comes switched off: this shop decides what it sends. */
     await copy('sms_templates', `s.slot_id IN (${slots})`, { enabled: '0' });
   }
-  await copy('positions');
+  await copy('positions', sel ? `s.position_key IN (SELECT position_key FROM ${a.db}.staff WHERE user_id IN (${users}) UNION SELECT position_key FROM ${a.db}.staff_positions WHERE user_id IN (${users})
+    UNION SELECT position_key FROM ${a.db}.ro_labour WHERE ro_id IN (${ros}) UNION SELECT position_key FROM ${a.db}.ro_assignments WHERE ro_id IN (${ros}))` : '1');
 
   /* Pay setup only where this shop has none for that person. The parts that
      hang off a person go first, while "has none" can still be asked. */
-  await copy('staff_positions', lacks('staff', 't.user_id = s.user_id'));
-  await copy('pay_plan_deductions', lacks('pay_plans', 't.user_id = s.user_id'));
-  await copy('pay_plans');
-  await copy('sales_override_people', lacks('sales_overrides', 't.user_id = s.manager_user_id'));
-  await copy('sales_overrides');
+  await copy('staff_positions', `${mine} AND ${lacks('staff', 't.user_id = s.user_id')}`);
+  await copy('pay_plan_deductions', `${mine} AND ${lacks('pay_plans', 't.user_id = s.user_id')}`);
+  await copy('pay_plans', mine);
+  /* Who gets an override is each shop's own setting, so one file does not bring it. */
+  if (!sel) {
+    await copy('sales_override_people', lacks('sales_overrides', 't.user_id = s.manager_user_id'));
+    await copy('sales_overrides');
+  }
   const planned = (await rows(c, `SELECT DISTINCT user_id FROM ${b.db}.staff_pay_plans`)).map(r => Number(r.user_id));
-  await copy('staff_pay_plans', `s.user_id NOT IN (${planned.join(', ') || '0'})`);
-  await copy('staff_sms');
+  await copy('staff_pay_plans', `${mine} AND s.user_id NOT IN (${planned.join(', ') || '0'})`);
+  if (!sel) await copy('staff_sms');
   /* Somebody not given access here is still named on their old work. */
   const here = (await mq<RowDataPacket[]>("SELECT user_id FROM memberships WHERE company_id = ? AND status = 'active'", [b.id])).map(r => Number(r.user_id));
   if (people) here.push(...(await missingPeople(a.id, b.id)).map(p => Number(p.user_id)));
-  await copy('staff', '1', { active: `IF(s.user_id IN (${here.join(', ') || '0'}), s.active, 0)` });
+  await copy('staff', mine, { active: `IF(s.user_id IN (${here.join(', ') || '0'}), s.active, 0)` });
 
   /* Blocked at either shop is blocked here, unless the customer came back to
      this shop after the block. */
   const again = 'VALUES(released_at) IS NULL AND suppressions.released_at < VALUES(created_at)';
   await c.query(`INSERT INTO ${b.db}.suppressions (channel, destination, reason, source, note, created_at, created_ip, released_at, released_ip)
     SELECT s.channel, s.destination, s.reason, s.source, s.note, s.created_at, s.created_ip, s.released_at, s.released_ip FROM ${a.db}.suppressions s
+    WHERE ${sel ? `(s.channel = 'sms' AND s.destination IN (${sel.phones.length ? c.escape(sel.phones) : "''"})) OR (s.channel = 'email' AND s.destination IN (${sel.emails.length ? c.escape(sel.emails) : "''"}))` : '1'}
     ON DUPLICATE KEY UPDATE
       reason = IF(${again}, VALUES(reason), suppressions.reason),
       source = IF(${again}, VALUES(source), suppressions.source),
       released_ip = IF(${again}, NULL, suppressions.released_ip),
       released_at = IF(${again}, NULL, suppressions.released_at)`);
-  await copy('external_invoices', '1', { ro_id:
+  await copy('external_invoices', sel ? `s.ro_id IN (${ros})` : '1', { ro_id:
     `(SELECT r.new_id FROM ${b.db}.shop_import_map r WHERE r.source_company_id = ${a.id} AND r.table_name = 'repair_orders' AND r.old_id = s.ro_id)` });
 }
 
@@ -632,5 +706,5 @@ export async function importsFor(toId: number): Promise<RowDataPacket[]> {
       WHERE target_company_id = ? AND state = 'running' AND started_at < DATE_SUB(NOW(), INTERVAL 1 MINUTE)`, [toId]);
   }
   return mq<RowDataPacket[]>(`SELECT i.id, i.state, i.step, i.error, i.result, i.started_at, i.finished_at, c.name AS source
-    FROM shop_imports i LEFT JOIN companies c ON c.id = i.source_company_id WHERE i.target_company_id = ? ORDER BY i.id DESC LIMIT 10`, [toId]);
+    FROM shop_imports i LEFT JOIN companies c ON c.id = i.source_company_id WHERE i.target_company_id = ? AND i.kind = 'shop' ORDER BY i.id DESC LIMIT 10`, [toId]);
 }
