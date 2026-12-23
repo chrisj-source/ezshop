@@ -1,3 +1,13 @@
+# a0.8.34 — approval check script — 23 Dec 2026
+
+- `npm run approval-check` lists open files at Parts Needed or past it whose estimate or supplement
+  was marked approved by an old import (approved, no decided date), and files there with no approved
+  date. `-- --go` writes the date the car was moved into work. `--shop` limits it to one shop.
+- It does not change amounts, pay stamps or commission, and sends nothing. Each file changed gets
+  an auto note and an audit row.
+- Listed and left alone: supplements still waiting, files before Parts Needed that say approved,
+  supplements imported at a Supplement Needed or Sent stop, files with no approval stamp for pay.
+
 # a0.8.33 — cars booked in, on the board — 23 Dec 2026
 
 - New status Drop-off Scheduled (`intake.scheduled`), first in Intake. No clock runs on it: days in
