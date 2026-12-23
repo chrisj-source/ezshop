@@ -1,3 +1,11 @@
+# a0.8.35 — delete a photo — 23 Dec 2026
+
+- The photo viewer on the board has a Delete button, for photos and PDFs, shown to anyone with
+  "Delete a document" in Permissions. Only files that were neither had one before.
+- A signed vehicle return cannot be deleted (409).
+- Pages, scripts and styles are sent `no-cache` (was `public, max-age=0`), so a browser may not show
+  a stored copy without checking first. `f.js` keeps its own five minutes.
+
 # a0.8.34 — approval check script — 23 Dec 2026
 
 - `npm run approval-check` lists open files at Parts Needed or past it whose estimate or supplement

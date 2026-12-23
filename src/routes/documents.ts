@@ -414,6 +414,11 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
     if (!doc || hiddenFrom(ctx, doc)) return reply.code(404).send({ error: 'No such document' });
     if (!await mayTouch(ctx, Number(doc.ro_id))) return reply.code(404).send({ error: 'No such document' });
 
+    /* The copy the customer signed. */
+    if (await tqOne<RowDataPacket>(cid, 'SELECT id FROM vehicle_returns WHERE document_id = ?', [id])) {
+      return reply.code(409).send({ error: 'This is the signed vehicle return. It cannot be deleted.' });
+    }
+
     await texec(cid, 'UPDATE documents SET deleted_at = NOW() WHERE id = ?', [id]);
     await removeFile(doc.storage_key);
     if (doc.thumb_key) await removeFile(doc.thumb_key);

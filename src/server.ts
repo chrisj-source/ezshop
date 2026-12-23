@@ -80,7 +80,12 @@ async function main(): Promise<void> {
 
   const webRoot = path.join(__dirname, '..', 'web');
   if (fs.existsSync(webRoot)) {
-    await app.register(fstatic, { root: webRoot, prefix: '/' });
+    /* Pages, scripts and styles are checked with the server on every load.
+       f.js sets its own five minutes in security.ts. */
+    await app.register(fstatic, {
+      root: webRoot, prefix: '/', cacheControl: false,
+      setHeaders: (res, file) => { if (path.basename(file) !== 'f.js') res.header('cache-control', 'no-cache'); }
+    });
   }
 
   await registerSecurity(app);

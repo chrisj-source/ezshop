@@ -628,6 +628,7 @@
     <button class="btn btn-ghost" id="lbZoom">Zoom to fill</button>
     <a class="btn" id="lbDownload" download>Download</a>
     <a class="btn btn-ghost" id="lbTab" target="_blank" rel="noopener">Open in a new tab</a>
+    <button class="btn btn-danger" id="lbDelete" hidden>Delete</button>
     <button class="btn btn-ghost" id="lbNext">Next</button>
     <button class="btn btn-ghost" id="lbClose">Close</button>
   </div>
@@ -4218,6 +4219,8 @@
       }).catch(function () { return { pending: 0 }; });
     }
 
+    REDRAW_DOCS = refreshDocs;
+
     var drop = $('drop'), input = $('fileInput'), dropText = $('dropText');
     /* Read off the element rather than retyped, so restoring it after an upload
        cannot drift from the wording the markup chose for this person's
@@ -4403,6 +4406,8 @@
     $('lbPagePrev').disabled = LBPAGE <= 1;
     $('lbPageNext').disabled = LBPAGE >= pages;
     $('lbRotate').hidden = pdf || !ME.caps.editRepairOrders;
+    $('lbDelete').hidden = !ME.caps.deleteDocuments || m.doc_type === 'vehicle_return';
+    $('lbDelete').disabled = false;
 
     $('lbDownload').href = '/api/documents/' + m.id + '?download=1';
     $('lbDownload').setAttribute('download', m.label || (pdf ? 'document.pdf' : 'photo.jpg'));
@@ -4455,6 +4460,19 @@
         var m = $('dMsg');
         if (m) { m.textContent = e.message; m.className = 'msg err'; }
       });
+  });
+
+  /* The drawer's own redraw of the documents list, set when a file opens. */
+  var REDRAW_DOCS = null;
+  $('lbDelete').addEventListener('click', function () {
+    var m = MEDIA[LBAT], b = this;
+    if (!m || !confirm('Delete this ' + (m.is_pdf ? 'document' : 'photo') + '? It cannot be brought back.')) return;
+    b.disabled = true;
+    api('/api/documents/' + m.id, { method: 'DELETE' }).then(function () {
+      MEDIA = MEDIA.filter(function (x) { return x.id !== m.id; });
+      if (!$('lightbox').hidden) { if (MEDIA.length) showMedia(Math.min(LBAT, MEDIA.length - 1)); else hidePhoto(); }
+      if (REDRAW_DOCS) REDRAW_DOCS();
+    }).catch(function (e) { b.disabled = false; $('lbMeta').textContent = e.message; });
   });
 
   $('lightbox').addEventListener('click', function (e) { if (e.target.id === 'lightbox') hidePhoto(); });
