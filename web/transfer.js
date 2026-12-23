@@ -1,7 +1,10 @@
 /* Move or copy a file, a client or a lead to another location. Owners only, and
    only in a company with more than one location: `button` draws nothing otherwise.
 
-   Transfer.button(el, { roId } | { clientId, name } | { leadId }, done) */
+   An owner here who is not one at the others is told so.
+
+   Transfer.button(el, { roId } | { clientId, name } | { leadId }, done, label)
+   With a label it draws the button or nothing. */
 (function () {
   var PLACES = null, api = Shell.api, esc = Shell.esc;
   var CSS = '.tf-scrim{position:fixed;inset:0;background:rgba(5,8,14,.62);display:grid;grid-template-columns:minmax(0,1fr);place-items:center;z-index:200;padding:12px}' +
@@ -18,27 +21,39 @@
     '.tf-b.go{background:var(--acc);border-color:var(--acc);color:var(--bg)}.tf-b:disabled{opacity:.5;cursor:default}';
 
   function places() {
-    if (!PLACES) PLACES = api('/api/transfer/places').then(function (d) { return d.places || []; }).catch(function () { return []; });
+    if (!PLACES) PLACES = api('/api/transfer/places').then(function (d) { return { list: d.places || [], not: d.notOwner || [] }; }).catch(function () { return { list: [], not: [] }; });
     return PLACES;
   }
 
-  function button(el, what, done) {
+  function needOwner(not) {
+    return not.join(', ') + ': you need the Owner role there to move or copy to it. An owner there can add it in Admin, People.';
+  }
+
+  function button(el, what, done, label) {
     if (!el) return;
-    places().then(function (list) {
-      if (!list.length || !el.isConnected) return;
-      el.innerHTML = '<button type="button" class="tf-b">Move or copy to another location</button>';
+    el.innerHTML = '';
+    var mine = el.tfAsk = (el.tfAsk || 0) + 1;
+    places().then(function (p) {
+      var list = p.list;
+      if (!el.isConnected || el.tfAsk !== mine) return;
+      if (!list.length) {
+        if (p.not.length && !label) el.innerHTML = '<div style="font:400 11.5px/1.5 var(--font);color:var(--muted)">Move to another location. ' + esc(needOwner(p.not)) + '</div>';
+        return;
+      }
+      el.innerHTML = '<button type="button" class="' + (label ? 'btn btn-ghost' : 'tf-b') + '">' + esc(label || 'Move or copy to another location') + '</button>';
       if (!document.getElementById('tfCss')) { var s = document.createElement('style'); s.id = 'tfCss'; s.textContent = CSS; document.head.appendChild(s); }
-      el.firstChild.addEventListener('click', function () { open(list, what, done, el.firstChild); });
+      el.firstChild.addEventListener('click', function () { open(list, what, done, el.firstChild, p.not); });
     });
   }
 
-  function open(list, what, done, from) {
+  function open(list, what, done, from, not) {
     var files = null, seq = 0, checked = null, busy = false;
     var wrap = document.createElement('div');
     wrap.className = 'tf-scrim';
     wrap.innerHTML = '<div class="tf-box" role="dialog" aria-modal="true" aria-labelledby="tfT"><h2 id="tfT">Move or copy to another location</h2>' +
       '<label class="tf-l" for="tfTo">Location</label><select id="tfTo">' + (list.length > 1 ? '<option value="">Pick one…</option>' : '') +
       list.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + '</option>'; }).join('') + '</select>' +
+      (not.length ? '<div style="margin-top:7px;font:400 11.5px/1.5 var(--font);color:var(--muted)">' + esc(needOwner(not)) + '</div>' : '') +
       '<fieldset><legend>What to do</legend>' +
       '<label class="tf-opt"><input type="radio" name="tfMode" value="move" checked><span>Move<small>It works at the new location from now on. A locked record stays here, off the board and out of the reports.</small></span></label>' +
       '<label class="tf-opt"><input type="radio" name="tfMode" value="copy"><span>Copy<small>Both locations have it. Later changes at one do not show at the other.</small></span></label></fieldset>' +

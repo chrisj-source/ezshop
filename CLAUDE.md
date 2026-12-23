@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.35**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.36**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —

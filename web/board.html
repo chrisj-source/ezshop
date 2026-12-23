@@ -733,6 +733,7 @@
     <div class="sub" id="dSub" style="margin-left:14px"></div>
     <div class="spacer"></div>
     <a class="btn" id="dParts" href="/parts.html">Open parts for this RO</a>
+    <span id="tfTop" style="display:contents"></span>
     <button class="btn btn-ghost" id="dDocs">Documents</button>
     <button class="close" id="dClose" aria-label="Close">&times;</button>
   </div>
@@ -766,7 +767,7 @@
 
 <script src="/photos.js?v=5"></script>
 <script src="/shell.js?v=11"></script>
-<script src="/transfer.js?v=1"></script>
+<script src="/transfer.js?v=2"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc;
@@ -2941,6 +2942,7 @@
     $('dPip').textContent = groupNumber({ group: r.group_id });
     $('dPip').style.background = KIND[r.status_kind] || 'var(--acc)';
     $('dRo').textContent = r.ro_number;
+    $('tfTop').innerHTML = '';
     $('dVeh').textContent = [r.year, r.make, r.model].filter(Boolean).join(' ');
     $('dStatus').innerHTML = '<span class="btn btn-ghost" style="cursor:default;color:' +
       (KIND[r.status_kind] || 'var(--acc)') + ';border-color:' +
@@ -4047,7 +4049,9 @@
         .then(endDone).catch(function (er) { say(er.message, 'err'); });
     });
 
-    Transfer.button($('tfRo'), { roId: OPEN }, function () { reopen(); load(); });
+    function moved() { reopen(); load(); }
+    Transfer.button($('tfRo'), { roId: OPEN }, moved);
+    if ($('tfRo')) Transfer.button($('tfTop'), { roId: OPEN }, moved, window.matchMedia('(max-width:820px)').matches ? 'Move' : 'Move to another location');
     var dv = $('doVoid');
     if (dv) dv.addEventListener('click', function () {
       var pick = $('vReason').value;

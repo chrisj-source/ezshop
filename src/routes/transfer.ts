@@ -4,7 +4,7 @@ import { mqOne } from '../db/master';
 import { tq, tqOne } from '../db/tenant';
 import { requireCompany } from '../middleware/context';
 import { isOwnerHere } from '../lib/people-guard';
-import { Ask, checkTransfer, places, runTransfer, TransferError } from '../lib/transfer';
+import { Ask, checkTransfer, placesFor, runTransfer, TransferError } from '../lib/transfer';
 
 /** Move or copy files, leads and clients to another location. Owners only, at both. */
 export async function registerTransfer(app: FastifyInstance): Promise<void> {
@@ -33,7 +33,7 @@ export async function registerTransfer(app: FastifyInstance): Promise<void> {
   app.get('/api/transfer/places', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    return { places: isOwnerHere(ctx) ? await places(ctx.user.id, ctx.company!.id) : [] };
+    return isOwnerHere(ctx) ? placesFor(ctx.user.id, ctx.company!.id) : { places: [], notOwner: [] };
   });
 
   /** A client's files, to choose which go. */

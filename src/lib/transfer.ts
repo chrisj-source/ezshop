@@ -35,13 +35,21 @@ export class TransferError extends Error { constructor(message: string, public c
 const n = (v: unknown) => Number(v ?? 0);
 const plural = (k: number, one: string, many = one + 's') => `${k} ${k === 1 ? one : many}`;
 
-/** The other locations in the group this person owns too. */
-export async function places(userId: number, fromId: number): Promise<Array<{ id: number; name: string }>> {
+/** An active owner there, or the Easy Shop administrator, who opens any shop as its owner. */
+async function actsAsOwner(userId: number, companyId: number): Promise<boolean> {
+  const [r] = await mq<RowDataPacket[]>(`SELECT u.is_platform_owner AS p, m.status FROM users u
+    LEFT JOIN memberships m ON m.user_id = u.id AND m.company_id = ? WHERE u.id = ?`, [companyId, userId]);
+  if (!r) return false;
+  return Number(r.p) === 1 || (r.status === 'active' && await holdsOwner(userId, companyId));
+}
+
+/** The other locations in the group: the ones this person owns too, and the names of the rest. */
+export async function placesFor(userId: number, fromId: number): Promise<{ places: Array<{ id: number; name: string }>; notOwner: string[] }> {
   const g = await groupOf(fromId);
-  if (!g) return [];
+  if (!g) return { places: [], notOwner: [] };
   const shops = (await shopsInGroup(g.id)).map(s => ({ id: Number(s.id), name: String(s.name) })).filter(s => s.id !== fromId);
-  const mine = await Promise.all(shops.map(s => holdsOwner(userId, s.id)));
-  return shops.filter((_, i) => mine[i]);
+  const mine = await Promise.all(shops.map(s => actsAsOwner(userId, s.id)));
+  return { places: shops.filter((_, i) => mine[i]), notOwner: shops.filter((_, i) => !mine[i]).map(s => s.name) };
 }
 
 /** Work out everything that goes, from what was picked. */
@@ -112,8 +120,8 @@ async function problems(c: Connection, a: Shop, b: Shop, sel: Selection, lock = 
 
 async function open(fromId: number, userId: number, ask: Ask): Promise<{ a: Shop; b: Shop }> {
   if (ask.mode !== 'move' && ask.mode !== 'copy') throw new TransferError('Pick move or copy.', 400);
-  if (!await holdsOwner(userId, fromId)) throw new TransferError('Only an owner can send records to another location.', 403);
-  if (!(await places(userId, fromId)).some(p => p.id === Number(ask.toId))) {
+  if (!await actsAsOwner(userId, fromId)) throw new TransferError('Only an owner can send records to another location.', 403);
+  if (!(await placesFor(userId, fromId)).places.some(p => p.id === Number(ask.toId))) {
     throw new TransferError('Pick a location in your company that you are also an owner of.', 403);
   }
   return { a: await shop(fromId), b: await shop(Number(ask.toId)) };

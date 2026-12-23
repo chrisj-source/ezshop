@@ -1,3 +1,12 @@
+# a0.8.36 — moving a car between locations: finding the button — 23 Dec 2026
+
+- An Easy Shop administrator who opens a shop as its owner can now move and copy between locations.
+  Only people added to both locations as owners could, and nobody else was told why.
+- The button is at the top of the file on the board as well as at the bottom.
+- An owner here who is not an owner at another location is told which one and what to do.
+- An owner whose access at a location is switched off can no longer send records to it.
+- Tested sub location to sub location, there, back and there again. Only parent to sub had been.
+
 # a0.8.35 — delete a photo — 23 Dec 2026
 
 - The photo viewer on the board has a Delete button, for photos and PDFs, shown to anyone with
