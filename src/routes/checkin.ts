@@ -127,7 +127,10 @@ export async function registerCheckin(app: FastifyInstance): Promise<void> {
     const roNumber = (fields.roNumber ?? '').trim();
     if (!roNumber) return reply.code(400).send({ error: 'RO number is required' });
 
-    const dup = await tqOne<RowDataPacket>(cid, 'SELECT id FROM repair_orders WHERE ro_number = ?', [roNumber]);
+    const dup = await tqOne<RowDataPacket>(cid, 'SELECT id, status_slot FROM repair_orders WHERE ro_number = ?', [roNumber]);
+    if (dup?.status_slot === 'intake.scheduled') {
+      return reply.code(409).send({ error: `RO ${roNumber} is already open for this drop-off. Move it to Vehicle Arrived on the board.` });
+    }
     if (dup) return reply.code(409).send({ error: `RO ${roNumber} already exists.` });
 
     const jobType = fields.jobType ?? 'undecided';

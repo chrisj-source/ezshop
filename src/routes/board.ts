@@ -1,3 +1,4 @@
+import { comingIn, SCHEDULED_SLOT } from '../lib/coming';
 import { FastifyInstance } from 'fastify';
 import { RowDataPacket } from 'mysql2/promise';
 import { tq } from '../db/tenant';
@@ -166,6 +167,24 @@ export async function registerBoard(app: FastifyInstance): Promise<void> {
     /* Who is still waiting on an answer, per file. One query for the page
        rather than one per row. */
     const mentionCounts = await openMentionCounts(ctx.company!.id, rows.map(x => Number(x.id)));
+    /* The drop-off booked for a file: any still to come, and a missed one while
+       the file is waiting for its car. */
+    const drops = new Map<number, string>();
+    if (rows.length && ctx.features.has('sched')) {
+      const waiting = rows.filter(x => x.status_slot === SCHEDULED_SLOT).map(x => Number(x.id));
+      const d = await tq<RowDataPacket[]>(ctx.company!.id, `SELECT ro_id, DATE_FORMAT(MAX(starts_at), '%Y-%m-%d %H:%i') AS at
+        FROM appointments WHERE kind = 'drop' AND cancelled_at IS NULL AND ro_id IS NOT NULL
+          AND (starts_at > NOW() OR ro_id IN (?)) GROUP BY ro_id`, [waiting.length ? waiting : [0]]);
+      for (const x of d) drops.set(Number(x.ro_id), String(x.at));
+    }
+    /* Files with a customer's text nobody has read. */
+    const texted = new Map<number, number>();
+    if (ctx.features.has('sms') && ctx.caps.viewCustomerContact) {
+      const t = await tq<RowDataPacket[]>(ctx.company!.id, `SELECT ro_id, COUNT(*) AS n FROM sms_messages
+        WHERE direction = 'in' AND read_at IS NULL AND ro_id IS NOT NULL
+          AND created_at > DATE_SUB(NOW(), INTERVAL 60 DAY) GROUP BY ro_id`).catch(() => []);
+      for (const x of t) texted.set(Number(x.ro_id), Number(x.n));
+    }
     /* Invoice stage from the shop's own invoicing database, where it is read. */
     const invStages = ctx.features.has('extinv')
       ? await stagesFor(ctx.company!.id, rows.map(x => Number(x.id))) : new Map();
@@ -190,13 +209,15 @@ export async function registerBoard(app: FastifyInstance): Promise<void> {
       const note = lastNote.get(Number(r.id));
       const moved = r.status_since ?? r.opened_at;
       const byNote = !!note && new Date(note.at).getTime() >= new Date(moved).getTime();
-      const sinceMs = r.status_since ? now - new Date(r.status_since).getTime() : 0;
+      /* Booked in and not here yet: no clock runs. */
+      const notHere = r.status_slot === SCHEDULED_SLOT;
+      const sinceMs = r.status_since && !notHere ? now - new Date(r.status_since).getTime() : 0;
       const hoursInStatus = Math.floor(sinceMs / 3_600_000);
       /* Cycle time is in-to-ready. Once the car is ready the clock stops — it is
          not the shop's number any more, it is the customer's. Days spent voided
          never counted and still do not. */
       const cycleEnd = r.delivered_at ? new Date(r.delivered_at).getTime() : now;
-      const daysInShop = Math.max(0,
+      const daysInShop = notHere ? 0 : Math.max(0,
         Math.floor((cycleEnd - new Date(r.opened_at).getTime()) / 86_400_000) - Number(r.voided_days ?? 0));
       /* Ready to picked up is what a rental actually costs, so it runs on its own
          and only where there is a rental. */
@@ -284,6 +305,8 @@ export async function registerBoard(app: FastifyInstance): Promise<void> {
         age,
         partsWaiting: r.parts_waiting,
         supplementsOpen: r.supp_open,
+        dropAt: drops.get(Number(r.id)) ?? null,
+        textsNew: texted.get(Number(r.id)) ?? 0,
         amount_cents: r.amount_cents,
         laborHours: Number(r.labor_hours),
         assigned: byRo.get(r.id) ?? {},
@@ -307,6 +330,16 @@ export async function registerBoard(app: FastifyInstance): Promise<void> {
       totalLossLane: { key: 'total_loss', label: 'Total loss & canceled', number: '00', group: 'lane_total_loss' },
       totalLosses: files.filter(f => (f as { endOfRoad?: boolean }).endOfRoad).length
     };
+  });
+
+  /** Booked to drop off, no file yet. Shown above the files. */
+  app.get('/api/board/coming', async (req, reply) => {
+    const ctx = requireCompany(req, reply);
+    if (!ctx) return;
+    if (!requireFeature(ctx, 'board', reply)) return;
+    if (!ctx.features.has('sched') || !ctx.caps.seesAllRepairOrders) return { items: [] };
+    const items = await comingIn(ctx.company!.id, ctx.company!.timezone);
+    return { items: ctx.caps.viewCustomerContact ? items : items.map(i => ({ ...i, phone: null })) };
   });
 
   /** KPI strip. Computed server-side so every role sees the same numbers. */

@@ -40,6 +40,7 @@ const G_INTAKE = {
   id: 'intake', name: 'Intake and authorization',
   note: 'Repair path is selected here — PDR or conventional. The choice seeds the assessment lane and the default production lane order.',
   slots: [
+    ['intake.scheduled', 'Drop-off Scheduled', 'Drop-off scheduled', 'queue', 'front office', '', '', '', ''],
     ['intake.arrived', 'Vehicle Arrived', 'Your vehicle is at the shop', 'milestone', 'front office', '12h', '24h', '', ''],
     ['intake.auth', 'Customer Auth Acquired', 'Repair authorized', 'queue', 'front office', '1d', '2d', '24h', ''],
     ['intake.claim', 'Claim Info Verified', 'Claim details confirmed', 'queue', 'front office', '1d', '2d', '24h', 'insurance']
@@ -122,7 +123,7 @@ const SUBLET_SLOTS: SlotRow[] = [
 ];
 
 /** Statuses that do not count toward cycle time, by slot. */
-export const OFF_CLOCK_SLOTS = ['lane.sublet.at'];
+export const OFF_CLOCK_SLOTS = ['lane.sublet.at', 'intake.scheduled'];
 
 function laneSlots(key: string): SlotRow[] {
   if (key === 'sublet') return SUBLET_SLOTS;

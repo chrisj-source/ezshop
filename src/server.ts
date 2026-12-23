@@ -40,6 +40,7 @@ import { registerCalendar } from './routes/gcal';
 import { registerMoney } from './routes/money';
 import { registerUnsubscribe } from './routes/unsubscribe';
 import { registerSms } from './routes/sms';
+import { registerTexts } from './routes/texts';
 import { registerLocations } from './routes/locations';
 import { registerDemoRequests } from './routes/demo';
 import { registerFunnelPublic } from './routes/funnel';
@@ -128,6 +129,7 @@ async function main(): Promise<void> {
   /* Each shop's Twilio account (platform admin), and Twilio's two webhooks —
      public, authorised by the signature against that shop's own token. */
   await registerSms(app);
+  await registerTexts(app);
   /* Locations: a parent shop and the shops under it, plus per-shop tax. */
   await registerLocations(app);
   /* A shop's own invoicing database, read hourly (switched on per shop). */

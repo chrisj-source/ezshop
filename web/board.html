@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#1c2740">
 <title>Board — Easy Shop</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/shell.css?v=9">
+<link rel="stylesheet" href="/shell.css?v=10">
 <style>
   /* ---- shared ---- */
   .ro { font-weight:500; font-variant-numeric:tabular-nums; }
@@ -485,6 +485,15 @@
   #lbBack { left:16px; }
   #lbFwd { right:16px; }
   @media (max-width:640px) { .lbside { display:none; } }
+  #coming { flex:none; max-height:40vh; overflow-y:auto; border-bottom:1px solid var(--line); }
+  .comerow { display:grid; grid-template-columns:170px minmax(120px,1fr) minmax(120px,1.2fr) minmax(140px,1.4fr); gap:4px 14px;
+    align-items:baseline; padding:9px 16px; border-top:1px solid var(--whisper); color:var(--text); text-decoration:none; font:400 12.5px var(--font); }
+  .comerow:hover, .comerow:focus-visible { background:var(--whisper); }
+  .comewhen { font-weight:500; font-variant-numeric:tabular-nums; }
+  .comewho { font-weight:500; }
+  .comeveh { color:var(--muted); }
+  @media (max-width:760px) { .comerow { grid-template-columns:1fr; padding:11px 14px; } }
+  @media print { #coming { display:none; } }
 
   /* ---- mobile: cards instead of a table ---- */
   .cards { display:none; }
@@ -676,6 +685,8 @@
 
 <div class="kpis" id="kpis"></div>
 
+<div id="coming" hidden></div>
+
 <main>
   <div class="tablewrap" id="tableView">
     <div class="gridhead" id="gridHead"></div>
@@ -753,7 +764,7 @@
 <div id="coPrint" aria-hidden="true"></div>
 
 <script src="/photos.js?v=5"></script>
-<script src="/shell.js?v=10"></script>
+<script src="/shell.js?v=11"></script>
 <script src="/transfer.js?v=1"></script>
 <script>
 (function () {
@@ -1188,9 +1199,11 @@
   function load() {
     loadSublets();
     var closed = $('fClosed').checked ? '?closed=1' : '';
-    return Promise.all([api('/api/board' + closed), api('/api/board/summary')])
+    return Promise.all([api('/api/board' + closed), api('/api/board/summary'),
+      api('/api/board/coming').catch(function () { return { items: [] }; })])
       .then(function (r) {
         FILES = r[0].files;
+        COMING = r[2].items;
         /* The count sits on the checkbox so the backlog is visible without ticking it. */
         var goneNow = goneSlots();
         var nAwait = FILES.filter(function (f) {
@@ -1583,6 +1596,8 @@
       esc(f.cancelledNote || 'Marked canceled') + '">Canceled</span>';
     if (f.onHold) out += '<span class="flag" style="color:var(--stopped);border:1px solid var(--stopped)" ' +
       'title="' + esc(f.holdReason || 'On hold') + '">Hold</span>';
+    if (f.textsNew) out += '<span class="flag" style="color:var(--acc);border:1px solid var(--acc)" ' +
+      'title="' + f.textsNew + ' new text' + (f.textsNew === 1 ? '' : 's') + ' from the customer">Text</span>';
     if (f.partsWaiting) out += '<span class="flag" style="color:var(--blocked);border:1px solid var(--blocked)" ' +
       'title="' + f.partsWaiting + ' gating part' + (f.partsWaiting === 1 ? '' : 's') + ' outstanding">Parts</span>';
     if (f.supplementsOpen) out += '<span class="flag" style="color:var(--move);border:1px solid var(--move)" ' +
@@ -1601,7 +1616,8 @@
     /* Invoice stage, read hourly from the shop's own invoicing database. The
        least-advanced invoice on the file decides it. */
     if (f.invoice) out += invFlag(f.invoice.stage, f.invoice.count);
-    if (needsTech(f) && !f.endOfRoad) out += '<span class="flag" style="color:var(--acc);border:1px solid var(--acc)" ' +
+    if (f.dropAt) out += '<span class="flag" style="color:var(--muted);border:1px solid var(--line)" title="Booked to drop off">' + esc(dropLabel(f.dropAt)) + '</span>';
+    if (needsTech(f) && !f.endOfRoad && f.statusSlot !== 'intake.scheduled') out += '<span class="flag" style="color:var(--acc);border:1px solid var(--acc)" ' +
       'title="Nobody is on this file, or it has body or paint work with the other trade missing">Needs tech</span>';
 
     // A file that has not moved in days says so, in its own right.
@@ -2191,7 +2207,45 @@
     }, 300);
   }
 
+  /* Booked to drop off and not here yet, above the files. Not repair orders, so
+     they are in no count. Hidden by any filter that asks for something else. */
+  var COMING = [];
+  var COMING_ALL = false;
+
+  function dropLabel(at) {
+    return new Date(at.replace(' ', 'T')).toLocaleString('en-US',
+      { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+
+  function renderComing() {
+    var box = $('coming'), g = $('fGroup').value, st = $('fStatus').value, q = $('fSearch').value.trim().toLowerCase();
+    var off = $('fTech').value || $('fDone').checked || $('fAwait').checked ||
+      (g && g !== 'intake') || (st && st !== 'intake.scheduled');
+    var list = off ? [] : COMING.filter(function (c) {
+      return !q || [c.customer, c.vehicle, c.phone, c.leadNumber, 'drop-off scheduled'].join(' ').toLowerCase().indexOf(q) >= 0;
+    });
+    box.hidden = !list.length;
+    if (!list.length) { box.innerHTML = ''; return 0; }
+    var late = list.filter(function (c) { return c.late; }).length;
+    var few = window.matchMedia('(max-width:760px)').matches ? 2 : 5;
+    var shown = COMING_ALL || q ? list : list.slice(0, few);
+    box.innerHTML = '<div class="lanehead"><div class="lanename">Drop-off Scheduled</div>' +
+      '<div class="sub">' + list.length + ' not here yet</div>' +
+      (late ? '<div class="sub" style="margin-left:auto;color:var(--stopped)">' + late + ' past the drop-off time</div>' : '') + '</div>' +
+      shown.map(function (c) {
+        return '<a class="comerow" href="/schedule.html?day=' + c.at.slice(0, 10) + '&appt=' + c.id + '">' +
+          '<span class="comewhen"' + (c.late ? ' style="color:var(--stopped)" title="The drop-off time has passed"' : '') + '>' + esc(dropLabel(c.at)) + '</span>' +
+          '<span class="comewho">' + esc(c.customer) + '</span>' +
+          '<span class="comeveh">' + esc(c.vehicle || 'No vehicle given') + '</span>' +
+          '<span class="sub">' + esc([c.leadNumber ? 'Lead ' + c.leadNumber : null, c.phone, c.rep].filter(Boolean).join(' \u00b7 ')) + '</span></a>';
+      }).join('') +
+      (list.length > few && !q ? '<button class="btn btn-ghost" id="comeAll" style="margin:8px 16px">' + (COMING_ALL ? 'Show fewer' : 'Show all ' + list.length) + '</button>' : '');
+    if ($('comeAll')) $('comeAll').addEventListener('click', function () { COMING_ALL = !COMING_ALL; renderComing(); });
+    return list.length;
+  }
+
   function render() {
+    var booked = renderComing();
     FIND_SEQ++;
     var rows = filtered();
     /* The strip describes what is on screen, not what is in the shop — filter to
@@ -2205,7 +2259,7 @@
       $('cycleBody').innerHTML = '';
       $('empty').hidden = false;
       syncPrintHead(0);
-      $('empty').innerHTML = FILES.length ? 'Nothing matches those filters.'
+      $('empty').innerHTML = FILES.length ? (booked ? 'No repair orders match those filters.' : 'Nothing matches those filters.')
         : 'No repair orders yet.<br>Use <strong>New RO</strong> or <strong>Check-in</strong>.';
       findAnywhere([]);
       return;
@@ -3106,6 +3160,7 @@
     if (ME.caps.editRepairOrders) {
       L.push('<div class="fieldset">' +
         dateField('openedAt', 'Date in', r.opened_at) +
+        f2('Approved', r.approved_at ? shopDate(r.approved_at) : 'Not yet', 1) +
         dateField('promisedAt', 'Promised delivery', r.promised_at) +
         dateField('deliveredAt', 'Date completed', r.delivered_at) +
         dateField('closedAt', 'Date picked up', r.picked_up_at || r.closed_at) +
@@ -3125,7 +3180,7 @@
     if (ME.caps.money) {
       L.push('<div class="sec">Money</div>');
       L.push('<div class="fieldset">' +
-        '<div><div class="fl2">Approval amount</div>' +
+        '<div><div class="fl2">' + (r.approved_at ? 'Approval amount' : 'Estimate amount, not approved') + '</div>' +
         '<input type="number" step="0.01" min="0" id="m_amount" style="width:100%" value="' +
         ((r.amount_cents || 0) / 100).toFixed(2) + '" data-was="' +
         ((r.amount_cents || 0) / 100).toFixed(2) + '"></div>' +
@@ -3258,14 +3313,19 @@
         '</span></div>');
       d.supplements.forEach(function (x) {
         L.push('<div class="log"><div class="log-b">' +
-          (x.seq === 0 ? 'Original estimate' : 'Supplement ' + x.seq) + ' · ' + esc(x.state) + '</div>' +
+          (x.seq === 0 ? 'Estimate' : 'Supplement ' + x.seq) + ' · ' + esc({ draft: 'waiting for approval', sent: 'waiting for approval', awaiting: 'waiting for approval', partial: 'partly approved', denied: 'not approved' }[x.state] || x.state) + '</div>' +
           '<div class="log-m">' + (ME.caps.money
             ? 'requested ' + money(x.requested_cents) + ' · approved ' + money(x.approved_cents) + ' · ' : '') +
           (x.sent_at ? 'sent ' + shopDate(x.sent_at) : 'not sent') +
-          (x.decided_at ? ' · decided ' + shopDate(x.decided_at) : '') + '</div></div>');
+          (x.decided_at ? ' · decided ' + shopDate(x.decided_at) : '') + '</div>' +
+          (['draft', 'sent', 'awaiting'].indexOf(x.state) >= 0 && ME.caps.money && ME.caps.editRepairOrders && !r.voided_at
+            ? '<div class="row" style="margin-top:8px"><button class="btn btn-ghost" data-supp="' + x.id + '" data-yes="1">Approve</button>' +
+              '<button class="btn btn-ghost" data-supp="' + x.id + '">Not approved</button></div>' +
+              (x.held_total_cents != null ? '<div class="sub" style="margin-top:6px">Approving changes the approval amount to ' + money(x.held_total_cents) + '.</div>' : '')
+            : '') + '</div>');
       });
-      L.push('<div class="sub" style="margin-top:8px">The decision date is stamped when you set the ' +
-        'outcome. Supplement-to-approval time is what the cycle time report reads.</div>');
+      L.push('<div class="sub" style="margin-top:8px">Moving the file from an estimate or supplement status into work ' +
+        'approves what is waiting.</div>');
     }
 
     /* Sublet. A vehicle out for calibration or glass is still on the board —
@@ -4095,6 +4155,14 @@
         .then(reopen).catch(function (e) { say(e.message, 'err'); });
     });
 
+    Array.prototype.forEach.call(document.querySelectorAll('[data-supp]'), function (b) {
+      b.addEventListener('click', function () {
+        b.disabled = true;
+        api('/api/ro/' + OPEN + '/supplements/' + b.dataset.supp + '/decide', { method: 'POST', body: JSON.stringify({ approved: !!b.dataset.yes }) })
+          .then(reopen).catch(function (e) { b.disabled = false; say(e.message, 'err'); });
+      });
+    });
+
     Array.prototype.forEach.call(document.querySelectorAll('[data-recv]'), function (b) {
       b.addEventListener('click', function () {
         api('/api/parts/' + b.dataset.recv, { method: 'PATCH', body: JSON.stringify({ state: 'received' }) })
@@ -4541,10 +4609,18 @@
     payment: 'Payment verification', contacted: 'Customer Contacted', ready: 'Vehicle Ready', picked: 'Picked Up'
   };
 
+  var TO_TEXTS = new URLSearchParams(location.search).get('texts') === '1';
+
   function loadSms(id) {
     api('/api/ro/' + id + '/sms').then(function (d) {
       if (OPEN !== id) return;
       renderSms(id, d);
+      if (d.unread) {
+        (FILES || []).forEach(function (f) { if (f.id === id) f.textsNew = 0; });
+        Shell.refreshCount();
+      }
+      /* Opened from the Texts list: go to the conversation. */
+      if (TO_TEXTS) { TO_TEXTS = false; if (d.visible) $('smsSec').scrollIntoView({ block: 'center' }); }
     }).catch(function (e) {
       var el = $('smsSec');
       if (el) el.innerHTML = '<div class="sub">' + esc(e.message) + '</div>';

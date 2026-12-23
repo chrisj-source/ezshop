@@ -64,6 +64,7 @@ export const ASSIGNED_KEYS = ROUTE_ASSIGNED.map(a => a.key);
  * this copy seeds new ones and backs "Reset to default" on the grid.
  */
 export const DEFAULT_ROUTES: Record<string, string> = {
+  'intake.scheduled': 'FO',
   'intake.arrived': 'O PM FO',
   'intake.auth': 'FO',
   'intake.claim': 'FO',

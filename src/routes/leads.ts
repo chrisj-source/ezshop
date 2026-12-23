@@ -1,3 +1,4 @@
+import { openingSlot } from '../lib/coming';
 import { FastifyInstance } from 'fastify';
 import { SplitInput, splitColumns, splitError, warnNoPlan, salesFromLead } from '../lib/splits';
 import { NewReferrer, referralFor, mayEditFee } from '../lib/referrals';
@@ -1166,6 +1167,9 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       'SELECT id FROM repair_orders WHERE ro_number = ?', [b.roNumber.trim()]);
     if (dup) return reply.code(409).send({ error: `RO ${b.roNumber.trim()} already exists.` });
 
+    /* The car may not be here yet. */
+    const opens = await openingSlot(cid, id, ctx.company!.timezone);
+
     const roId = await withTenantTx(cid, async (c) => {
       const name = [lead.first_name, lead.last_name].filter(Boolean).join(' ') || 'Customer';
       /* The address carries across as it is. A conversion is not the moment to
@@ -1193,13 +1197,13 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       const [r] = await c.query<ResultSetHeader>(
         `INSERT INTO repair_orders
            (ro_number, client_id, vehicle_id, ro_type, repair_path, status_slot, status_since, created_by)
-         VALUES (?, ?, ?, 'repair', 'undecided', 'intake.arrived', NOW(), ?)`,
-        [b.roNumber.trim(), cl.insertId, vh.insertId, ctx.user.id]);
+         VALUES (?, ?, ?, 'repair', 'undecided', ?, NOW(), ?)`,
+        [b.roNumber.trim(), cl.insertId, vh.insertId, opens.slot, ctx.user.id]);
 
       await c.query(
         `INSERT INTO ro_status_history (ro_id, from_slot, to_slot, to_label, reason, user_id, user_name)
-         VALUES (?, NULL, 'intake.arrived', 'Vehicle Arrived', ?, ?, ?)`,
-        [r.insertId, `Converted from lead ${lead.lead_number}`, ctx.user.id, ctx.user.name]);
+         VALUES (?, NULL, ?, ?, ?, ?, ?)`,
+        [r.insertId, opens.slot, opens.label, `Converted from lead ${lead.lead_number}`, ctx.user.id, ctx.user.name]);
 
       if (lead.damage_note) {
         await c.query(

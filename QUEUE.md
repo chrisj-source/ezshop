@@ -1256,6 +1256,9 @@ Fixed in a0.2.4: upload content-type hole, security headers/CSP, rate limiting,
 
 Migration `014_ems_contact_overwrite.sql`.
 
+**Changed 23 Dec 2026 (a0.8.31):** an import is not an approval. An estimate or supplement is
+approved when the file is moved into work, and an approved file keeps its amount until then.
+
 **It overwrites now.** The apply path filled blanks only — `COALESCE` on every
 field — so a file kept the approval amount and the deductible from whatever draft
 was imported first. What a shop puts on an initial estimate is a guess; what comes

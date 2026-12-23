@@ -1,3 +1,50 @@
+# a0.8.33 — cars booked in, on the board — 23 Dec 2026
+
+- New status Drop-off Scheduled (`intake.scheduled`), first in Intake. No clock runs on it: days in
+  shop stay at 0, and moving out of it sets the date in and fires the arrived stamp.
+- Drop-offs on the Schedule with no file show above the files on the board, from 7 days past their
+  time to 31 days ahead (`lib/coming.ts`). They are read from the appointments and are in no count.
+  Each opens on the Schedule. One leaves the list when it is cancelled, gets a file, its lead is
+  lost, or a file is opened for the same phone number after it was booked.
+- A lead turned into a file more than an hour before its drop-off opens at Drop-off Scheduled.
+  Every one used to open at Vehicle Arrived.
+- Customer Scheduled, under Ready, is the pickup one and has not changed.
+
+Migration: tenant 062.
+
+# a0.8.32 — texts from customers — 23 Dec 2026
+
+- A Texts button beside the Inbox, on every page, with the number of conversations nobody has
+  read. Shown to people who can see customer contact details, when texting is on for the shop.
+  The Inbox still gets the reply for the people picked in Admin; this list is the whole shop's.
+- The list shows who, the message, the file or lead, and Not answered when nobody has written back
+  since (automatic texts do not count as an answer). Pressing one opens the file at the conversation.
+- A text from a number with no file is listed too, with the lead it matches if there is one.
+- The board marks a file Text while it has a reply nobody has read.
+- Opening the file marks its texts read for everybody, as before, and now also marks that person's
+  own Inbox copy. Unread in the list puts one back.
+
+Migration: tenant 061.
+
+# a0.8.31 — an EMS import is not an approval — 23 Dec 2026
+
+- Importing an estimate or supplement no longer sets the approved date or marks the supplement
+  approved. It waits. This replaces the 24 Aug decision that an accepted import sets the
+  approval amount.
+- Moving a file out of an intake, estimate or Supplement Needed / Sent status into anything past
+  it approves what is waiting and sets the approved date (`lib/approval.ts`, called by `applyMove`).
+  A move never set `approved_at` before; it only fired the pay stamp.
+- On a file already approved, an imported total and hours are held on the supplement
+  (`held_total_cents`, `held_labor_hours`). The file's amount, commission and balance do not move
+  until it is approved. Parts, claim and contact details still come across at import.
+- A supplement on a car that stays in work is approved or turned down on the file. A move from one
+  work status to another does not approve it.
+- The migration takes the approval off open files in intake or estimate that only an import had
+  marked, and dates files that were moved into work without a date.
+- Fixed: creating a file from an estimate with no deductible failed with a server error.
+
+Migration: tenant 060.
+
 # a0.8.30 — notes on appointments — 22 Dec 2026
 
 - A booked appointment on the Schedule has a note box that can be typed in and saved. It was

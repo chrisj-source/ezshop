@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#1c2740">
 <title>Schedule — Easy Shop</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/shell.css?v=9">
+<link rel="stylesheet" href="/shell.css?v=10">
 <style>
   .navrow { display:flex; align-items:center; gap:10px; padding:11px 18px; flex:none; }
   .arrow {
@@ -199,7 +199,7 @@
   <div class="dbody" id="dBody"></div>
 </aside>
 
-<script src="/shell.js?v=10"></script>
+<script src="/shell.js?v=11"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc;
@@ -318,8 +318,14 @@
     if (!m) return;
     META = m;
     renderFilters();
-    FROM = iso(mondayOf(new Date()));
-    return load();
+    /* Opened from the board on one appointment. */
+    var qs = new URLSearchParams(location.search), day = qs.get('day'), one = Number(qs.get('appt'));
+    FROM = iso(mondayOf(/^\d{4}-\d{2}-\d{2}$/.test(day || '') ? new Date(day + 'T12:00') : new Date()));
+    return load().then(function () {
+      if (!one) return;
+      history.replaceState(null, '', '/schedule.html');
+      openAppt(one);
+    });
   }).catch(function (e) { if (e.message !== 'signed out') console.error(e); });
 
   function renderFilters() {
@@ -863,7 +869,7 @@
       '<div class="grid2"><div><label class="fl" for="cVin">VIN</label><input type="text" id="cVin" maxlength="17" style="width:100%;text-transform:uppercase"></div>' +
       '<div><label class="fl" for="cRo">RO number</label><input type="text" id="cRo" style="width:100%"></div></div>' +
       '<div class="row" style="margin-top:12px"><button class="btn btn-solid" id="cGo">Convert to RO</button>' +
-      '<span class="sub" style="flex:1;min-width:150px">The RO number is the last six of the VIN. The file opens at Vehicle Arrived.</span></div>' +
+      '<span class="sub" style="flex:1;min-width:150px">The RO number is the last six of the VIN. The file opens at Drop-off Scheduled if the drop-off is still to come, otherwise at Vehicle Arrived.</span></div>' +
       '<div class="msg" id="cMsg"></div>');
 
     if (a.lead_id && !a.lead_deleted_at && META.canLead) h.push('<div class="sec">Notes on the lead</div><div id="aLeadNotes" class="sub">Loading…</div>');

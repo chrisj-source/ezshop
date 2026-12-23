@@ -172,7 +172,10 @@ window.Shell = (function () {
 
     var bell = document.getElementById('bell');
     if (bell) {
-      bell.innerHTML =
+      var texts = ME.features.indexOf('sms') >= 0 && ME.caps.viewCustomerContact;
+      bell.innerHTML = (texts
+        ? '<button class="bellbtn" id="textsBtn" aria-label="Texts from customers" aria-expanded="false">' +
+          '<span class="bellglyph">Texts</span><span class="badge" id="textsBadge" hidden>0</span></button>' : '') +
         '<button class="bellbtn" id="bellBtn" aria-label="Notifications">' +
         '<span class="bellglyph">Inbox</span><span class="badge" id="bellBadge" hidden>0</span></button>' +
         '<div class="inbox" id="inbox" hidden>' +
@@ -182,11 +185,16 @@ window.Shell = (function () {
         '<div class="inboxlist" id="inboxList"></div>' +
         '<div style="padding:10px 13px;border-top:1px solid var(--line)">' +
         '<a href="/messages.html" style="font:400 11.5px var(--font);color:var(--acc);' +
-        'text-decoration:none">See all messages</a></div></div>';
+        'text-decoration:none">See all messages</a></div></div>' +
+        (texts ? '<div class="inbox" id="texts" hidden><div class="inboxhead"><div class="inboxtitle">Texts from customers</div>' +
+          '<button class="markall" id="textsAll">Show all</button></div>' +
+          '<div class="inboxlist" id="textsList"></div></div>' : '');
+      if (texts) mountTexts();
 
       document.getElementById('bellBtn').addEventListener('click', function (e) {
         e.stopPropagation();
         var box = document.getElementById('inbox');
+        shutTexts();
         if (box.hidden) { box.hidden = false; loadInbox(); }
         else box.hidden = true;
       });
@@ -396,12 +404,82 @@ window.Shell = (function () {
     });
   }
 
+  /* ---------------------------------------------- texts from customers */
+  var TEXTS_ALL = false;
+
+  function shutTexts() {
+    var box = document.getElementById('texts');
+    if (!box || box.hidden) return;
+    box.hidden = true;
+    document.getElementById('textsBtn').setAttribute('aria-expanded', 'false');
+  }
+
+  function mountTexts() {
+    var btn = document.getElementById('textsBtn'), box = document.getElementById('texts');
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      document.getElementById('inbox').hidden = true;
+      if (!box.hidden) return shutTexts();
+      box.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+      TEXTS_ALL = false;
+      loadTexts();
+    });
+    document.addEventListener('click', function (e) { if (!box.contains(e.target)) shutTexts(); });
+    document.getElementById('textsAll').addEventListener('click', function (e) {
+      e.stopPropagation();
+      TEXTS_ALL = !TEXTS_ALL;
+      loadTexts();
+    });
+  }
+
+  function phoneText(p) {
+    return /^\d{10}$/.test(p) ? '(' + p.slice(0, 3) + ') ' + p.slice(3, 6) + '-' + p.slice(6) : p;
+  }
+
+  function loadTexts() {
+    var list = document.getElementById('textsList');
+    document.getElementById('textsAll').textContent = TEXTS_ALL ? 'Show new' : 'Show all';
+    return api('/api/texts?filter=' + (TEXTS_ALL ? 'all' : 'new')).then(function (d) {
+      if (!d.items.length) {
+        list.innerHTML = '<div class="inboxempty">' + (TEXTS_ALL ? 'No texts from customers in the last 60 days.' : 'No new texts.') + '</div>';
+        return;
+      }
+      list.innerHTML = d.items.map(function (t, i) {
+        var about = t.roNumber ? 'RO ' + t.roNumber + (t.vehicle ? ' · ' + t.vehicle : '')
+          : t.leadNumber ? 'Lead ' + t.leadNumber : 'No file with this number';
+        return '<div class="inboxrow' + (t.unread ? '' : ' read') + '" data-i="' + i + '"' + (t.roId || t.leadId ? '' : ' style="cursor:default"') + '>' +
+          '<div class="inboxdot"></div><div class="inboxbody">' +
+          '<div class="inboxt">' + esc(t.name || phoneText(t.phone)) + (t.unread > 1 ? ' · ' + t.unread + ' new' : '') + '</div>' +
+          '<div class="inboxb" style="overflow-wrap:anywhere">' + esc(t.body) + '</div>' +
+          '<div class="inboxm">' + esc(about) + ' · ' + when(t.at) + (t.answered ? '' : ' · Not answered') + '</div>' +
+          (t.roId || t.leadId ? '' : '<div class="inboxm"><a href="tel:' + esc(t.phone) + '" style="color:var(--acc)">Call ' + esc(phoneText(t.phone)) + '</a></div>') +
+          '</div><button class="flip">' + (t.unread ? 'Read' : 'Unread') + '</button></div>';
+      }).join('');
+      Array.prototype.forEach.call(list.children, function (row) {
+        var t = d.items[Number(row.dataset.i)];
+        row.querySelector('.flip').addEventListener('click', function (e) {
+          e.stopPropagation();
+          api('/api/texts/' + t.id + '/read', { method: 'POST', body: JSON.stringify({ read: !!t.unread }) })
+            .then(loadTexts).then(refreshCount);
+        });
+        if (t.roId) row.addEventListener('click', function () { location.href = '/board.html?ro=' + t.roId + '&texts=1'; });
+        else if (t.leadId) row.addEventListener('click', function () {
+          api('/api/texts/' + t.id + '/read', { method: 'POST', body: JSON.stringify({ read: true }) })
+            .then(function () { location.href = '/crm.html?lead=' + t.leadId; });
+        });
+      });
+    }).catch(function (e) { list.innerHTML = '<div class="inboxempty">' + esc(e.message) + '</div>'; });
+  }
+
   function refreshCount() {
     return api('/api/inbox/count').then(function (d) {
       var b = document.getElementById('bellBadge');
       if (!b) return;
       b.textContent = d.unread;
       b.hidden = d.unread === 0;
+      var t = document.getElementById('textsBadge');
+      if (t) { t.textContent = d.texts || 0; t.hidden = !d.texts; }
     }).catch(function () {});
   }
 

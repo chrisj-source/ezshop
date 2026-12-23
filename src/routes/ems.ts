@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { reconcile, fireTrigger } from '../lib/pay';
+import { alreadyApproved } from '../lib/approval';
 import { PoolConnection, RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { tq, texec, tqOne, withTenantTx } from '../db/tenant';
 import { requireCompany, requireFeature } from '../middleware/context';
@@ -356,8 +357,7 @@ export async function registerEms(app: FastifyInstance): Promise<void> {
       updateCustomer?: boolean;
       updateMoney?: boolean;
       /* An accepted import overwrites what the estimate is authoritative about.
-         An initial estimate is a guess; what comes back approved is the answer,
-         and a supplement is more authoritative still. Set false to fill blanks
+         Importing never approves: see lib/approval. Set false to fill blanks
          only — the old behaviour, kept for a shop that wants it. */
       overwrite?: boolean;
     };
@@ -433,7 +433,7 @@ export async function registerEms(app: FastifyInstance): Promise<void> {
                      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [roNumber, clientId, vehicleId, insurerId, imp.claim_number ?? null,
              imp.policy_number ?? null, imp.date_of_loss ?? null,
-             imp.deductible_cents ?? null, imp.deductible_waived ? 1 : 0,
+             imp.deductible_cents ?? 0, imp.deductible_waived ? 1 : 0,
              imp.adjuster ?? null, imp.adjuster_phone ?? null, imp.adjuster_email ?? null,
              imp.total_cents ?? 0, ctx.user.id]);
           roId = r.insertId;
@@ -450,8 +450,7 @@ export async function registerEms(app: FastifyInstance): Promise<void> {
 
       const suppSeq = imp.supplement_seq as number | null;
 
-      /* Default is overwrite. An initial estimate is a guess; what comes back
-         approved is the answer. Pass overwrite:false to fill blanks only. */
+      /* Default is overwrite. Pass overwrite:false to fill blanks only. */
       const over = body.overwrite !== false;
       const actor = { user: ctx.user, roleLabel: ctx.roleLabel ?? null };
       const dollars = (v: unknown) => (isBlank(v) ? '—' : '$' + (Number(v) / 100).toFixed(2));
@@ -460,20 +459,29 @@ export async function registerEms(app: FastifyInstance): Promise<void> {
          because a field silently not moving is worse than one that moved. */
       const heldBack: string[] = [];
 
-      if (body.updateMoney !== false && imp.total_cents) {
-        const hours = lines.reduce((a, l) => a + Number(l.labor_hours ?? 0), 0);
+      /* An import is not an approval. Until the file is approved, the amount on
+         it is the latest estimate. After that the amount is what was approved,
+         so a new figure waits on the supplement until it is approved too. */
+      const hours = lines.reduce((a, l) => a + Number(l.labor_hours ?? 0), 0);
+      const total = Number(imp.total_cents ?? 0);
+      const approved = !created && await alreadyApproved(c, roId);
+      let held = false;
+      if (approved && body.updateMoney !== false && total) {
+        const [[now]] = await c.query<RowDataPacket[]>(
+          'SELECT COALESCE(end_prior_amount_cents, amount_cents) AS amount, labor_hours FROM repair_orders WHERE id = ?', [roId]);
+        held = (over || isBlank(now?.amount)) &&
+          (Number(now?.amount ?? 0) !== total || (hours > 0 && Math.abs(Number(now?.labor_hours ?? 0) - hours) > 0.004));
+      }
+
+      if (!approved && body.updateMoney !== false && imp.total_cents) {
         changed.push(...await applyFields(c, {
           table: 'repair_orders', where: 'id = ?', whereParams: [roId],
           overwrite: over, importId: id, roId, target: 'ro', area: 'Money', actor,
           fields: [
-            { col: 'amount_cents', label: 'Approval amount', next: imp.total_cents as number, format: dollars },
+            { col: 'amount_cents', label: 'Estimate amount', next: imp.total_cents as number, format: dollars },
             { col: 'labor_hours', label: 'Labor hours', next: hours || null }
           ]
         }));
-        /* The approval stamp is set once and never moved by a re-import — it is
-           what the commission ledger dates its line from. */
-        await c.query(
-          'UPDATE repair_orders SET approved_at = COALESCE(approved_at, NOW()) WHERE id = ?', [roId]);
       }
 
       if (body.updateVehicle !== false) {
@@ -590,15 +598,26 @@ export async function registerEms(app: FastifyInstance): Promise<void> {
         }
       }
 
-      if (suppSeq) {
-        const [existing] = await c.query<RowDataPacket[]>(
-          'SELECT id FROM supplements WHERE ro_id = ? AND seq = ?', [roId, suppSeq]);
-        if (!existing.length) {
+      /* 0 is a revised estimate with no supplement number, on an approved file. */
+      const seq = suppSeq ?? 0;
+      if (suppSeq || held) {
+        const [[was]] = await c.query<RowDataPacket[]>(
+          'SELECT id, state, requested_cents FROM supplements WHERE ro_id = ? AND seq = ?', [roId, seq]);
+        /* The same supplement sent again, already answered, asks nothing new. */
+        const same = was && !held && Number(was.requested_cents) === total;
+        if (!same) {
           await c.query(
-            `INSERT INTO supplements (ro_id, seq, state, requested_cents, approved_cents, sent_at, created_by)
-             VALUES (?, ?, 'approved', ?, ?, CURDATE(), ?)`,
-            [roId, suppSeq, imp.total_cents ?? 0, imp.total_cents ?? 0, ctx.user.id]);
+            `INSERT INTO supplements (ro_id, seq, state, requested_cents, held_total_cents, held_labor_hours, sent_at, created_by)
+             VALUES (?, ?, 'awaiting', ?, ?, ?, CURDATE(), ?)
+             ON DUPLICATE KEY UPDATE state = 'awaiting', requested_cents = VALUES(requested_cents), approved_cents = 0,
+               held_total_cents = VALUES(held_total_cents), held_labor_hours = VALUES(held_labor_hours),
+               sent_at = VALUES(sent_at), decided_at = NULL`,
+            [roId, seq, total, held ? total : null, held && hours ? hours : null, ctx.user.id]);
         }
+      }
+      if (held) {
+        heldBack.push(`${suppSeq ? `Supplement ${suppSeq}` : 'The new estimate'} is waiting for approval at ${dollars(total)}. ` +
+          'The approval amount on the file has not changed.');
       }
 
       await c.query(
@@ -626,7 +645,7 @@ export async function registerEms(app: FastifyInstance): Promise<void> {
       return { roId, created, changed, heldBack };
     });
 
-    /* An accepted estimate or supplement can move the approval amount, and the
+    /* An accepted estimate can move the amount on the file, and the
        commission is worked off it. Same rule as a hand edit: paid lines stand,
        the difference goes on this week. */
     if (result && (result as { roId?: number }).roId) {

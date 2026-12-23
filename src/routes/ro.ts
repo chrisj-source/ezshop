@@ -6,6 +6,8 @@ import { requireCompany, requireFeature, Ctx } from '../middleware/context';
 import { mayMoveTo, scrubMoney } from '../permissions';
 import { notify } from '../notify';
 import { fireTrigger, correctTrigger, isPreApproval, reconcile, paidCommission, decideReview, shopFeePct } from '../lib/pay';
+import { SCHEDULED_SLOT } from '../lib/coming';
+import { approveWaiting, denyWaiting, isWaiting } from '../lib/approval';
 import { payPlanEditors, roSplits, splitError, splitColumns, warnNoPlan } from '../lib/splits';
 import { referralFor } from '../lib/referrals';
 
@@ -93,7 +95,7 @@ export async function registerRepairOrders(app: FastifyInstance): Promise<void> 
       tq<RowDataPacket[]>(cid, `SELECT id, from_slot, to_slot, from_label, to_label, lane_changed, reason, is_rework, user_name, created_at
                                 FROM ro_status_history WHERE ro_id = ? ORDER BY created_at DESC, id DESC`, [id]),
       tq<RowDataPacket[]>(cid, `SELECT id, body, done, created_at FROM ro_promises WHERE ro_id = ? ORDER BY id`, [id]),
-      tq<RowDataPacket[]>(cid, `SELECT id, seq, state, block_level, requested_cents, approved_cents, sent_at, decided_at, note
+      tq<RowDataPacket[]>(cid, `SELECT id, seq, state, block_level, requested_cents, approved_cents, held_total_cents, sent_at, decided_at, note
                                 FROM supplements WHERE ro_id = ? ORDER BY seq`, [id]),
       tq<RowDataPacket[]>(cid, `SELECT id, service, vendor, state, out_at, back_at, cost_cents, po_number FROM sublets WHERE ro_id = ? ORDER BY id`, [id]),
       tq<RowDataPacket[]>(cid, `SELECT p.id, p.description, p.part_number, p.part_type, p.qty, p.qty_received,
@@ -581,6 +583,24 @@ export async function registerRepairOrders(app: FastifyInstance): Promise<void> 
     if (!await mayTouch(ctx, row.ro_id)) return reply.code(403).send({ error: 'Not your file' });
     if (!ctx.caps.addNotes && !ctx.caps.editRepairOrders) return reply.code(403).send({ error: 'Not permitted' });
     await texec(ctx.company!.id, 'DELETE FROM ro_promises WHERE id = ?', [id]);
+    return { ok: true };
+  });
+
+  /** Approve or turn down a waiting supplement on a car that is already in work. */
+  app.post('/api/ro/:id/supplements/:sid/decide', async (req, reply) => {
+    const ctx = requireCompany(req, reply);
+    if (!ctx) return;
+    if (!ctx.caps.money || !ctx.caps.editRepairOrders) return reply.code(403).send({ error: 'Not permitted' });
+    const p = req.params as { id: string; sid: string };
+    const id = Number(p.id), sid = Number(p.sid), cid = ctx.company!.id;
+    const { approved } = (req.body ?? {}) as { approved?: boolean };
+    if (typeof approved !== 'boolean') return reply.code(400).send({ error: 'Say whether it was approved.' });
+    if (!await mayTouch(ctx, id)) return reply.code(403).send({ error: 'Not your file' });
+
+    const who = { userId: ctx.user.id, userName: ctx.user.name };
+    const n = await withTenantTx(cid, c => approved ? approveWaiting(c, id, who, sid) : denyWaiting(c, id, sid, who));
+    if (!n) return reply.code(409).send({ error: 'That one is not waiting for approval.' });
+    if (approved) await reconcile(cid, id, `supplement approved by ${ctx.user.name}`).catch(e => req.log.error(e));
     return { ok: true };
   });
 
@@ -1466,7 +1486,19 @@ export async function applyMove(
         AND (tg.sort_order > pg.sort_order OR (tg.sort_order = pg.sort_order AND t.sort_order >= p.sort_order))`,
       [target.slot_id])) || !!target.is_terminal : false;
 
+    /* Moving out of an estimate or supplement status and into work is the
+       approval. Moving about inside either side is not. */
+    const approving = !!target && isWaiting(current.status_slot, current.group_id) && !isWaiting(target.slot_id, target.group_id);
+    let approvedNow = 0;
+    const arriving = !!target && current.status_slot === SCHEDULED_SLOT && target.slot_id !== SCHEDULED_SLOT;
+
     await withTenantTx(cid, async (c: PoolConnection) => {
+      /* The car was booked in and is here now. Days in shop start from this. */
+      if (arriving) await c.query('UPDATE repair_orders SET opened_at = NOW() WHERE id = ?', [id]);
+      if (approving) {
+        await c.query('UPDATE repair_orders SET approved_at = COALESCE(approved_at, NOW()) WHERE id = ?', [id]);
+        approvedNow = await approveWaiting(c, id, { userId: ctx.user.id, userName: ctx.user.name });
+      }
       if (target) {
         const laneChanged = (current.lane ?? null) !== (target.lane_key ?? null);
 
@@ -1543,7 +1575,7 @@ export async function applyMove(
          states (Awaiting Approval → Supplement Needed) is not approval. The
          stamp is first-wins, so a later supplement loop never re-dates it. */
       const fired: string[] = [];
-      if (target.slot_id === 'intake.arrived') fired.push('arrived');
+      if (target.slot_id === 'intake.arrived' || arriving) fired.push('arrived');
       if (isPreApproval(current.status_slot, current.group_id) && !isPreApproval(target.slot_id, target.group_id)) fired.push('approval');
       if (target.slot_id === 'deliver.pickup') fired.push('car_gone');
 
@@ -1553,5 +1585,7 @@ export async function applyMove(
           note: `on move to ${target.label}`
         }).catch(e => log.error(e));
       }
+      /* Commission follows the amount the approval put on the file. */
+      if (approvedNow) await reconcile(cid, id, `supplement approved by ${ctx.user.name}`).catch(e => log.error(e));
     }
 }

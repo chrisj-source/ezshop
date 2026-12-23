@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#1c2740">
 <title>Import — Easy Shop</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/shell.css?v=9">
+<link rel="stylesheet" href="/shell.css?v=10">
 <style>
   .pane { padding:0 18px 40px; }
   .drop {
@@ -98,7 +98,7 @@
   <div class="dbody" id="dBody"></div>
 </aside>
 
-<script src="/shell.js?v=10"></script>
+<script src="/shell.js?v=11"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc;
@@ -362,8 +362,9 @@
 
       h.push('<div class="sub" style="margin-top:8px;line-height:1.55">' +
         'Overwrite replaces what the file is carrying with what this estimate says — ' +
-        'the approval amount, the deductible, the claim and the contact details. ' +
-        'An initial estimate is a guess; what comes back approved is the answer. ' +
+        'the estimate amount, the deductible, the claim and the contact details. ' +
+        'Importing does not approve anything. An estimate or supplement is approved when the file is moved into work. ' +
+        'If the file was already approved, its amount stays the same until then. ' +
         'Every field that moves is written into the file\u2019s notes and the audit log, ' +
         'so nothing changes quietly. Untick it to fill blanks only.</div>');
 
@@ -448,7 +449,7 @@
             ? ' Overwritten: ' + ch.slice(0, 4).map(function (m) {
                 return m.label + ' ' + m.from + ' → ' + m.to;
               }).join('; ') + (ch.length > 4 ? ', and ' + (ch.length - 4) + ' more' : '') + '.'
-            : '');
+            : '') + ((r.heldBack || []).length ? ' ' + r.heldBack.join(' ') : '');
         msg.className = 'msg ok';
         /* A new file and a lead that looks like the same customer: ask before
            going to the board, so the lead stops being chased and the sale stays

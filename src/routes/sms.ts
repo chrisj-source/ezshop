@@ -112,6 +112,9 @@ export async function registerSms(app: FastifyInstance): Promise<void> {
        ORDER BY created_at, id`, dest ? [id, dest] : [id]).catch(() => []);
     await texec(cid, "UPDATE sms_messages SET read_at = NOW() WHERE ro_id = ? AND direction = 'in' AND read_at IS NULL", [id])
       .catch(() => undefined);
+    /* And this person's own Inbox copy of the same reply. */
+    await texec(cid, "UPDATE notifications SET read_at = NOW() WHERE user_id = ? AND ro_id = ? AND event_key = 'sms.reply' AND read_at IS NULL", [ctx.user.id, id])
+      .catch(() => undefined);
 
     const on = ctx.features.has('sms') && await smsReady(cid);
     const sup = dest ? await suppressionState('sms', dest, cid) : { suppressed: false };

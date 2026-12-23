@@ -392,6 +392,8 @@ CREATE TABLE supplements (
   block_level       ENUM('hard','soft','none') NOT NULL DEFAULT 'soft',
   requested_cents   BIGINT        NOT NULL DEFAULT 0,
   approved_cents    BIGINT        NOT NULL DEFAULT 0,
+  held_total_cents  BIGINT        NULL COMMENT 'the file amount once this is approved',
+  held_labor_hours  DECIMAL(7,2)  NULL COMMENT 'the labor hours once this is approved',
   sent_at           DATE          NULL,
   decided_at        DATE          NULL,
   note              VARCHAR(400)  NULL,

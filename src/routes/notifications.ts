@@ -4,6 +4,7 @@ import { tq, tqOne, texec } from '../db/tenant';
 import { requireCompany } from '../middleware/context';
 import { audit } from '../lib/audit';
 import { actorFrom } from './audit';
+import { unreadTexts } from './texts';
 import {
   ROUTE_ROLES, ROUTE_ASSIGNED, allRoutes, saveRoutes, routingConfigured,
   defaultRoutesFor, RouteRow
@@ -77,7 +78,7 @@ export async function registerNotifications(app: FastifyInstance): Promise<void>
       'SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL AND deleted_at IS NULL',
       [ctx.user.id]
     );
-    return { unread: Number(row.n ?? 0) };
+    return { unread: Number(row.n ?? 0), texts: await unreadTexts(ctx) };
   });
 
   /** One message and its delivery record — in-app now, email and SMS later. */
