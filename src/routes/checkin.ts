@@ -110,7 +110,7 @@ export async function registerCheckin(app: FastifyInstance): Promise<void> {
         });
       }
       const key = storageKey(cid, ext);
-      const bytes = await writeStream(key, part.file);
+      const bytes = await writeStream(key, part.file, req.raw);
 
       if (part.fieldname.startsWith('thumb')) {
         thumbs.set(part.fieldname.slice(5), { key });
@@ -152,6 +152,9 @@ export async function registerCheckin(app: FastifyInstance): Promise<void> {
       hail: 'pdr', dent: 'pdr', collision: 'conventional',
       both: 'both', detail: 'undecided', undecided: 'undecided'
     };
+
+    /* The phone sends the photos after this, one at a time, and says how many. */
+    const coming = photos.length || Math.min(500, Math.max(0, Math.floor(Number(fields.photoCount) || 0)));
 
     const roId = await withTenantTx(cid, async (c) => {
       let clientId: number | null = fields.clientId ? Number(fields.clientId) : null;
@@ -230,7 +233,7 @@ export async function registerCheckin(app: FastifyInstance): Promise<void> {
 
       await c.query(
         `INSERT INTO ro_notes (ro_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
-        [id, `Checked in from a phone${photos.length ? ` with ${photos.length} intake photo${photos.length === 1 ? '' : 's'}` : ''}.`,
+        [id, `Checked in from a phone${coming ? ` with ${coming} intake photo${coming === 1 ? '' : 's'}` : ''}.`,
          ctx.user.id, ctx.user.name]
       );
 

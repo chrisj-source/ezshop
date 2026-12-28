@@ -1,3 +1,4 @@
+import type { IncomingMessage } from 'node:http';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -45,16 +46,29 @@ export function absolutePath(key: string): string {
   return resolved;
 }
 
-export async function writeStream(key: string, stream: NodeJS.ReadableStream): Promise<number> {
+/**
+ * `from` is the request the bytes come in on. When a phone loses signal part way
+ * the file stream just goes quiet, with no error, so the request closing early is
+ * what ends the wait and clears up the half photo.
+ */
+export async function writeStream(key: string, stream: NodeJS.ReadableStream, from?: IncomingMessage): Promise<number> {
   const abs = absolutePath(key);
   await fsp.mkdir(path.dirname(abs), { recursive: true });
   let bytes = 0;
   await new Promise<void>((resolve, reject) => {
     const out = fs.createWriteStream(abs);
     stream.on('data', (c: Buffer) => { bytes += c.length; });
-    stream.on('error', reject);
+    const giveUp = (e: Error) => {
+      from?.off('close', cut);
+      out.once('close', () => { fsp.rm(abs, { force: true }).catch(() => undefined).then(() => reject(e)); });
+      out.destroy();
+    };
+    const cut = () => { if (!from?.complete) giveUp(new Error('The upload was cut off')); };
+    if (from?.destroyed && !from.complete) return cut();
+    from?.on('close', cut);
+    stream.on('error', giveUp);
     out.on('error', reject);
-    out.on('finish', () => resolve());
+    out.on('finish', () => { from?.off('close', cut); resolve(); });
     stream.pipe(out);
   });
   return bytes;

@@ -5,6 +5,7 @@ import { requireCompany, requireFeature } from '../middleware/context';
 import { extAllowed, extOfKey, extensionOf, removeFile, serveAs, storageKey, writeBuffer, writeStream } from '../lib/storage';
 import { EDGES, heicToJpeg, imageSize, resizeToKey } from '../lib/media';
 import { leadPhotosToFile } from '../lib/leaddocs';
+import { batchNote, keepBatchNote, onceOnly, uploadId } from '../lib/uploads';
 import { mayReadLeads } from '../permissions';
 import { notify } from '../notify';
 import { consentReady, consentText, normalise, recordConsent } from '../lib/consent';
@@ -147,7 +148,7 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
         });
       }
       const key = storageKey(cid, ext);
-      const bytes = await writeStream(key, part.file);
+      const bytes = await writeStream(key, part.file, req.raw);
 
       if (part.fieldname.startsWith('thumb')) {
         thumbs.set(part.fieldname.slice(5), key);
@@ -270,7 +271,7 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
 
       await c.query(
         `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
-        [leadId, `Written on the road by ${ctx.user.name}${shots.length ? ' with a contract photo' : ''}.`,
+        [leadId, `Written on the road by ${ctx.user.name}${shots.length || Number(fields.photoCount) > 0 ? ' with a contract photo' : ''}.`,
          ctx.user.id, ctx.user.name]);
 
       let appointmentId: number | null = null;
@@ -409,11 +410,20 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
   app.post('/api/leads/:id/documents', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    if (!requireFeature(ctx, 'leads', reply)) return;
+    /* The sales app sends its contract photos here, right after the write-up. */
+    if (!ctx.features.has('msales') && !requireFeature(ctx, 'leads', reply)) return;
     if (!ctx.caps.manageLeads) return reply.code(403).send({ error: 'Not permitted' });
     if (!req.isMultipart()) return reply.code(400).send({ error: 'Expected a file upload' });
     const cid = ctx.company!.id;
     const id = Number((req.params as { id: string }).id);
+    const q = req.query as { up?: string; batch?: string };
+    const mine = `lead:${cid}:${id}:${ctx.user.id}:`;
+    const up = uploadId(q.up), batch = uploadId(q.batch);
+
+    return onceOnly(up && mine + up, () => fileThem(), () => { req.raw.resume(); });
+
+    async function fileThem() {
+    if (!ctx) return;
     const lead = await tqOne<RowDataPacket>(cid, 'SELECT ro_id, deleted_at FROM leads WHERE id = ?', [id]);
     if (!lead) return reply.code(404).send({ error: 'No such lead' });
     if (lead.deleted_at) return reply.code(400).send({ error: 'That lead is deleted. Restore it first.' });
@@ -435,7 +445,7 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
         return reply.code(415).send({ error: `Cannot accept a .${ext} file. Photos (JPEG, PNG, HEIC, GIF) and PDFs only.` });
       }
       const key = storageKey(cid, ext);
-      const bytes = await writeStream(key, part.file);
+      const bytes = await writeStream(key, part.file, req.raw);
       if ((part.file as unknown as { truncated?: boolean }).truncated) {
         await removeFile(key);
         await drop();
@@ -471,11 +481,22 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [id, m.name.slice(0, 190), m.key, thumb, m.mime.slice(0, 96), w || null, h || null, m.bytes, ctx.user.id, ctx.user.name]);
     }
-    const n = main.size;
-    await texec(cid, `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
-      [id, `${n} work order photo${n === 1 ? '' : 's'} added.`, ctx.user.id, ctx.user.name]);
+    /* Photos picked together are one line in the history, however many requests. */
+    const key = batch && mine + batch;
+    const had = batchNote(key);
+    const n = main.size + (had?.count ?? 0);
+    const line = `${n} work order photo${n === 1 ? '' : 's'} added.`;
+    if (had) {
+      await texec(cid, 'UPDATE lead_events SET body = ? WHERE id = ?', [line, had.noteId]);
+      keepBatchNote(key, had.noteId, n);
+    } else {
+      const ev = await texec(cid, `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
+        [id, line, ctx.user.id, ctx.user.name]);
+      keepBatchNote(key, ev.insertId, n);
+    }
     if (lead.ro_id) await leadPhotosToFile(cid, id, Number(lead.ro_id), ctx.user);
-    return { ok: true, photos: n };
+    return { ok: true, photos: main.size };
+    }
   });
 
   /** Off the lead. A copy already on the repair order stays there. */

@@ -1,3 +1,19 @@
+# a0.8.37 — sending photos from a phone — 28 Dec 2026
+
+- Photos are opened and shrunk one at a time and sent one per request, with up to three more tries
+  when the connection drops. They were all opened together and sent as one request, so an iPhone
+  ran out of memory, sent full-size originals, and one failure lost the whole selection.
+- Photos that still fail are kept, with a button to send them again: on the board, a lead,
+  check-in and the sales app. The screen counts them as they go.
+- iPhone HEIC photos are shrunk on the phone where the browser can read them.
+- Check-in offers the photo library as well as the camera. It opened the camera only, for one
+  picture at a time. Check-in and the sales app save the record first, then send the photos.
+- A photo sent again after a lost answer is not filed twice. One note per selection, not per photo.
+- An upload cut off part way ends at once and leaves no half photo on disk.
+- Tested in a desktop browser at phone size with dropped connections, not on an iPhone.
+
+No migration.
+
 # a0.8.36 — moving a car between locations: finding the button — 23 Dec 2026
 
 - An Easy Shop administrator who opens a shop as its owner can now move and copy between locations.

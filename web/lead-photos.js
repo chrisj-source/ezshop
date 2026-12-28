@@ -13,32 +13,31 @@ window.LeadPhotos = (function () {
   /* A label around the input: some phones ignore a scripted click on a hidden one. */
   function add(text) { return '<label class="lp-add"><span>' + text + '</span><input type="file" accept="image/*,application/pdf" multiple></label>'; }
 
-  function upload(leadId, files) {
-    return Photos.prepareAll(files).then(function (items) {
-      var fd = new FormData();
-      items.forEach(function (it, i) { Photos.appendTo(fd, i, it.file, it.prepared); });
-      return fetch('/api/leads/' + leadId + '/documents', { method: 'POST', body: fd });
-    }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) {
-        if (!r.ok) throw new Error(j.error || 'The photo did not upload. Try again.');
-        return j;
-      });
-    });
+  /* Answers the ones that did not go, and why. */
+  function upload(leadId, items, step) {
+    return Photos.send(items, { url: '/api/leads/' + leadId + '/documents', onStep: step });
+  }
+  function missed(out, total) {
+    return out.failed.length + ' of ' + total + ' photo' + (total === 1 ? '' : 's') + ' did not upload. ' + (out.error || '');
   }
 
   /* Holds the chosen files. mount() may be called again after a redraw. */
   function picker() {
-    var list = [], el = null;
+    var list = [], el = null, getting = 0;
     function draw() {
       if (!el) return;
       css();
       el.innerHTML = '<div class="lp"><div class="lp-h">Work order photo</div>' +
         (list.length ? '<div class="lp-g">' + list.map(function (s, i) {
-          return '<div class="lp-t">' + (Photos.isImage(s.file) ? '<img src="' + s.url + '" alt="' + esc(s.file.name) + '">' : '<span class="lp-f">' + (/pdf$/i.test(s.file.name) ? 'PDF' : 'Photo') + '</span>') +
+          return '<div class="lp-t">' + (s.prepared.thumb || Photos.isImage(s.file) ? '<img src="' + s.url + '" alt="' + esc(s.file.name) + '">' : '<span class="lp-f">' + (/pdf$/i.test(s.file.name) ? 'PDF' : 'Photo') + '</span>') +
             '<button type="button" class="lp-x" data-rm="' + i + '" aria-label="Remove ' + esc(s.file.name) + '">&times;</button></div>';
-        }).join('') + '</div>' : '') + add(list.length ? 'Add another photo' : 'Add a work order photo') + '</div>';
+        }).join('') + '</div>' : '') + (getting ? '<div class="lp-m" role="status">Getting ' + getting + ' photo' + (getting === 1 ? '' : 's') + ' ready…</div>' : '') +
+        add(list.length ? 'Add another photo' : 'Add a work order photo') + '</div>';
       el.querySelector('input').addEventListener('change', function (e) {
-        Array.prototype.forEach.call(e.target.files, function (f) { list.push({ file: f, url: URL.createObjectURL(f) }); });
+        var n = e.target.files.length;
+        if (!n) return;
+        getting += n;
+        Photos.take(e.target.files).then(function (got) { getting -= n; list = list.concat(got); draw(); });
         draw();
       });
       Array.prototype.forEach.call(el.querySelectorAll('[data-rm]'), function (b) {
@@ -47,19 +46,23 @@ window.LeadPhotos = (function () {
     }
     return {
       mount: function (e) { el = e; draw(); },
-      count: function () { return list.length; },
+      count: function () { return list.length + getting; },
       /* Never rejects: the lead is already saved by now. Answers an error message, or null. */
       send: function (leadId) {
-        if (!list.length) return Promise.resolve(null);
-        return upload(leadId, list.map(function (s) { return s.file; })).then(function () {
-          list.forEach(function (s) { URL.revokeObjectURL(s.url); });
-          return null;
-        }, function (e) { return e.message; });
+        return Photos.settled().then(function () {
+          if (!list.length) return null;
+          var n = list.length;
+          return upload(leadId, list).then(function (out) {
+            list.forEach(function (s) { if (out.failed.indexOf(s) < 0) URL.revokeObjectURL(s.url); });
+            list = out.failed;
+            return out.failed.length ? missed(out, n) : null;
+          });
+        });
       }
     };
   }
 
-  function panel(el, leadId, canAdd, changed) {
+  function panel(el, leadId, canAdd, changed, left) {
     if (!el) return;
     css();
     fetch('/api/leads/' + leadId + '/documents').then(function (r) { if (!r.ok) throw new Error(); return r.json(); }).then(function (d) {
@@ -75,14 +78,24 @@ window.LeadPhotos = (function () {
       var msg = el.querySelector('.lp-m');
       function fail(e) { msg.textContent = e.message; msg.className = 'lp-m err'; }
       var inp = el.querySelector('input');
-      if (inp) inp.addEventListener('change', function () {
-        if (!inp.files.length) return;
-        msg.textContent = 'Uploading…'; msg.className = 'lp-m';
-        var files = Array.prototype.slice.call(inp.files);
+      function go(files) {
+        msg.className = 'lp-m';
         inp.disabled = true;
-        upload(leadId, files).then(function () { panel(el, leadId, canAdd, changed); if (changed) changed('Photo added.'); })
-          .catch(function (e) { inp.disabled = false; inp.value = ''; fail(e); });
+        upload(leadId, files, function (n, of) {
+          msg.textContent = 'Uploading ' + n + ' of ' + of + '… Keep this page open.';
+        }).then(function (out) {
+          if (changed && out.sent.length) changed(out.sent.length === 1 ? 'Photo added.' : out.sent.length + ' photos added.');
+          panel(el, leadId, canAdd, changed, out.failed.length ? { items: out.failed, text: missed(out, files.length) } : null);
+        });
+      }
+      if (inp) inp.addEventListener('change', function () {
+        if (inp.files.length) go(Array.prototype.slice.call(inp.files));
       });
+      if (left && inp) {
+        msg.className = 'lp-m err';
+        msg.innerHTML = esc(left.text) + '<br><button type="button" class="lp-add" style="margin-top:8px">Send ' + (left.items.length === 1 ? 'it' : 'them') + ' again</button>';
+        msg.querySelector('button').addEventListener('click', function () { go(left.items); });
+      }
       Array.prototype.forEach.call(el.querySelectorAll('[data-del]'), function (b) {
         b.addEventListener('click', function () {
           if (!window.confirm('Remove this photo from the lead? It cannot be brought back.')) return;

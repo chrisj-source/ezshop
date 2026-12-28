@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.36**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.37**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -279,6 +279,20 @@ new lead form, on the lead, or as the contract photo in the sales app.
   two must never share a key. `lead_documents.ro_document_id` stops a photo being filed twice.
 - **Unlinking takes them back off the file.** Removing one from the lead does not.
 - Filed as `work_order`, which is not a financial document.
+
+## Sending photos
+
+Rebuilt 28 Dec 2026, a0.8.37 (`web/photos.js`, `lib/uploads.ts`), because an iPhone could not
+send more than one or two at a time.
+
+- **One picture is opened at a time and one file goes per request**, through `Photos.send`.
+  Do not go back to one request for the batch: a dropped signal then loses every photo.
+- **A form makes its record first and sends the photos after** (check-in, the sales app, a new
+  lead), so a lost photo never costs the record. What failed stays on screen to send again.
+- **`up` in the address names one photo, `batch` one selection.** The first stops a resent photo
+  being filed twice, the second keeps one note per selection. Both are held in memory.
+- **No `capture` on a photo input.** On an iPhone it opens the camera for a single picture.
+- **Pass `req.raw` to `writeStream`.** Without it a cut-off upload never ends.
 
 ## Added statuses
 

@@ -12,6 +12,7 @@ import { makeDerivatives } from '../jobs/derivatives';
 import { audit } from '../lib/audit';
 import { actorFrom } from './audit';
 import { mayTouch } from './ro';
+import { batchNote, keepBatchNote, onceOnly, uploadId } from '../lib/uploads';
 
 /**
  * Financial documents (`is_money_doc`) are readable by the `money` capability
@@ -61,19 +62,30 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
   app.post('/api/ro/:id/documents', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    if (!requireFeature(ctx, 'docs', reply)) return;
+    const q = req.query as { up?: string; batch?: string; intake?: string };
+    /* Check-in makes the file first and sends its photos after. They are filed
+       whether or not the shop has Documents, as they were when they rode along. */
+    const intake = q.intake === '1' && !!ctx.caps.editRepairOrders;
+    if (!intake && !requireFeature(ctx, 'docs', reply)) return;
 
     const roId = Number((req.params as { id: string }).id);
     const cid = ctx.company!.id;
+    const mine = `ro:${cid}:${roId}:${ctx.user.id}:`;
+    const up = uploadId(q.up), batch = uploadId(q.batch);
+
+    return onceOnly(up && mine + up, () => fileThem(), () => { req.raw.resume(); });
+
+    async function fileThem() {
+    if (!ctx) return;
 
     const ro = await tqOne<RowDataPacket>(cid, 'SELECT id FROM repair_orders WHERE id = ?', [roId]);
     if (!ro) return reply.code(404).send({ error: 'No such repair order' });
     if (!req.isMultipart()) return reply.code(400).send({ error: 'Expected a file upload' });
 
     /* A technician shoots damage photos; paperwork is the office's. */
-    const photosOnly = !ctx.caps.viewPaperwork;
+    const photosOnly = intake || !ctx.caps.viewPaperwork;
 
-    let docType: string | null = null;
+    let docType: string | null = intake ? 'photos_intake' : null;
     let labelOverride: string | null = null;
 
     // fieldname suffix -> the pieces of one upload
@@ -86,7 +98,7 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
     for await (const part of req.parts()) {
       if (part.type === 'field') {
         const v = String(part.value);
-        if (part.fieldname === 'docType') docType = v || null;
+        if (part.fieldname === 'docType') docType = intake ? docType : v || null;
         else if (part.fieldname === 'label') labelOverride = v || null;
         else if (part.fieldname.startsWith('dim')) {
           const i = part.fieldname.slice(3);
@@ -107,7 +119,7 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
         });
       }
       const key = storageKey(cid, ext);
-      const bytes = await writeStream(key, part.file);
+      const bytes = await writeStream(key, part.file, req.raw);
 
       if ((part.file as unknown as { truncated?: boolean }).truncated) {
         await removeFile(key);
@@ -187,14 +199,22 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
     /* The note is read by the whole floor, so it names only what the whole floor
        can open. Financial uploads are recorded in the audit log instead. */
     const open = saved.filter(s => !s.money), fin = saved.filter(s => s.money);
-    if (open.length) {
-      await texec(cid,
-        `INSERT INTO ro_notes (ro_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
-        [roId, open.length === 1
-          ? `Document added: ${open[0].label}.`
-          : `${open.length} documents added.`,
-         ctx.user.id, ctx.user.name]
-      );
+    /* Check-in already wrote its own note. Photos picked together share one. */
+    if (open.length && !intake) {
+      const key = batch && mine + batch;
+      const had = batchNote(key);
+      const n = open.length + (had?.count ?? 0);
+      if (had) {
+        await texec(cid, 'UPDATE ro_notes SET body = ? WHERE id = ?', [`${n} documents added.`, had.noteId]);
+        keepBatchNote(key, had.noteId, n);
+      } else {
+        const note = await texec(cid,
+          `INSERT INTO ro_notes (ro_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
+          [roId, n === 1 ? `Document added: ${open[0].label}.` : `${n} documents added.`,
+           ctx.user.id, ctx.user.name]
+        );
+        keepBatchNote(key, note.insertId, n);
+      }
     }
     for (const f of fin) {
       const typeLabel = DOC_TYPES.find(d => d.key === f.type)?.label ?? f.type;
@@ -215,6 +235,7 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
       pending: (blind ? open : saved).filter(s => s.pending).length,
       rejected
     };
+    }
   });
 
   /**

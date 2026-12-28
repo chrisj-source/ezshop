@@ -208,12 +208,12 @@
   <div class="keyroom"></div>
 </main>
 
-<script src="/photos.js?v=5"></script>
+<script src="/photos.js?v=6"></script>
 <script src="/shell.js?v=11"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc;
-  var ME = null, STEP = 0, PHOTOS = [], STREAM = null, READER = null, SCAN_TIMER = null;
+  var ME = null, STEP = 0, PHOTOS = [], GETTING = 0, STREAM = null, READER = null, SCAN_TIMER = null;
   var ACCOUNTS = [];
   var LAST_ANNOUNCED = -1;
 
@@ -229,6 +229,7 @@
 
   /* Asked by the shell before it switches shops. */
   Shell.unsaved = function () {
+    if (document.getElementById('sending')) return true;
     if (document.querySelector('.finished')) return false;
     collect();
     return !!(PHOTOS.length || Object.keys(D).some(function (k) { return String(D[k] || '').trim(); }));
@@ -451,9 +452,10 @@
             '<button data-rm="' + i + '" aria-label="Remove intake photo ' + n + '">&times;</button></li>';
         }).join('') +
         '<li><button class="addphoto" id="addPhoto">Add<br>photo</button></li></ul>' +
-        '<input type="file" id="photoInput" accept="image/*" capture="environment" multiple hidden>' +
+        '<input type="file" id="photoInput" accept="image/*" multiple hidden>' +
         '<div class="hint" role="status" aria-live="polite">' + PHOTOS.length + ' photo' +
-        (PHOTOS.length === 1 ? '' : 's') + ' attached</div>' +
+        (PHOTOS.length === 1 ? '' : 's') + ' attached' +
+        (GETTING ? '. Getting ' + GETTING + ' more ready…' : '') + '</div>' +
         (D.payType === 'wholesale'
           ? '<div class="fields" style="margin-top:14px"><div>' +
             '<label class="fl" for="damageNote">Damage note</label>' +
@@ -688,8 +690,13 @@
       add.addEventListener('click', function () { $('photoInput').click(); });
       $('photoInput').addEventListener('change', function (e) {
         collect();
-        Array.prototype.forEach.call(e.target.files, function (file) {
-          PHOTOS.push({ file: file, url: URL.createObjectURL(file) });
+        var n = e.target.files.length;
+        if (!n) return;
+        GETTING += n;
+        Photos.take(e.target.files).then(function (got) {
+          GETTING -= n;
+          PHOTOS = PHOTOS.concat(got);
+          if ($('photoInput')) { collect(); render(); }
         });
         render();
       });
@@ -1060,38 +1067,62 @@
       fd.append('amountCents', String(Math.round(Number(D.amount) * 100)));
     }
 
-    msg.textContent = 'Resizing ' + PHOTOS.length + ' photo' + (PHOTOS.length === 1 ? '' : 's') + '…';
+    msg.textContent = 'Checking in…';
     msg.className = 'msg ok';
 
-    Photos.prepareAll(PHOTOS.map(function (p) { return p.file; })).then(function (items) {
-      items.forEach(function (it, i) { Photos.appendTo(fd, i, it.file, it.prepared); });
+    /* The repair order first, then its photos one at a time. A weak signal then
+       costs a photo that can be sent again, never the check-in. */
+    Photos.settled().then(function () {
+      if (PHOTOS.length) fd.append('photoCount', String(PHOTOS.length));
       return fetch('/api/checkin', { method: 'POST', body: fd });
     })
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
       .then(function (res) {
-        btn.disabled = false;
-        if (!res.ok) { msg.textContent = res.j.error; msg.className = 'msg err'; return; }
-        PHOTOS.forEach(function (p) { URL.revokeObjectURL(p.url); });
-        $('stage').innerHTML = '<div class="finished" role="status">' +
-          '<div class="f-l">Checked in</div>' +
-          '<h2 class="finishedro" id="stepTitle" tabindex="-1">' + esc(res.j.roNumber) + '</h2>' +
-          '<div class="stepnote">' + res.j.photos + ' photo' + (res.j.photos === 1 ? '' : 's') +
-          ' filed. The car is on the board at Vehicle Arrived.</div>' +
-          '<div class="row" style="justify-content:center;margin-top:22px">' +
-          '<a class="btn" href="/board.html?ro=' + res.j.id + '">Open the file</a>' +
-          '<button class="btn btn-ghost" id="again">Check in another</button></div></div>';
+        if (!res.ok) { btn.disabled = false; msg.textContent = res.j.error; msg.className = 'msg err'; return; }
         $('crumbs').innerHTML = '';
         $('crumbs').removeAttribute('aria-label');
         $('crumbs').removeAttribute('role');
-        $('stepAnnounce').textContent = 'Checked in as repair order ' + res.j.roNumber + '.';
-        $('stepTitle').focus({ preventScroll: true });
-        $('again').addEventListener('click', function () { location.reload(); });
+        sendPhotos(res.j, PHOTOS, 0);
       })
       .catch(function () {
         btn.disabled = false;
         msg.textContent = 'Could not reach the server.';
         msg.className = 'msg err';
       });
+  }
+
+  /* The repair order exists by now, so nothing here goes back to the form. */
+  function sendPhotos(ro, items, before) {
+    if (!items.length) return finished(ro, before, null);
+    $('stage').innerHTML = '<div class="finished"><div class="f-l">Checked in</div>' +
+      '<h2 class="finishedro">' + esc(ro.roNumber) + '</h2>' +
+      '<div class="stepnote" id="sending" role="status"></div></div>';
+    Photos.send(items, {
+      url: '/api/ro/' + ro.id + '/documents?intake=1',
+      onStep: function (n, of) {
+        $('sending').textContent = 'Sending photo ' + n + ' of ' + of + '. Keep this page open.';
+      }
+    }).then(function (out) { finished(ro, before + out.sent.length, out.failed.length ? out : null); });
+  }
+
+  function finished(ro, count, left) {
+        $('stage').innerHTML = '<div class="finished" role="status">' +
+          '<div class="f-l">Checked in</div>' +
+          '<h2 class="finishedro" id="stepTitle" tabindex="-1">' + esc(ro.roNumber) + '</h2>' +
+          '<div class="stepnote">' + count + ' photo' + (count === 1 ? '' : 's') +
+          ' filed. The car is on the board at Vehicle Arrived.</div>' +
+          (left ? '<div class="msg err" style="display:block">' + left.failed.length + ' photo' + (left.failed.length === 1 ? '' : 's') +
+            ' did not upload. ' + esc(left.error || '') + '</div>' +
+            '<div class="row" style="justify-content:center;margin-top:14px"><button class="btn" id="sendAgain">Send ' +
+            (left.failed.length === 1 ? 'it' : 'them') + ' again</button></div>' : '') +
+          '<div class="row" style="justify-content:center;margin-top:22px">' +
+          '<a class="btn" href="/board.html?ro=' + ro.id + '">Open the file</a>' +
+          '<button class="btn btn-ghost" id="again">Check in another</button></div></div>';
+        $('stepAnnounce').textContent = 'Checked in as repair order ' + ro.roNumber + '.' +
+          (left ? ' ' + left.failed.length + ' photos did not upload.' : '');
+        $('stepTitle').focus({ preventScroll: true });
+        $('again').addEventListener('click', function () { location.reload(); });
+        if (left) $('sendAgain').addEventListener('click', function () { sendPhotos(ro, left.failed, count); });
   }
 
   window.addEventListener('beforeunload', stopCamera);

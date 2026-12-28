@@ -145,12 +145,12 @@
   <div id="stage"></div>
 </div>
 
-<script src="/photos.js?v=5"></script>
+<script src="/photos.js?v=6"></script>
 <script src="/shell.js?v=11"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc;
-  var ME = null, STEP = 0, SHOTS = [], CAP = null, VIEW = 'new';
+  var ME = null, STEP = 0, SHOTS = [], GETTING = 0, CAP = null, VIEW = 'new';
   var D = {
     firstName: '', lastName: '', phone: '', email: '',
     address: '', city: '', addrState: '', zip: '',
@@ -254,7 +254,7 @@
         '<input type="file" id="shotInput" accept="image/*" multiple ' +
         'style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none"></label>' +
         '<div class="hint">' + SHOTS.length + ' photo' + (SHOTS.length === 1 ? '' : 's') +
-        ' attached. Photos are shrunk on the phone before they upload.</div>' +
+        ' attached' + (GETTING ? '. Getting ' + GETTING + ' more ready…' : '. Photos are shrunk on the phone before they upload.') + '</div>' +
         '</div>' + foot('Back', 'Next: drop-off');
     }
 
@@ -386,8 +386,13 @@
     var add = $('addShot');
     if (add) {
       $('shotInput').addEventListener('change', function (e) {
-        Array.prototype.forEach.call(e.target.files, function (file) {
-          SHOTS.push({ file: file, url: URL.createObjectURL(file) });
+        var n = e.target.files.length;
+        if (!n) return;
+        GETTING += n;
+        Photos.take(e.target.files).then(function (got) {
+          GETTING -= n;
+          SHOTS = SHOTS.concat(got);
+          if ($('shotInput')) render();
         });
         render();
       });
@@ -442,7 +447,7 @@
     }
 
     btn.disabled = true;
-    msg.textContent = SHOTS.length ? 'Resizing photos…' : 'Sending…';
+    msg.textContent = 'Sending…';
     msg.className = 'msg ok';
 
     var fd = new FormData();
@@ -455,17 +460,45 @@
     if (D.selfDeliver) fd.append('selfDeliver', '1');
     if (D.textUpdates) fd.append('textUpdates', '1');
 
-    Photos.prepareAll(SHOTS.map(function (s) { return s.file; })).then(function (items) {
-      items.forEach(function (it, i) { Photos.appendTo(fd, i, it.file, it.prepared); });
+    /* The lead first, then its photos one at a time, so a weak signal never
+       costs the write-up. */
+    Photos.settled().then(function () {
+      if (SHOTS.length) fd.append('photoCount', String(SHOTS.length));
       return fetch('/api/sales/opportunity', { method: 'POST', body: fd });
     }).then(function (r) {
       return r.json().then(function (j) { return { ok: r.ok, j: j }; });
     }).then(function (res) {
-      btn.disabled = false;
-      if (!res.ok) { msg.textContent = res.j.error; msg.className = 'msg err'; return; }
-
-      SHOTS.forEach(function (s) { URL.revokeObjectURL(s.url); });
+      if (!res.ok) { btn.disabled = false; msg.textContent = res.j.error; msg.className = 'msg err'; return; }
       $('crumbs').innerHTML = '';
+      sendShots(res, SHOTS, 0);
+    }).catch(function () {
+      btn.disabled = false;
+      msg.textContent = 'Could not reach the server.';
+      msg.className = 'msg err';
+    });
+  }
+
+  /* The lead exists by now, so nothing here goes back to the form. */
+  function sendShots(res, items, before) {
+    if (!items.length) return written(res, before, null);
+    lockTabs(true);
+    $('stage').innerHTML = '<div class="finished"><div class="f-l">Written</div>' +
+      '<div class="finishednum">' + esc(res.j.leadNumber) + '</div>' +
+      '<div class="stepnote" id="sending" role="status"></div></div>';
+    Photos.send(items, {
+      url: '/api/leads/' + res.j.leadId + '/documents',
+      onStep: function (n, of) {
+        if ($('sending')) $('sending').textContent = 'Sending photo ' + n + ' of ' + of + '. Keep this page open.';
+      }
+    }).then(function (out) { written(res, before + out.sent.length, out.failed.length ? out : null); });
+  }
+
+  function lockTabs(on) {
+    Array.prototype.forEach.call(document.querySelectorAll('.saletabs button'), function (b) { b.disabled = on; });
+  }
+
+  function written(res, count, left) {
+    lockTabs(false);
       $('stage').innerHTML = '<div class="finished">' +
         '<div class="f-l">Written</div>' +
         '<div class="finishednum">' + esc(res.j.leadNumber) + '</div>' +
@@ -473,11 +506,15 @@
         (res.j.appointmentId
           ? 'Drop off booked for ' + esc(D.dropDay) + (D.dropTime ? ' at ' + clock(D.dropTime) : '') + '. The shop has it.'
           : 'You are bringing it in. The shop has the lead.') +
-        (res.j.photos ? '<br>' + res.j.photos + ' photo' + (res.j.photos === 1 ? '' : 's') + ' filed.' : '') +
+        (count ? '<br>' + count + ' photo' + (count === 1 ? '' : 's') + ' filed.' : '') +
         (res.j.textUpdates === 'on' ? '<br>Text updates are on.' : '') +
         (res.j.textUpdates === 'stopped'
           ? '<br>Text updates are off. This number replied STOP, and only the customer can undo that by texting START.' : '') +
         '</div>' +
+        (left ? '<div class="msg err" style="display:block">' + left.failed.length + ' photo' + (left.failed.length === 1 ? '' : 's') +
+          ' did not upload. ' + esc(left.error || '') + '</div>' +
+          '<div class="row" style="justify-content:center;margin-top:14px"><button class="btn" id="sendAgain">Send ' +
+          (left.failed.length === 1 ? 'it' : 'them') + ' again</button></div>' : '') +
         '<div class="row" style="justify-content:center;margin-top:22px">' +
         '<button class="btn" id="again">Write another</button>' +
         '<button class="btn btn-ghost" id="goMine">See mine</button></div></div>';
@@ -491,11 +528,7 @@
         api('/api/sales/capacity?days=10').then(function (c) { CAP = c; render(); });
       });
       $('goMine').addEventListener('click', function () { VIEW = 'mine'; syncTabs(); render(); });
-    }).catch(function () {
-      btn.disabled = false;
-      msg.textContent = 'Could not reach the server.';
-      msg.className = 'msg err';
-    });
+      if (left) $('sendAgain').addEventListener('click', function () { sendShots(res, left.failed, count); });
   }
 
   /* ---------------------------------------------------------------- mine */

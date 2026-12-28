@@ -765,7 +765,7 @@
 </div>
 <div id="coPrint" aria-hidden="true"></div>
 
-<script src="/photos.js?v=5"></script>
+<script src="/photos.js?v=6"></script>
 <script src="/shell.js?v=11"></script>
 <script src="/transfer.js?v=2"></script>
 <script>
@@ -4230,6 +4230,7 @@
        cannot drift from the wording the markup chose for this person's
        capabilities. */
     var DROP_TEXT = dropText ? dropText.textContent : '';
+    var UPLOADING = false, LEFT = [];
     function saying(t) { if (dropText) dropText.textContent = t; }
     if (drop) {
       drop.addEventListener('click', function () { input.click(); });
@@ -4252,69 +4253,69 @@
       });
     }
 
+    /* One file per request, so a weak signal costs one photo and not the lot.
+       What did not go is kept, with a button to send it again. */
     function upload(files) {
-      if (!files || !files.length) return;
-      var n = files.length;
-      saying('Preparing ' + n + ' file' + (n === 1 ? '' : 's') + '…');
-      Photos.prepareAll(files).then(function (items) {
-        var fd = new FormData();
-        if ($('docType').value) fd.append('docType', $('docType').value);
-        var before = 0, after = 0;
-        items.forEach(function (it, i) {
-          Photos.appendTo(fd, i, it.file, it.prepared);
-          if (!it.prepared.passthrough) {
-            before += it.prepared.originalBytes || 0;
-            after += it.prepared.bytes || 0;
-          }
-        });
-        saying('Uploading' + (before
-          ? ' · ' + Photos.bytes(before) + ' → ' + Photos.bytes(after) : '') + '…');
+      var list = LEFT.concat(Array.prototype.slice.call(files || [])), total = list.length;
+      if (!total || UPLOADING) return;
+      var forRo = OPEN;
+      UPLOADING = true;
+      input.disabled = true;
+      var again = $('dropAgain');
+      if (again) again.remove();
 
-        return fetch('/api/ro/' + OPEN + '/documents', { method: 'POST', body: fd })
-          .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
-          .then(function (res) {
-            if (!res.ok) {
-              say(res.j.error, 'err');
-              saying(DROP_TEXT);
-              return;
-            }
-            /* Tiles do not appear until their thumbnail is made, so the toast is
-               what tells the person it worked. */
-            var got = (res.j.documents || []).length, fin = Number(res.j.filedFinancial || 0);
-            if (fin && !got) {
-              say((fin === 1 ? 'Filed as financial.' : fin + ' filed as financial.') +
-                ' Your role cannot open financial documents, so ' +
-                (fin === 1 ? 'it is' : 'they are') + ' not listed here.', 'ok');
-              saying(DROP_TEXT);
-              input.value = '';
-              return refreshDocs();
-            }
-            say(got + ' file' + (got === 1 ? '' : 's') + ' uploaded' +
-              (fin ? ' · ' + fin + ' filed as financial, not listed for your role' : '') +
-              (res.j.pending ? ' · preparing thumbnails' : '') +
-              (res.j.rejected && res.j.rejected.length
-                ? ' · ' + res.j.rejected.length + ' skipped, photos only' : ''), 'ok');
-
-            saying(DROP_TEXT);
-            input.value = '';
-
-            /* One redraw of the list, not a rebuild of the drawer. */
-            return refreshDocs().then(function (m) {
-              if (!Number(m.pending || 0)) return;
-              /* Come back for the ones still being made, and STOP as soon as
-                 there are none — the old poll ran its full six regardless. */
-              var tries = 0;
-              var poll = setInterval(function () {
-                if (++tries > 8 || OPEN == null || !$('dDocsList')) return clearInterval(poll);
-                refreshDocs().then(function (again) {
-                  if (!Number(again.pending || 0)) clearInterval(poll);
-                });
-              }, 2500);
-            });
-          });
-      }).catch(function () {
-        say('Upload failed.', 'err');
+      Photos.send(list, {
+        url: '/api/ro/' + forRo + '/documents',
+        fields: { docType: $('docType') ? $('docType').value : '' },
+        onStep: function (n, of) {
+          saying('Uploading ' + n + ' of ' + of + '… Keep this page open.');
+        }
+      }).then(function (out) {
+        UPLOADING = false;
+        LEFT = out.failed;
+        input.disabled = false;
+        /* Cleared every time: picking the same photos again does nothing otherwise. */
+        input.value = '';
         saying(DROP_TEXT);
+
+        var got = 0, fin = 0, pending = 0;
+        out.sent.forEach(function (j) {
+          got += (j.documents || []).length;
+          fin += Number(j.filedFinancial || 0);
+          pending += Number(j.pending || 0);
+        });
+
+        if (out.failed.length) {
+          say(out.failed.length + ' of ' + total + ' did not upload. ' + (out.error || ''), 'err');
+          if (drop.isConnected) {
+            drop.insertAdjacentHTML('afterend', '<button type="button" class="btn" id="dropAgain" style="width:100%;margin-top:8px">Send ' +
+              (out.failed.length === 1 ? 'the one that did not upload' : 'the ' + out.failed.length + ' that did not upload') + ' again</button>');
+            $('dropAgain').addEventListener('click', function () { upload(); });
+          }
+        } else if (fin && !got) {
+          say((fin === 1 ? 'Filed as financial.' : fin + ' filed as financial.') +
+            ' Your role cannot open financial documents, so ' +
+            (fin === 1 ? 'it is' : 'they are') + ' not listed here.', 'ok');
+        } else {
+          say(got + ' file' + (got === 1 ? '' : 's') + ' uploaded' +
+            (fin ? ' · ' + fin + ' filed as financial, not listed for your role' : '') +
+            (pending ? ' · preparing thumbnails' : ''), 'ok');
+        }
+        if (OPEN !== forRo || !out.sent.length) return;
+
+        /* One redraw of the list, not a rebuild of the drawer. */
+        return refreshDocs().then(function (m) {
+          if (!Number(m.pending || 0)) return;
+          /* Come back for the ones still being made, and STOP as soon as
+             there are none — the old poll ran its full six regardless. */
+          var tries = 0;
+          var poll = setInterval(function () {
+            if (++tries > 8 || OPEN !== forRo || !$('dDocsList')) return clearInterval(poll);
+            refreshDocs().then(function (again) {
+              if (!Number(again.pending || 0)) clearInterval(poll);
+            });
+          }, 2500);
+        });
       });
     }
   }
