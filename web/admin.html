@@ -296,7 +296,7 @@
 <div class="shscrim" id="shScrim" hidden></div>
 <div class="sheet2" id="sheet2" hidden role="dialog" aria-modal="true" aria-label="Person"></div>
 
-<script src="/shell.js?v=12"></script>
+<script src="/shell.js?v=13"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc;
@@ -1186,7 +1186,7 @@
        ['Production manager', 'the board and assignments'],
        ['Parts manager', 'parts and vendors'],
        ['Front office', 'customers, scheduling, documents'],
-       ['Salesperson', 'leads and the sales app'],
+       ['Salesperson', 'leads and work orders'],
        ['Technician', 'only the files assigned to them']].map(function (r) {
         return '<div class="drow"><div class="dk">' + esc(r[0]) + '</div>' +
           '<div class="dv">' + esc(r[1]) + '</div></div>';
@@ -2082,9 +2082,9 @@
       (shows('sales') ? '<div class="card2" style="margin:0 0 14px" id="salesCard">' +
         '<div class="card2row" style="grid-template-columns:1fr">' +
         '<div class="dlbl" style="margin:0 0 4px">Sales write-ups</div>' +
-        '<div class="sub" style="margin-bottom:10px;max-width:560px">What the sales screen insists ' +
-        'on, and how fast a lead written on the road is chased. These apply to the sales screen ' +
-        'only \u2014 a car at the door is never blocked for a missing address, and a lead taken over ' +
+        '<div class="sub" style="margin-bottom:10px;max-width:560px">What <b>Save without signing</b> ' +
+        'needs on the work order, and how fast a lead written there is chased. A signed work order always needs ' +
+        'the address. These apply to a new customer on the work order only \u2014 a car at the door is never blocked for a missing address, and a lead taken over ' +
         'the phone still only needs a name and a number.</div>' +
 
         '<div class="card2row" style="grid-template-columns:1fr auto;padding:0 0 10px">' +

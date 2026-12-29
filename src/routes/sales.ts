@@ -5,7 +5,7 @@ import { requireCompany, requireFeature } from '../middleware/context';
 import { extAllowed, extOfKey, extensionOf, removeFile, serveAs, storageKey, writeBuffer, writeStream } from '../lib/storage';
 import { EDGES, heicToJpeg, imageSize, resizeToKey } from '../lib/media';
 import { leadPhotosToFile } from '../lib/leaddocs';
-import { formProblem, isSigned, readDraft, savedForm } from '../lib/workorder';
+import { isSigned, readDraft } from '../lib/workorder';
 import { batchNote, keepBatchNote, onceOnly, uploadId } from '../lib/uploads';
 import { mayReadLeads } from '../permissions';
 import { notify } from '../notify';
@@ -30,9 +30,10 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
   app.get('/api/sales/capacity', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    if (!requireFeature(ctx, 'msales', reply)) return;
+    /* The work order picks a drop-off for a lead too, with or without the sales app. */
+    if (!(ctx.caps.signWorkOrders && ctx.caps.manageLeads) && !requireFeature(ctx, 'msales', reply)) return;
 
-    const days = Math.min(Math.max(Number((req.query as { days?: string }).days ?? 10), 1), 30);
+    const days = Math.min(Math.max(Number((req.query as { days?: string }).days ?? 10), 1), 92);
     const cid = ctx.company!.id;
 
     const capRow = await tqOne<RowDataPacket & { setting_value: string }>(cid,
@@ -104,8 +105,6 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
 
     return {
       capacity: cap,
-      /* Write one is the work order itself, once the shop has set one up. */
-      workOrder: ctx.caps.signWorkOrders && ctx.caps.manageLeads && !formProblem(await savedForm(cid)),
       texts,
       days: out,
       // If nothing is open in the window, the rep drives it in themselves —
@@ -307,7 +306,7 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
         const cap = Number(capRow[0]?.setting_value ?? 0);
 
         if (cap > 0 && Number(cnt[0].n ?? 0) >= cap) {
-          throw new Error(`${dropDay} filled up while you were writing this. Pick another day.`);
+          throw Object.assign(new Error('That day filled up while you were writing this. Pick another day.'), { code: 'DAY_FULL' });
         }
 
         const [a] = await c.query<ResultSetHeader>(`
@@ -352,12 +351,14 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
 
       return { leadId, leadNumber: num, appointmentId,
         textUpdates: wantsTexts ? (stopped ? 'stopped' : 'on') : 'off' };
-    }).catch(async (e: { code?: string }) => {
+    }).catch(async (e: { code?: string; message?: string }) => {
+      if (e.code === 'DAY_FULL') { void reply.code(409).send({ error: e.message, field: 'dropDay' }); return null; }
       /* The same write-up, sent twice at once. */
       const was = e.code === 'ER_DUP_ENTRY' ? await before() : null;
       if (was) return was;
       throw e;
     });
+    if (!made) return reply;
     if ('again' in made) return made;
     const result = made;
 
@@ -395,44 +396,6 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
     }).catch(() => {});
 
     return { ok: true, ...result, photos: shots.length };
-  });
-
-  /** A rep's own recent work, so they can see what they wrote. */
-  app.get('/api/sales/mine', async (req, reply) => {
-    const ctx = requireCompany(req, reply);
-    if (!ctx) return;
-
-    const rows = await tq<RowDataPacket[]>(ctx.company!.id, `
-      SELECT l.id, l.lead_number, l.first_name, l.last_name, l.phone, l.vehicle_text,
-             l.state, l.received_at, l.ro_id, r.ro_number,
-             a.starts_at AS drop_at,
-             (SELECT COUNT(*) FROM lead_documents d WHERE d.lead_id = l.id AND d.deleted_at IS NULL
-                 AND NOT EXISTS (SELECT 1 FROM work_orders w WHERE w.lead_document_id = d.id)) AS photos,
-             (SELECT COUNT(*) FROM work_orders w WHERE w.lead_id = l.id) AS signed,
-             (SELECT COUNT(*) FROM work_order_drafts d WHERE d.lead_id = l.id AND d.data IS NOT NULL) AS drafted
-      FROM leads l
-      LEFT JOIN repair_orders r ON r.id = l.ro_id
-      LEFT JOIN appointments a ON a.id = l.appointment_id
-      WHERE l.deleted_at IS NULL AND l.owner_user_id = ?
-        AND l.received_at > DATE_SUB(NOW(), INTERVAL 60 DAY)
-      ORDER BY l.received_at DESC LIMIT 100`, [ctx.user.id]);
-
-    const [sum] = await tq<RowDataPacket[]>(ctx.company!.id, `
-      SELECT COUNT(*) AS written,
-             SUM(state = 'won') AS won,
-             SUM(state = 'lost') AS lost
-      FROM leads
-      WHERE deleted_at IS NULL AND owner_user_id = ?
-        AND received_at > DATE_SUB(NOW(), INTERVAL 30 DAY)`, [ctx.user.id]);
-
-    return {
-      opportunities: rows,
-      summary: {
-        written: Number(sum.written ?? 0),
-        won: Number(sum.won ?? 0),
-        lost: Number(sum.lost ?? 0)
-      }
-    };
   });
 
   /**

@@ -8,13 +8,14 @@
   var KEY = Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(16)), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
   function $(id) { return document.getElementById(id); }
   if (NEW) FROM = 'sales';
-  var HOME = RO ? '/board.html?ro=' + RO : FROM === 'sales' ? '/sales.html#mine' : (FROM === 'leads' ? '/leads.html' : '/crm.html') + '?lead=' + LEAD;
-  $('back').href = $('toFile').href = HOME;
+  var HOME = RO ? '/board.html?ro=' + RO : NEW ? '/board.html' : (FROM === 'leads' ? '/leads.html' : '/crm.html') + '?lead=' + LEAD;
+  function home(to) { $('back').href = $('toFile').href = to; }
+  home(HOME);
 
   function show(n) {
     [1, 2, 3].forEach(function (i) { $('s' + i).hidden = i !== n; });
     /* The customer should not land back in the shop's screens. */
-    $('back').hidden = n !== 1 || NEW; $('car').hidden = n !== 1; $('tabs').hidden = n !== 1 || !NEW; $('top').hidden = n === 2;
+    $('back').hidden = n !== 1; $('car').hidden = n !== 1; $('top').hidden = n === 2;
     window.scrollTo(0, 0);
     var h = $('s' + n).querySelector('h1'); if (h) h.focus();
   }
@@ -68,38 +69,92 @@
       vis();
     });
     vis(); lock(); if (V.vin) vin();
-    if (NEW) more();
+    if (D.drop) { BOOKED = D.drop; DAY = BOOKED.day; TIME = BOOKED.time; }
+    if (CAP) more();
   }
   function vis() {
     $('ins').hidden = V.pay !== 'insurance'; $('rno').hidden = !V.rental || V.rental === 'None'; $('pt').hidden = V.promised !== 'yes';
   }
-  /* A new customer: what the old sales form asked for and the work order does not.
-     It goes with the lead, so it is fixed once the lead is saved. */
-  var DAY = '', TIME = '', DRIVE = false;
+  /* The drop-off, for a new customer or a lead, from the days the shop has room.
+     A new customer also gets text updates and photos, which go with the lead. */
+  var DAY = '', TIME = '', DRIVE = false, BOOKED = null, TOLD = false, UNSURE = false, MONTH = null;
   function more() {
-    if (WROTE) {
-      $('more').innerHTML = '<h2 class="part">Drop-off</h2><p class="sub" style="margin-top:10px">' + (DAY ? 'Booked for ' + esc(dayOf(DAY).label) + ' at ' + clock(TIME) + '. To change it, use the schedule.' : 'No drop-off is booked.') + '</p>';
-      return;
-    }
-    var t = CAP.texts || {}, tx = $('cUpdates') && $('cUpdates').checked;
-    $('more').innerHTML = '<h2 class="part">Drop-off</h2>' +
-      '<div class="f" id="w_dropDay"><label class="lbl" for="f_dropDay">Day' + (CAP.rules.drop ? '' : ' <i>(optional)</i>') + '</label><select id="f_dropDay" aria-describedby="m_dropDay"><option value="">Pick a day</option>' + CAP.days.map(function (d) {
-        var full = d.closed || (CAP.capacity > 0 && d.open <= 0) || !times(d).length;
-        return '<option value="' + d.day + '"' + (full ? ' disabled' : '') + (d.day === DAY ? ' selected' : '') + '>' + esc(d.label) + (d.closed ? ', closed' : full ? ', full' : CAP.capacity > 0 ? ', ' + d.open + ' left' : '') + '</option>';
-      }).join('') + '<option value="self"' + (DRIVE ? ' selected' : '') + '>I will bring it in myself</option></select><div class="m" id="m_dropDay"></div></div>' +
-      (DAY ? '<div class="f" id="w_dropTime"><label class="lbl" for="f_dropTime">Time</label><select id="f_dropTime" aria-describedby="m_dropTime">' + times(dayOf(DAY)).map(function (x) {
-        return '<option value="' + x + '"' + (x === TIME ? ' selected' : '') + '>' + clock(x) + '</option>'; }).join('') + '</select><div class="m" id="m_dropTime"></div></div>' : '') +
-      (t.ready ? '<h2 class="part">Text updates</h2><div class="f" id="w_textUpdates" style="margin-top:14px"><label class="opt"><input type="checkbox" id="cUpdates"' + (tx ? ' checked' : '') + '><span>The customer agreed to get texts about this repair' +
+    var fresh = NEW && !WROTE, t = CAP.texts || {}, tx = $('cUpdates') && $('cUpdates').checked;
+    $('more').innerHTML = '<h2 class="part">Drop-off' + (fresh && CAP.rules.drop ? '' : ' <i>(optional)</i>') + '</h2>' +
+      '<p class="sub" style="margin-top:8px" id="dropNow"></p><div class="f" id="w_dropDay"><div id="cal"></div><div class="m" id="m_dropDay" role="alert"></div></div>' +
+      (fresh ? '<label class="opt" style="margin-top:12px"><input type="checkbox" id="cSelf"' + (DRIVE ? ' checked' : '') + '><span>I will bring it in myself<small>No drop-off spot is used.</small></span></label>' : '') +
+      '<div class="f" id="w_dropTime" hidden><label class="lbl" for="f_dropTime">Drop-off time</label><select id="f_dropTime" aria-describedby="m_dropTime"></select><div class="m" id="m_dropTime"></div></div>' +
+      (fresh && t.ready ? '<h2 class="part">Text updates</h2><div class="f" id="w_textUpdates" style="margin-top:14px"><label class="opt"><input type="checkbox" id="cUpdates"' + (tx ? ' checked' : '') + '><span>The customer agreed to get texts about this repair' +
         '<small>Read them this: ' + esc(t.wording) + '</small></span></label><div class="m" id="m_textUpdates"></div></div>' : '') +
-      '<h2 class="part">Photos</h2><p class="sub" style="margin-top:8px">Optional. The car, or paperwork.</p><div id="shots"></div>';
-    $('f_dropDay').addEventListener('change', function () {
-      DRIVE = this.value === 'self'; DAY = DRIVE ? '' : this.value; dirty = true;
-      var ts = DAY ? times(dayOf(DAY)) : [];
-      if (ts.indexOf(TIME) < 0) TIME = ts.indexOf('09:00') >= 0 ? '09:00' : ts[0] || '';
-      more(); $('f_dropDay').focus();
+      (fresh ? '<h2 class="part">Photos</h2><p class="sub" style="margin-top:8px">Optional. The car, or paperwork.</p><div id="shots"></div>' : '');
+    if ($('cSelf')) $('cSelf').addEventListener('change', function () { DRIVE = this.checked; if (DRIVE) DAY = ''; dirty = true; bad('dropDay', ''); cal(); });
+    $('f_dropTime').addEventListener('change', function () { TIME = this.value; dirty = true; bad('dropTime', ''); now(); });
+    cal(); shots();
+  }
+  function room(d) { return !d.closed && (!(CAP.capacity > 0) || d.open > 0 || (BOOKED && BOOKED.day === d.day)) && (times(d).length > 0 || !!(BOOKED && BOOKED.day === d.day)); }
+  /* One month at a time. A day with no room cannot be picked. */
+  function cal(focus) {
+    var first = CAP.days[0].day.slice(0, 7), last = CAP.days[CAP.days.length - 1].day.slice(0, 7), by = {};
+    CAP.days.forEach(function (d) { by[d.day] = d; });
+    if (!MONTH) MONTH = (DAY || (CAP.days.filter(room)[0] || CAP.days[0]).day).slice(0, 7);
+    var y = Number(MONTH.slice(0, 4)), m = Number(MONTH.slice(5)), lead = new Date(y, m - 1, 1).getDay(), n = new Date(y, m, 0).getDate(), out = '';
+    for (var i = 0; i < lead; i++) out += '<span></span>';
+    for (var k = 1; k <= n; k++) {
+      var key = MONTH + '-' + String(k).padStart(2, '0'), d = by[key], ok = d && room(d);
+      var say = !d ? '' : d.closed ? 'Closed' : !ok ? 'Full' : CAP.capacity > 0 ? d.open + ' left' : 'Open';
+      if (d && !d.closed && !ok && !times(d).length) say = 'Closed';
+      if (BOOKED && BOOKED.day === key) say = 'Booked';
+      out += ok ? '<button type="button" data-day="' + key + '" aria-pressed="' + (key === DAY) + '" aria-label="' + esc(d.label) + ', ' + say + '"><b>' + k + '</b><small>' + say + '</small></button>'
+        : '<span class="no"' + (d ? '' : ' aria-hidden="true"') + '><b>' + k + '</b><small>' + say + '</small></span>';
+    }
+    $('cal').innerHTML = '<div class="calh"><button type="button" data-go="-1" aria-label="Earlier month"' + (MONTH <= first ? ' disabled' : '') + '>&larr;</button><b role="status">' +
+      new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) + '</b><button type="button" data-go="1" aria-label="Later month"' + (MONTH >= last ? ' disabled' : '') + '>&rarr;</button></div>' +
+      '<div class="cal"><i>Sun</i><i>Mon</i><i>Tue</i><i>Wed</i><i>Thu</i><i>Fri</i><i>Sat</i>' + out + '</div>';
+    Array.prototype.forEach.call($('cal').querySelectorAll('[data-go]'), function (b) { b.addEventListener('click', function () {
+      var x = new Date(y, m - 1 + Number(b.dataset.go), 1); MONTH = x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0'); cal('[data-go="' + b.dataset.go + '"]'); }); });
+    Array.prototype.forEach.call($('cal').querySelectorAll('[data-day]'), function (b) { b.addEventListener('click', function () {
+      var same = DAY === b.dataset.day;
+      /* A booked drop-off can be moved here but not taken away. */
+      DAY = same && !BOOKED ? '' : b.dataset.day; DRIVE = false; if ($('cSelf')) $('cSelf').checked = false;
+      dirty = true; bad('dropDay', ''); $('err1').textContent = ''; cal('[data-day="' + b.dataset.day + '"]'); }); });
+    if (focus) { var f = $('cal').querySelector(focus); if (f && !f.disabled) f.focus(); }
+    var ts = DAY ? times(dayOf(DAY)) : [];
+    if (BOOKED && BOOKED.day === DAY && ts.indexOf(BOOKED.time) < 0) ts = ts.concat(BOOKED.time).sort();
+    if (DAY && ts.indexOf(TIME) < 0) TIME = ts.indexOf('09:00') >= 0 ? '09:00' : ts[0] || '';
+    $('w_dropTime').hidden = !DAY;
+    $('f_dropTime').innerHTML = ts.map(function (x) { return '<option value="' + x + '"' + (x === TIME ? ' selected' : '') + '>' + clock(x) + '</option>'; }).join('');
+    now();
+  }
+  function moved() { return !!DAY && (!BOOKED || BOOKED.day !== DAY || BOOKED.time !== TIME); }
+  function now() {
+    $('dropNow').textContent = BOOKED ? 'Booked for ' + dayOf(BOOKED.day).label + ' at ' + clock(BOOKED.time) + '.' + (moved() ? ' It will move to ' + dayOf(DAY).label + ' at ' + clock(TIME) + '.' : ' Pick another day or time to move it.')
+      : DAY ? dayOf(DAY).label + ' at ' + clock(TIME) + '. It is booked when you hand over the phone or save.' : 'Pick a day the shop has room.';
+    /* The day it is dropped off is the date in on the work order. */
+    if (DAY) V.dateIn = DAY; else if (!$('w_dateIn').hidden) V.dateIn = $('f_dateIn').value; else V.dateIn = $('f_dateIn').value = '';
+    $('w_dateIn').hidden = !!DAY;
+  }
+  /** Book the drop-off on a lead, or move the one it has. */
+  function book() {
+    if (!CAP || !moved()) return Promise.resolve();
+    /* The last answer never came back, so ask what is booked before booking again. */
+    return (UNSURE ? api('/api/work-order/start?lead=' + LEAD).then(function (d) { BOOKED = d.drop; UNSURE = false; }) : Promise.resolve()).then(function () {
+      if (!moved()) { TOLD = true; return; }
+      UNSURE = true;
+      return api('/api/leads/' + LEAD + '/appointment', { method: 'POST', body: JSON.stringify({ kind: 'drop', startsAt: DAY + ' ' + TIME + ':00', replaces: BOOKED ? BOOKED.id : undefined }) }).then(function (r) {
+        UNSURE = false; TOLD = true; BOOKED = { id: r.appointmentId, day: DAY, time: TIME }; more();
+      }, function (e) {
+        if (!e.data) throw e;
+        UNSURE = false; e.data.field = 'dropDay';
+        if (e.data.full) e.message = 'That day just filled up. Pick another day.';
+        throw e;
+      });
     });
-    if ($('f_dropTime')) $('f_dropTime').addEventListener('change', function () { TIME = this.value; bad('dropTime', ''); });
-    shots(0);
+  }
+  /** What is left may have changed since the page opened. */
+  function recount() {
+    return api('/api/sales/capacity?days=90').then(function (c) {
+      CAP = c; var d = dayOf(DAY); if (DAY && (!d.day || !room(d))) DAY = BOOKED ? BOOKED.day : ''; if (BOOKED && DAY === BOOKED.day) TIME = BOOKED.time; cal();
+    }).catch(function () {});
   }
   function dayOf(d) { return CAP.days.filter(function (x) { return x.day === d; })[0] || { label: d }; }
   function clock(t) { var h = Number(t.slice(0, 2)); return ((h % 12) || 12) + ':' + t.slice(3) + (h < 12 ? ' AM' : ' PM'); }
@@ -144,9 +199,10 @@
       if (r.status === 401) { var e = new Error('You are signed out. Sign in on another tab, then press it again.'); throw e; }
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (!r.ok) { var e = new Error(j.error || 'The server did not accept it.'); e.data = { field: { address: 'street', drop: 'dropDay' }[j.field] || j.field }; throw e; }
-        WROTE = j; LEAD = j.leadId; D.ref = 'Lead ' + j.leadNumber;
+        WROTE = j; LEAD = j.leadId; TOLD = true; if (j.appointmentId) BOOKED = { id: j.appointmentId, day: DAY, time: TIME }; D.ref = 'Lead ' + j.leadNumber;
         history.replaceState(null, '', '/sign.html?lead=' + LEAD + '&from=sales');
         $('car').querySelector('span').textContent = D.ref;
+        if (D.leads) home('/crm.html?lead=' + LEAD);
         more(); sendShots(SHOTS);
       });
     });
@@ -223,7 +279,7 @@
     }
     need('rental', !t('rental'), 'Pick the rental, or None.');
     need('promised', !t('promised'), 'Pick None, or Yes and write what was promised.');
-    if (NEW && !WROTE) need('dropDay', CAP.rules.drop && !DAY && !DRIVE, 'Pick a day, or that you are bringing it in yourself.');
+    if (NEW && !WROTE) need('dropDay', CAP.rules.drop && !DAY && !DRIVE, 'Pick a day, or tick that you will bring it in yourself.');
     need('promises', V.promised === 'yes' && !t('promises'), 'Write what was promised.');
     return out;
   }
@@ -234,26 +290,32 @@
   function keep() {
     if (NEW && !WROTE) return write();
     if (RO) return Promise.resolve();
-    return api('/api/work-order/draft', { method: 'POST', body: JSON.stringify({ lead: LEAD, answers: answers() }) });
+    return api('/api/work-order/draft', { method: 'POST', body: JSON.stringify({ lead: LEAD, answers: answers() }) }).then(book);
   }
   function failed(e) {
     $('err1').textContent = e.message === 'Failed to fetch' || e.message === 'Load failed' ? 'No connection. Nothing was lost. Try again.' : e.message;
-    if (e.data && e.data.field) { bad(e.data.field, e.message); go(e.data.field); }
+    if (e.data && e.data.field) {
+      var k = e.data.field;
+      if (k === 'dropDay' && CAP) return recount().then(function () { bad(k, e.message); go(k); });
+      bad(k, e.message); go(k);
+    }
   }
   $('later').addEventListener('click', function () {
-    var b = this, out = missing().filter(function (o) { return ENOUGH.indexOf(o[0]) >= 0; });
+    var b = this, out = missing().filter(function (o) {
+      if (NEW && !CAP.rules.address && ['street', 'city', 'state', 'zip'].indexOf(o[0]) >= 0 && !String(V[o[0]] || '').trim()) return false;
+      return ENOUGH.indexOf(o[0]) >= 0; });
     if (!wants(out)) return;
     b.disabled = $('toCust').disabled = true;
     keep().then(function () {
       done = true;
-      $('s3').querySelector('h1').textContent = 'Saved, not signed'; $('sentTo').textContent = 'The work order is filled in and waiting. Open it from Mine or the lead when the customer is ready.'; $('handBack').hidden = true;
+      $('s3').querySelector('h1').textContent = 'Saved, not signed'; $('sentTo').textContent = 'The work order is filled in and waiting. Open the lead when the customer is ready.'; $('handBack').hidden = true;
       finish(); $('open').hidden = true;
     }).catch(failed).then(function () { b.disabled = $('toCust').disabled = false; });
   });
   /* The last screen, for the shop. */
   function finish(more) {
     var lines = ['For the shop: saved to ' + esc(D.ref) + '.'];
-    if (WROTE && DAY) lines.push('Drop-off booked for ' + esc(dayOf(DAY).label) + ' at ' + clock(TIME) + '.');
+    if (TOLD && BOOKED) lines.push('Drop-off booked for ' + esc(dayOf(BOOKED.day).label) + ' at ' + clock(BOOKED.time) + '.');
     if (WROTE && WROTE.textUpdates === 'on') lines.push('Text updates are on.');
     if (WROTE && WROTE.textUpdates === 'stopped') lines.push('Text updates are off. This number replied STOP, and only the customer can undo that by texting START.');
     $('staffDone').innerHTML = lines.concat(more || []).join('<br>') + '<div id="photoLine" role="status"></div>';
@@ -276,7 +338,7 @@
       dirty = true; paint(); show(2); sizePad();
     }).catch(failed).then(function () { b.disabled = false; });
   });
-  function go(k) { var w = $('w_' + k); if (!w) return; w.scrollIntoView({ block: 'center' }); var i = $('f_' + k) || w.querySelector('input'); if (i) i.focus({ preventScroll: true }); }
+  function go(k) { var w = $('w_' + k); if (!w) return; w.scrollIntoView({ block: 'center' }); var i = $('f_' + k) || w.querySelector('input,button:not([disabled])'); if (i) i.focus({ preventScroll: true }); }
 
   /* --------------------------------------------------- the customer's screen */
   function usd(v) { var n = Number(String(v).replace(/[$,\s]/g, '')); return String(v || '').trim() === '' || isNaN(n) ? '' : '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -348,9 +410,14 @@
     });
   });
 
-  Promise.all([api('/api/work-order/start?' + (NEW ? 'new=1' : RO ? 'ro=' + RO : 'lead=' + LEAD)), NEW ? api('/api/sales/capacity?days=30') : null]).then(function (got) {
-    var d = D = got[0]; CAP = got[1];
+  Promise.all([api('/api/work-order/start?' + (NEW ? 'new=1' : RO ? 'ro=' + RO : 'lead=' + LEAD)), NEW ? api('/api/sales/capacity?days=90') : RO ? null : api('/api/sales/capacity?days=90').catch(function () { return null; })]).then(function (got) {
+    var d = D = got[0]; CAP = d.canBook ? got[1] : null;
+    if (NEW && d.leads) home('/crm.html');
     $('later').hidden = !!RO; $('laterNote').hidden = !NEW;
+    if (NEW) {
+      var needs = ['name', 'phone number'].concat(CAP.rules.address ? ['address'] : [], CAP.rules.drop ? ['drop-off'] : []), end = needs.pop();
+      $('laterNote').textContent = 'For a customer who is not ready to sign. It needs the ' + needs.join(', ') + ' and ' + end + '. The rest can be added later.';
+    }
     $('who').textContent = d.shop + ' \u00b7 ' + d.staff;
     $('car').innerHTML = '<b>' + esc(d.values.name || (NEW ? 'New customer' : 'Work order')) + '</b><span>' + esc(NEW ? 'Nothing is saved yet' : d.ref) + '</span>';
     if (d.earlier.length) {

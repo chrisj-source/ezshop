@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.40**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.41**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -434,10 +434,14 @@ the shop, and is sent a copy.
 - **`requested` is used only because the customer ticks Text it on that screen.** Neither box may be ticked for them.
 - **`sign.html` is held to WCAG 2.1 AA**, as `return.html` and `checkin.html` are.
 - The address and phone are each location's own and are never copied to another.
-- **It is the sales form** (a0.8.40, tenant 065). Write one in the sales app opens `sign.html?new=1`. The three
-  steps in `sales.html` are used only by a shop with no work order set up, or a role that may not sign one.
+- **It replaced the sales page** (a0.8.40 and a0.8.41, tenant 065). Sales in the menu opens `sign.html?new=1`.
+  `sales.html` only forwards there. Do not bring back the old form or the Mine list: a rep's customers are
+  in Leads, and a lead says when its work order is filled in and not signed.
 - **The lead is saved before the customer gets the phone**, through `/api/sales/opportunity`, with one key per
   write-up so one sent twice makes one lead. What was filled in is in `work_order_drafts` until it is signed.
+- **The drop-off calendar reads `/api/sales/capacity`** (hours, closures, day limit). A new customer is booked with
+  the lead; an existing lead through `/api/leads/:id/appointment`, passing `replaces` to move one. Never book from
+  it another way: those two hold the day limit. A file's drop-off is changed on the schedule, not here.
 - **A draft stays out of `leads`**: lead lists read every column there, and it holds the policy number.
 
 ## Sales manager overrides
@@ -518,11 +522,7 @@ missing — do not add a fallback to the shared login.
   Its load-bearing clause is that the site is marketing material and the shop's
   signed agreement governs where the two differ. Governing law Texas, venue
   Collin County.
-- **`sales.html` is mobile-only.** Decided 12 Sep 2026. Above 900px the screen is
-  replaced by a line saying it is a phone screen and where to go instead — Leads
-  and the board carry everything a lead becomes. The cut is width, not user
-  agent, so a small window gets the real screen. Do not re-add a desktop layout
-  for the write-one form.
+- **Sales is in the menu on phones only.** Decided 12 Sep 2026. The work order it opens works at any width.
 
 ## Unsubscribe and STOP
 

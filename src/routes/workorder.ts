@@ -152,10 +152,16 @@ export async function registerWorkOrders(app: FastifyInstance): Promise<void> {
     const first = (...v: unknown[]) => String(v.find(x => x !== null && x !== undefined && String(x).trim() !== '') ?? '');
     const retail = r && r.kind !== 'wholesale' ? r : null;
     const promises = s.roId ? await tq<RowDataPacket[]>(cid, 'SELECT body FROM ro_promises WHERE ro_id = ? ORDER BY id', [s.roId]) : [];
+    /* A lead can have its drop-off booked or moved from here. A file's is on the schedule. */
+    const canBook = !s.roId && ctx.caps.manageLeads;
+    const drop = canBook && s.leadId ? await tqOne<RowDataPacket>(cid, `
+      SELECT id, DATE_FORMAT(starts_at, '%Y-%m-%d') AS day, DATE_FORMAT(starts_at, '%H:%i') AS time FROM appointments
+       WHERE lead_id = ? AND kind = 'drop' AND cancelled_at IS NULL AND starts_at >= CURDATE() ORDER BY starts_at LIMIT 1`, [s.leadId]) : null;
     /* The file first, because it is what the shop has been correcting. */
     return {
+      canBook, drop,
       on: s.on, leadId: s.leadId, roId: s.roId,
-      ref: r ? `RO ${r.ro_number}` : l ? `Lead ${l.lead_number}` : 'New customer', shop: ctx.company!.name,
+      ref: r ? `RO ${r.ro_number}` : l ? `Lead ${l.lead_number}` : 'New customer', shop: ctx.company!.name, leads: ctx.features.has('leads') && ctx.caps.viewLeads,
       staff: ctx.user.name, canText: await smsOn(cid), rentals: RENTALS,
       earlier: past.map(p => ({ by: p.signer_name, at: p.signed_at })),
       form: { title: form.title, name: form.name, fed: form.fed, address: form.address, phone: form.phone, logo: form.logo ? `data:image/jpeg;base64,${form.logo}` : '', blocks: form.blocks, hash: form.hash },
@@ -336,7 +342,9 @@ export async function registerWorkOrders(app: FastifyInstance): Promise<void> {
     const rows = await tq<Row[]>(cid, `SELECT id, data, signer_name, signed_at, user_name FROM work_orders WHERE ${s.on === 'ro' ? 'ro_id' : 'lead_id'} = ? ORDER BY id DESC`,
       [s.on === 'ro' ? s.roId : s.leadId]);
     const open = !(s.on === 'lead' ? s.lead!.moved_to_company_id || s.lead!.deleted_at : s.ro!.moved_to_company_id);
+    const waiting = s.leadId ? await tqOne<RowDataPacket>(cid, 'SELECT user_name FROM work_order_drafts WHERE lead_id = ? AND data IS NOT NULL', [s.leadId]) : null;
     return {
+      waiting: waiting ? { staff: waiting.user_name } : null,
       canSign: ctx.caps.signWorkOrders && open && !s.ro?.voided_at && !s.ro?.closed_at,
       canSend: ctx.caps.signWorkOrders && open, canText: await smsOn(cid),
       signed: rows.map(r => {

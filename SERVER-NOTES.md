@@ -1,3 +1,12 @@
+# a0.8.41 — the sales page is gone — 29 Dec 2026
+
+- Sales in the menu opens the work order. `sales.html`, its three-step form and the Mine list are removed; the
+  address forwards to the work order. `/api/sales/mine` is removed with it.
+- A lead and its file say when a work order is filled in and not signed.
+- The drop-off is picked on a month calendar of what the shop has room for, 90 days out, on a new customer or a
+  lead. It shows a drop-off already booked and moves it. The day picked is the Date In on the work order.
+- With the address rule off in Admin, Save without signing does not ask for one. Signing always does.
+
 # a0.8.40 — the work order is the sales form — 29 Dec 2026
 
 - Write one in the sales app opens the work order for a new customer (`sign.html?new=1`), with drop-off,

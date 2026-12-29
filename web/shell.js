@@ -25,7 +25,7 @@ window.Shell = (function () {
     /* Phone screens. Sales is written standing next to the car and check-in runs
        off the camera, so neither earns a slot in the desktop nav — the link is
        hidden above 900px, the same width the screens themselves cut at. */
-    { key: 'sales',    href: '/sales.html',    label: 'Sales',    feature: 'msales',  cap: 'manageLeads', phone: true },
+    { key: 'sales',    href: '/sign.html?new=1', label: 'Sales',  feature: 'msales',  cap: 'manageLeads', also: 'signWorkOrders', phone: true },
     { key: 'checkin',  href: '/checkin.html',  label: 'Check-in', feature: 'mcheck',  phone: true },
     /* Roles and Sales pay are Admin's, reached from its tab strip — they are not
        daily work and do not earn a slot in the main nav. */
@@ -159,6 +159,7 @@ window.Shell = (function () {
       nav.innerHTML = NAV.filter(function (n) {
         if (n.feature && ME.features.indexOf(n.feature) < 0) return false;
         if (n.cap && !ME.caps[n.cap]) return false;
+        if (n.also && !ME.caps[n.also]) return false;
       if (n.any && !n.any.some(function (c) { return ME.caps[c]; })) return false;
         return true;
       }).map(function (n) {
@@ -250,7 +251,7 @@ window.Shell = (function () {
 
   /** Screens worth staying on after a switch, and the feature each one needs. */
   var STAY = {
-    '/sales.html': 'msales', '/checkin.html': 'mcheck', '/schedule.html': 'sched',
+    '/checkin.html': 'mcheck', '/schedule.html': 'sched',
     '/parts.html': 'parts', '/crm.html': 'leads', '/accounting.html': 'board'
   };
 
@@ -352,6 +353,7 @@ window.Shell = (function () {
     var allowed = NAV.filter(function (n) {
       if (n.feature && ME.features.indexOf(n.feature) < 0) return false;
       if (n.cap && !ME.caps[n.cap]) return false;
+      if (n.also && !ME.caps[n.also]) return false;
       if (n.any && !n.any.some(function (c) { return ME.caps[c]; })) return false;
       return true;
     });

@@ -76,10 +76,16 @@
   .ch span { display:grid; place-items:center; text-align:center; font:600 15px var(--font); min-height:48px; padding:8px; border:1px solid var(--line); border-radius:10px; }
   .ch input:checked + span { background:var(--acc); color:#fff; border-color:var(--acc); }
   .ch input:focus-visible + span { outline:3px solid var(--acc); outline-offset:2px; }
-  .tabs { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:12px 0 0; }
-  .tabs > * { display:grid; place-items:center; min-height:46px; font:600 15px var(--font); border:1px solid var(--line); border-radius:10px; color:var(--ink); text-decoration:none; }
-  .tabs > b { border-color:var(--acc); background:var(--accsoft); color:var(--acc); }
   select { appearance:auto; }
+  .part i { font:400 14px var(--font); color:var(--ink2); }
+  .calh { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:4px 0 8px; } .calh b { font:600 16px var(--font); }
+  .calh button { min-width:52px; min-height:44px; border:1px solid var(--line); border-radius:10px; background:none; color:var(--acc); font:600 18px var(--font); cursor:pointer; } .calh button:disabled { opacity:.35; cursor:default; }
+  .cal { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; }
+  .cal i { font:500 12px var(--font); color:var(--ink2); text-align:center; padding:4px 0; }
+  .cal button, .cal .no { min-height:52px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; border-radius:8px; padding:0; }
+  .cal button { border:1px solid var(--acc); background:none; color:var(--ink); cursor:pointer; } .cal .no { color:var(--ink2); background:var(--soft); }
+  .cal b { font:600 16px/1 var(--font); } .cal .no b { font-weight:400; } .cal small { font:400 11px/1.1 var(--font); white-space:nowrap; }
+  .cal button[aria-pressed=true] { background:var(--acc); color:#fff; }
   .shots { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin:0 0 12px; } .shots div { position:relative; aspect-ratio:1; }
   .shots img { width:100%; height:100%; object-fit:cover; border-radius:10px; display:block; }
   .shots button { position:absolute; top:-8px; right:-8px; width:44px; height:44px; border:0; background:none; padding:0; display:grid; place-items:center; cursor:pointer; }
@@ -98,8 +104,6 @@
 <main>
   <div class="top" id="top"><span id="who">Easy Shop</span><a id="back" href="/board.html">Back</a></div>
   <div class="car" id="car"><b>Loading…</b><span></span></div>
-
-  <nav class="tabs" id="tabs" hidden><b aria-current="page">Write one</b><a href="/sales.html#mine">Mine</a></nav>
 
   <!-- 1 · staff -->
   <section id="s1" hidden>
@@ -151,8 +155,8 @@
     <a class="btn ghost" id="another" href="/sign.html?new=1" hidden>Write another</a>
   </section>
 </main>
-<script src="/shell.js?v=12"></script>
+<script src="/shell.js?v=13"></script>
 <script src="/photos.js?v=6"></script>
-<script src="/sign.js?v=2"></script>
+<script src="/sign.js?v=3"></script>
 </body>
 </html>

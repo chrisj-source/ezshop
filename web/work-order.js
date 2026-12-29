@@ -17,9 +17,10 @@ window.WorkOrder = (function () {
     if (!el) return;
     var q = who.ro ? 'ro=' + who.ro : 'lead=' + who.lead;
     api('/api/work-orders?' + q).then(function (d) {
-      if (!d.canSign && !d.signed.length) { el.innerHTML = ''; return; }
+      if (!d.canSign && !d.signed.length && !d.waiting) { el.innerHTML = ''; return; }
       css();
-      el.innerHTML = '<div class="wk"><div class="wk-h">Signed work order</div>' + d.signed.map(function (s) {
+      el.innerHTML = '<div class="wk"><div class="wk-h">Signed work order</div>' +
+        (d.waiting ? '<div class="wk-i">Filled in' + (d.waiting.staff ? ' by ' + esc(d.waiting.staff) : '') + ', not signed yet.</div>' : '') + d.signed.map(function (s) {
         var url = '/api/work-orders/' + s.id + '/pdf';
         return '<div class="wk-i" data-wo="' + s.id + '"><div>Signed by ' + esc(s.by) + ', ' + esc(when(s.at)) + (s.staff ? '. Presented by ' + esc(s.staff) : '') + '</div>' +
           '<div class="wk-r"><a class="wk-a" href="' + url + '" target="_blank" rel="noopener">Open</a><a class="wk-a" href="' + url + '?download=1">Download</a>' +
