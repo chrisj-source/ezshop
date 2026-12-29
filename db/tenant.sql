@@ -1808,3 +1808,28 @@ CREATE TABLE IF NOT EXISTS accounting_batches (
   user_name       VARCHAR(120)  NULL,
   created_at      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Work orders signed on a phone (tenant 064).
+CREATE TABLE IF NOT EXISTS work_orders (
+  id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  lead_id          BIGINT UNSIGNED NULL,
+  ro_id            BIGINT UNSIGNED NULL,
+  signed_on        VARCHAR(4)   NOT NULL DEFAULT 'lead' COMMENT 'lead or ro: where it was opened, and so whose copy is the original',
+  data             MEDIUMTEXT   NOT NULL COMMENT 'JSON, the details as signed',
+  wording          MEDIUMTEXT   NOT NULL COMMENT 'the exact wording shown, never a reference',
+  initials         VARCHAR(16)  NULL,
+  signer_name      VARCHAR(120) NOT NULL,
+  signed_at        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  copy_text        TINYINT(1)   NOT NULL DEFAULT 0 COMMENT 'the customer tapped to have it texted',
+  copy_email       TINYINT(1)   NOT NULL DEFAULT 0,
+  lead_document_id BIGINT UNSIGNED NULL,
+  document_id      BIGINT UNSIGNED NULL,
+  sign_key         VARCHAR(40)  NULL COMMENT 'one per press of Sign, so a press sent twice is saved once',
+  user_id          BIGINT UNSIGNED NULL,
+  user_name        VARCHAR(120) NULL,
+  UNIQUE KEY uq_wo_key (sign_key),
+  KEY ix_wo_lead (lead_id),
+  KEY ix_wo_ro (ro_id),
+  KEY ix_wo_leaddoc (lead_document_id),
+  KEY ix_wo_doc (document_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

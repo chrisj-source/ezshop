@@ -768,6 +768,7 @@
 <script src="/photos.js?v=6"></script>
 <script src="/shell.js?v=12"></script>
 <script src="/transfer.js?v=2"></script>
+<script src="/work-order.js?v=1"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc;
@@ -3467,6 +3468,8 @@
         '<span class="sub" id="mvMsg"></span></div>');
     }
 
+    /* Filled after the drawer is drawn; draws nothing for somebody with no use for it. */
+    L.push('<div id="woRo" style="margin:14px 0"></div>');
     L.push('<div class="sec">Photos and documents</div>');
       /* The list is its own container so an upload can redraw JUST this, rather
          than reopening the whole drawer — which is what made the modal blink,
@@ -4054,6 +4057,7 @@
     });
 
     function moved() { reopen(); load(); }
+    WorkOrder.panel($('woRo'), { ro: OPEN });
     Transfer.button($('tfRo'), { roId: OPEN }, moved);
     if ($('tfRo')) Transfer.button($('tfTop'), { roId: OPEN }, moved, window.matchMedia('(max-width:820px)').matches ? 'Move' : 'Move to another location');
     var dv = $('doVoid');

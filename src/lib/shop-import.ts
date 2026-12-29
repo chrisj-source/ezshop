@@ -124,6 +124,9 @@ function plans(from: string, to: string, src: number, dst: number): Plan[] {
     { table: 'sms_messages', id: true, refs: ro, match: `SELECT MIN(t.id) FROM ${to}.sms_messages t WHERE s.twilio_sid IS NOT NULL AND t.twilio_sid = s.twilio_sid` },
     { table: 'vehicle_returns', id: true, parent: 'ro_id',
       refs: { ro_id: 'repair_orders', document_id: 'documents', review_sms_id: 'sms_messages' } },
+    /* The key that stops a second press belongs to the shop that took the signature. */
+    { table: 'work_orders', id: true, set: { sign_key: 'NULL' },
+      refs: { ro_id: 'repair_orders', lead_id: 'leads', lead_document_id: 'lead_documents', document_id: 'documents' } },
     { table: 'consents', id: true, refs: { funnel_request_id: 'funnel_requests', ro_id: 'repair_orders', lead_id: 'leads', appointment_id: 'appointments' } },
     { table: 'suppression_hits', id: true },
     { table: 'ems_imports', id: true, refs: { matched_ro_id: 'repair_orders' }, set: { storage_key: key('storage_key') } },
@@ -395,6 +398,7 @@ function picks(from: string, sel: Selection, c: Connection): Record<string, stri
     funnel_requests: `(s.ro_id IN (${ros}) OR s.lead_id IN (${leads}))`,
     sms_messages: `(s.ro_id IN (${ros}) OR (s.ro_id IS NULL AND s.destination IN (${phones})))`,
     consents: `(s.ro_id IN (${ros}) OR s.lead_id IN (${leads}) OR (s.ro_id IS NULL AND s.lead_id IS NULL AND s.channel = 'sms' AND s.destination IN (${phones})))`,
+    work_orders: `(s.ro_id IN (${ros}) OR s.lead_id IN (${leads}))`,
     ems_imports: `s.matched_ro_id IN (${ros})`,
     audit_log: `(s.ro_id IN (${ros}) OR (s.entity IN ('ro', 'repair_order') AND s.entity_id IN (${ros})) OR (s.entity = 'lead' AND s.entity_id IN (${leads}))
       OR (s.entity = 'client' AND s.entity_id IN (${clients})))`

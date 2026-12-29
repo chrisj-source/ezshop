@@ -214,6 +214,7 @@
 <script src="/shell.js?v=12"></script>
 <script src="/photos.js?v=6"></script>
 <script src="/lead-photos.js?v=2"></script>
+<script src="/work-order.js?v=1"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc;
@@ -1340,6 +1341,7 @@
         }
       }
 
+      h.push('<div id="leadWork" style="margin-top:16px"></div>');
       h.push('<div id="leadPhotos" style="margin-top:16px"></div>');
       h.push('<div style="margin-top:16px"><div class="detlbl">Activity</div>');
       h.push('<div style="display:flex;gap:7px;margin-bottom:8px">' +
@@ -1374,6 +1376,8 @@
       }
 
       $('detBody').innerHTML = h.join('');
+      WorkOrder.panel($('leadWork'), { lead: lead.id, from: 'leads' });
+      if (d.signedVin && $('convVin')) { $('convVin').value = d.signedVin; $('convRo').value = d.signedVin.slice(-6); }
       LeadPhotos.panel($('leadPhotos'), lead.id, !!ME.caps.manageLeads && !lead.deleted_at && !lead.moved_to_company_id);
       wireDetail(lead);
     }).catch(function (e) {

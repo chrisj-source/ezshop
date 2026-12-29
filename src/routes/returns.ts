@@ -1,6 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { RowDataPacket } from 'mysql2/promise';
-import sharp from 'sharp';
+import { signatureJpeg } from '../lib/signature';
 import { tq, tqOne, texec } from '../db/tenant';
 import { mq } from '../db/master';
 import { requireCompany, companyFeatures } from '../middleware/context';
@@ -179,24 +179,7 @@ export async function registerReturns(app: FastifyInstance): Promise<void> {
     if (!signer) return reply.code(400).send({ error: 'Enter the name of the person signing.' });
     if (signer.length > 120) return reply.code(400).send({ error: 'That name is too long.' });
 
-    const sig = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(b.signature ?? ''));
-    if (!sig) return reply.code(400).send({ error: 'The customer has not signed.' });
-    const png = Buffer.from(sig[1], 'base64');
-    if (png.length > 1_000_000) return reply.code(400).send({ error: 'The signature is too large.' });
-
-    /* The signature onto white, cropped to the ink. A blank pad crops to nothing. */
-    let jpeg: Buffer, sw: number, sh: number;
-    try {
-      const meta = await sharp(png).metadata();
-      if (!meta.width || !meta.height || meta.width > 3000 || meta.height > 2000) throw new Error('size');
-      const stats = await sharp(png).ensureAlpha().stats();
-      if (stats.channels[3].max === 0) return reply.code(400).send({ error: 'The customer has not signed.' });
-      const flat = await sharp(png).flatten({ background: '#ffffff' }).trim({ threshold: 10 }).extend({
-        top: 10, bottom: 10, left: 10, right: 10, background: '#ffffff' }).jpeg({ quality: 90 }).toBuffer({ resolveWithObject: true });
-      jpeg = flat.data; sw = flat.info.width; sh = flat.info.height;
-    } catch {
-      return reply.code(400).send({ error: 'The signature could not be read. Clear it and sign again.' });
-    }
+    const { jpeg, w: sw, h: sh } = await signatureJpeg(b.signature);
 
     /* ---- the PDF. No survey on it: the survey is the owner's only. */
     const shop = await shopFacts(cid);

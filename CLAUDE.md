@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.38**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.39**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -412,6 +412,28 @@ transporter returns the car; the customer answers three questions and signs on t
   code the status route uses. The `vehicle_return` capability is the permission for that
   one move; a transporter still cannot move a file by status.
 - **The PDF is written by `lib/pdfdoc.ts`**, not a package. Helvetica, Latin-1 text, JPEG images.
+
+## Signed work orders
+
+Built 29 Dec 2026, a0.8.39 (`lib/workorder.ts`, `routes/workorder.ts`, `web/sign.html`, `web/sign.js`,
+`web/work-order.js`, tenant 064). The customer signs the shop's work order on a phone, at their house or
+the shop, and is sent a copy.
+
+- **The wording is the shop's** (`work_order_form` in `shop_settings`). The code supplies none, and nobody
+  can sign until wording, address and phone are saved. It is copied onto every `work_orders` row.
+- **Signed once, never edited or deleted.** A correction is a new one and both stay.
+- **The year, make and model come from the VIN.** They can be typed only when the lookup is down or does
+  not know the car. The VIN's check digit is always tested, on the server too (`readAnswers`).
+- **The latest one signed on a lead goes onto the file** in `leadPhotosToFile`, through `answersToFile`. A file made
+  from that lead takes it all. A file that already existed only has blanks filled, and the note lists the
+  differences. A deductible already on the file is never changed: it moves commission.
+- **`signed_on` says whose the original is.** Unlinking a lead takes back what was signed on the lead and
+  leaves what was signed on the file.
+- **The customer's link is signed, not stored** (`customerLink`), and stops after 30 days. The page behind it
+  names the shop and the car, nothing else.
+- **`requested` is used only because the customer ticks Text it on that screen.** Neither box may be ticked for them.
+- **`sign.html` is held to WCAG 2.1 AA**, as `return.html` and `checkin.html` are.
+- The address and phone are each location's own and are never copied to another.
 
 ## Sales manager overrides
 

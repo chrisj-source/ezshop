@@ -1,3 +1,4 @@
+import { FORM_KEY, LOGO_KEY } from '../lib/workorder';
 import { FastifyInstance } from 'fastify';
 import { RowDataPacket } from 'mysql2/promise';
 import { texec, tq } from '../db/tenant';
@@ -49,6 +50,9 @@ export async function registerShopConfig(app: FastifyInstance): Promise<void> {
     const settingsMap: Record<string, string | null> = {};
     for (const s of settings) settingsMap[s.setting_key as string] = s.setting_value as string | null;
     if (!ctx.caps.viewPayPlans) delete settingsMap.shop_fee_pct;
+    /* Long, and read only by their own screen. */
+    delete settingsMap[FORM_KEY];
+    delete settingsMap[LOGO_KEY];
 
     return {
       company: {
@@ -156,6 +160,7 @@ export async function registerShopConfig(app: FastifyInstance): Promise<void> {
   function checkSetting(key: string, raw: string): string | null {
     /* It moves everybody's pay, so it has its own route and permission. */
     if (key === 'shop_fee_pct') return 'The shop fee is set on Sales pay.';
+    if (key === FORM_KEY || key === LOGO_KEY) return 'The work order is set in its own section.';
     const rule = SETTING_RULES[key];
     if (!rule) return null;
     const v = String(raw).trim();

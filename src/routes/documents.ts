@@ -1,3 +1,4 @@
+import { isSigned } from '../lib/workorder';
 import { FastifyInstance } from 'fastify';
 import { RowDataPacket } from 'mysql2/promise';
 import { tq, texec, tqOne } from '../db/tenant';
@@ -438,6 +439,9 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
     /* The copy the customer signed. */
     if (await tqOne<RowDataPacket>(cid, 'SELECT id FROM vehicle_returns WHERE document_id = ?', [id])) {
       return reply.code(409).send({ error: 'This is the signed vehicle return. It cannot be deleted.' });
+    }
+    if (await isSigned(cid, 'document_id', id)) {
+      return reply.code(409).send({ error: 'This is a signed work order. It cannot be deleted.' });
     }
 
     await texec(cid, 'UPDATE documents SET deleted_at = NOW() WHERE id = ?', [id]);

@@ -515,6 +515,8 @@
           ' did not upload. ' + esc(left.error || '') + '</div>' +
           '<div class="row" style="justify-content:center;margin-top:14px"><button class="btn" id="sendAgain">Send ' +
           (left.failed.length === 1 ? 'it' : 'them') + ' again</button></div>' : '') +
+        (ME.caps.signWorkOrders ? '<div class="row" style="justify-content:center;margin-top:22px">' +
+          '<a class="btn" style="text-decoration:none" href="/sign.html?from=sales&lead=' + res.j.leadId + '">Have the customer sign the work order</a></div>' : '') +
         '<div class="row" style="justify-content:center;margin-top:22px">' +
         '<button class="btn" id="again">Write another</button>' +
         '<button class="btn btn-ghost" id="goMine">See mine</button></div></div>';
@@ -564,7 +566,10 @@
               o.drop_at ? 'drops ' + Shell.wall(o.drop_at).toLocaleDateString('en-US',
                 { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : null,
               o.photos ? o.photos + ' photo' + (o.photos === 1 ? '' : 's') : null
-            ].filter(Boolean).join(' · ')) + '</div></div>' +
+            ].filter(Boolean).join(' · ')) + '</div>' +
+            (Number(o.signed) ? '<div class="hint" style="margin-top:4px;color:var(--done)">Work order signed</div>' : '') +
+            (ME.caps.signWorkOrders && o.state !== 'lost' ? '<a href="/sign.html?from=sales&lead=' + o.id + '" style="display:inline-block;padding:9px 0 3px;font:500 12px var(--font);color:var(--acc)">' +
+              (Number(o.signed) ? 'Sign a new work order' : 'Have the customer sign the work order') + '</a>' : '') + '</div>' +
             '<span class="state" style="color:' + TONE[o.state] + ';border:1px solid ' + TONE[o.state] +
             '">' + esc(String(o.state).replace(/_/g, ' ')) + '</span>' +
             '</div>';

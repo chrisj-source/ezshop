@@ -5,6 +5,7 @@ import { requireCompany, requireFeature } from '../middleware/context';
 import { extAllowed, extOfKey, extensionOf, removeFile, serveAs, storageKey, writeBuffer, writeStream } from '../lib/storage';
 import { EDGES, heicToJpeg, imageSize, resizeToKey } from '../lib/media';
 import { leadPhotosToFile } from '../lib/leaddocs';
+import { isSigned } from '../lib/workorder';
 import { batchNote, keepBatchNote, onceOnly, uploadId } from '../lib/uploads';
 import { mayReadLeads } from '../permissions';
 import { notify } from '../notify';
@@ -377,7 +378,9 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
       SELECT l.id, l.lead_number, l.first_name, l.last_name, l.phone, l.vehicle_text,
              l.state, l.received_at, l.ro_id, r.ro_number,
              a.starts_at AS drop_at,
-             (SELECT COUNT(*) FROM lead_documents d WHERE d.lead_id = l.id AND d.deleted_at IS NULL) AS photos
+             (SELECT COUNT(*) FROM lead_documents d WHERE d.lead_id = l.id AND d.deleted_at IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM work_orders w WHERE w.lead_document_id = d.id)) AS photos,
+             (SELECT COUNT(*) FROM work_orders w WHERE w.lead_id = l.id) AS signed
       FROM leads l
       LEFT JOIN repair_orders r ON r.id = l.ro_id
       LEFT JOIN appointments a ON a.id = l.appointment_id
@@ -511,6 +514,7 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
         FROM lead_documents d JOIN leads l ON l.id = d.lead_id WHERE d.id = ? AND d.deleted_at IS NULL`, [id]);
     if (!d) return reply.code(404).send({ error: 'No such photo' });
     if (d.moved_to_company_id) return reply.code(409).send({ error: 'This lead was moved to another location. Work on it there.' });
+    if (await isSigned(cid, 'lead_document_id', id)) return reply.code(409).send({ error: 'This is a signed work order. It cannot be deleted.' });
     if (Number(d.uploaded_by) !== ctx.user.id && !ctx.caps.deleteDocuments) {
       return reply.code(403).send({ error: 'Only the person who added it, or somebody who can delete documents, can remove it.' });
     }
@@ -537,7 +541,8 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
     const rows = await tq<RowDataPacket[]>(ctx.company!.id, `
       SELECT id, label, width, height, size_bytes, thumb_key IS NOT NULL AS has_thumb,
              storage_key, uploaded_by, uploaded_name, created_at
-      FROM lead_documents WHERE lead_id = ? AND deleted_at IS NULL ORDER BY id`, [id]);
+      FROM lead_documents d WHERE lead_id = ? AND deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM work_orders w WHERE w.lead_document_id = d.id) ORDER BY id`, [id]);
 
     return { documents: rows.map(({ storage_key, uploaded_by, ...d }) => ({
       ...d, kind: extOfKey(String(storage_key)),

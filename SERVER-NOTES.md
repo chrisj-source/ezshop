@@ -1,3 +1,21 @@
+# a0.8.39 — work orders signed on a phone — 29 Dec 2026
+
+- Staff open a work order from a lead, a file or the sales app, fill in what is missing, and hand the
+  phone to the customer, who reads the shop's wording, initials, signs, and picks a text, an email or neither.
+- Required: name, phone, full address, VIN, color, who is paying, rental, promises, and with insurance
+  the policy number and deductible due. The VIN fills in the year, make and model.
+- The signed PDF is laid out like the paper form. It is on the lead and on the file, to open or download.
+  Staff can send it again, or email it to the insurance company with the PDF attached.
+- The customer's link opens the PDF without a sign-in and stops after 30 days.
+- What was signed goes onto the file: customer, car, insurance, rental, deductible if there is none yet, promises.
+- Admin, Shop settings, Work order holds the wording, name, Federal ID, logo, and the location's address
+  and phone. It can be saved to the other locations. Nobody can sign until it is filled in.
+- New permission "Have a customer sign a work order", on for sales, estimators, front office and owners.
+- Email can carry an attachment.
+- Tested with stand-ins for texting, email and the VIN lookup, and in a desktop browser at phone size.
+
+Migration: tenant 064.
+
 # a0.8.38 — accounting screen, Twilio check, missed replies — 28 Dec 2026
 
 - New Accounting screen: enter vendor bills and customer or insurer payments for one location or all

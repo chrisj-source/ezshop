@@ -165,6 +165,15 @@ export async function purgeExpiredFiles(): Promise<RetentionResult> {
           `UPDATE documents SET deleted_at = NOW(), storage_key = '', thumb_key = NULL
             WHERE id = ?`, [d.id]);
       }
+      /* Signed work orders: the lead's copy of the PDF, and the answers on the row. */
+      const signed = await tq<Array<RowDataPacket & { id: number; storage_key: string }>>(cid,
+        `SELECT l.id, l.storage_key FROM work_orders w JOIN lead_documents l ON l.id = w.lead_document_id
+          WHERE w.ro_id = ? AND l.deleted_at IS NULL`, [f.id]).catch(() => []);
+      for (const s of signed) {
+        await removeFile(s.storage_key);
+        await texec(cid, "UPDATE lead_documents SET deleted_at = NOW(), storage_key = '' WHERE id = ?", [s.id]);
+      }
+      await texec(cid, "UPDATE work_orders SET data = '{}', initials = NULL, signer_name = '' WHERE ro_id = ?", [f.id]).catch(() => undefined);
       await texec(cid, `DELETE p FROM document_pages p
                          JOIN documents d ON d.id = p.document_id WHERE d.ro_id = ?`, [f.id]);
 

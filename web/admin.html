@@ -1999,6 +1999,7 @@
       { k: 'tax', t: 'Sales tax' },
       { k: 'fee', t: 'Shop fee' },
       { k: 'review', t: 'Google reviews' },
+      { k: 'workorder', t: 'Work order' },
       { k: 'locations', t: 'Locations' }
     ].concat(CFG.features.indexOf('extinv') >= 0 ? [{ k: 'extinv', t: 'Invoicing database' }] : []));
     var s = CFG.settings;
@@ -2006,6 +2007,7 @@
       if (!RAIL || RAIL === 'tax') drawTax();
       if (!RAIL || RAIL === 'fee') drawFee();
       if (!RAIL || RAIL === 'review') drawReview();
+      if (!RAIL || RAIL === 'workorder') drawWorkOrder();
       if (!RAIL || RAIL === 'locations') drawLocations();
       if ((!RAIL || RAIL === 'extinv') && CFG.features.indexOf('extinv') >= 0) drawInvoiceSource();
     }, 0);
@@ -2015,7 +2017,7 @@
     function shows(k) { return !RAIL || RAIL === k; }
 
     $('mid').innerHTML = '<div class="pad">' +
-      '<div id="taxCard"></div><div id="feeCard"></div><div id="reviewCard"></div><div id="locCard"></div><div id="invSrcCard"></div>' +
+      '<div id="taxCard"></div><div id="feeCard"></div><div id="reviewCard"></div><div id="workCard"></div><div id="locCard"></div><div id="invSrcCard"></div>' +
       (shows('tech') ? '<div class="card2" style="margin:0 0 14px">' +
       '<div class="card2row" style="grid-template-columns:1fr auto">' +
       '<div><div style="font:500 12.5px var(--font)">Technicians see only their own files</div>' +
@@ -2552,6 +2554,67 @@
         say(url ? 'Google review link saved.' : 'Google review link removed. Customers will not be asked.', 'ok');
       }).catch(function (e) { say(e.message, 'err'); });
     });
+  }
+
+  /* The form a customer signs on a phone. Address and phone are this location's own. */
+  function drawWorkOrder() {
+    var el = $('workCard'); if (!el) return;
+    api('/api/config/work-order').then(function (d) {
+      var logo;  // undefined keeps the one there is, '' takes it off
+      var fld = function (id, label, v, ph) {
+        return '<label style="display:block"><span class="dlbl" style="margin:0 0 4px;display:block">' + label + '</span>' +
+          '<input type="text" id="' + id + '" style="width:100%;box-sizing:border-box" value="' + esc(v) + '" placeholder="' + esc(ph || '') + '"></label>';
+      };
+      el.innerHTML = '<div class="card2" style="margin:0 0 14px"><div class="card2row" style="grid-template-columns:minmax(0,1fr)">' +
+        '<div class="dlbl" style="margin:0 0 4px">Work order</div>' +
+        '<div class="sub" style="margin-bottom:12px;max-width:640px">What the customer reads and signs on the phone. Nobody can sign one until the wording, address and phone are saved. ' +
+          'A work order already signed keeps the wording it was signed with.</div>' +
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:12px;max-width:760px">' +
+          fld('woName', 'Business name', d.name, d.shopName) + fld('woTitle', 'Title of the form', d.title, 'Repair Order / Direction of Pay') +
+          fld('woFed', 'Federal ID', d.fed) + fld('woPhone', 'Phone, this location', d.phone) + '</div>' +
+        '<div style="max-width:760px;margin-top:12px">' + fld('woAddr', 'Address, this location', d.address, 'Street, city, state, ZIP') + '</div>' +
+        '<div style="margin-top:12px"><span class="dlbl" style="margin:0 0 4px;display:block">Logo</span><div class="row" style="gap:12px;align-items:center;flex-wrap:wrap">' +
+          '<span id="woLogo"></span><input type="file" id="woFile" accept="image/png,image/jpeg" aria-label="Logo picture" style="max-width:260px">' +
+          '<button class="btn btn-ghost" id="woNoLogo">Remove</button></div></div>' +
+        '<label style="display:block;margin-top:12px;max-width:760px"><span class="dlbl" style="margin:0 0 4px;display:block">Wording</span>' +
+          '<textarea id="woWords" rows="16" style="width:100%;box-sizing:border-box;resize:vertical;line-height:1.5">' + esc(d.wording) + '</textarea></label>' +
+        '<div class="sub" style="margin:6px 0 12px;max-width:760px">Leave an empty line between paragraphs. A first line that ends with a colon is a heading. ' +
+          'Start a paragraph with [initial] to have the customer initial it. [shop name] puts in the business name.</div>' +
+        (d.locations.length ? '<div style="margin-bottom:12px"><span class="dlbl" style="margin:0 0 4px;display:block">Also save to</span>' +
+          d.locations.map(function (l) {
+            return '<label style="display:flex;gap:8px;align-items:center;padding:4px 0;cursor:pointer"><input type="checkbox" data-woloc="' + l.id + '"><span>' + esc(l.name) + '</span></label>';
+          }).join('') + '<div class="sub">This replaces the name, title, Federal ID, wording and logo there. The address and phone are not copied.</div></div>' : '') +
+        '<div><button class="btn" id="woSave">Save</button></div></div></div>';
+      function mark(src) { $('woLogo').innerHTML = src ? '<img src="' + src + '" alt="Logo" style="max-height:64px;max-width:220px;background:#fff;border-radius:4px;padding:4px;display:block">' : '<span class="sub">None</span>'; $('woNoLogo').hidden = !src; }
+      mark(d.logo ? 'data:image/jpeg;base64,' + d.logo : '');
+      $('woNoLogo').addEventListener('click', function () { logo = ''; $('woFile').value = ''; mark(''); });
+      /* Made small here, so a large picture is never sent. */
+      $('woFile').addEventListener('change', function () {
+        var f = this.files[0]; if (!f) return;
+        var url = URL.createObjectURL(f), img = new Image();
+        img.onerror = function () { URL.revokeObjectURL(url); say('That picture could not be read.', 'err'); };
+        img.onload = function () {
+          var k = Math.min(1, 680 / img.width, 240 / img.height), c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+          var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+          URL.revokeObjectURL(url); logo = c.toDataURL('image/png'); mark(logo);
+        };
+        img.src = url;
+      });
+      $('woSave').addEventListener('click', function () {
+        var b = this; b.disabled = true;
+        api('/api/config/work-order', { method: 'PUT', body: JSON.stringify({
+          name: $('woName').value, title: $('woTitle').value, fed: $('woFed').value, phone: $('woPhone').value, address: $('woAddr').value,
+          wording: $('woWords').value, logo: logo,
+          alsoAt: Array.prototype.map.call(el.querySelectorAll('[data-woloc]:checked'), function (c) { return Number(c.dataset.woloc); })
+        }) }).then(function (r) {
+          var need = r.elsewhere.filter(function (l) { return l.needsAddress; }).map(function (l) { return l.name; });
+          say('Work order saved' + (r.elsewhere.length ? ' here and at ' + r.elsewhere.map(function (l) { return l.name; }).join(', ') : '') + '.' +
+            (need.length ? ' Still needs an address and phone: ' + need.join(', ') + '.' : ''), 'ok');
+          drawWorkOrder();
+        }).catch(function (e) { b.disabled = false; say(e.message, 'err'); });
+      });
+    }).catch(function (e) { el.innerHTML = '<div class="sub">' + esc(e.message) + '</div>'; });
   }
 
   function drawLocations() {

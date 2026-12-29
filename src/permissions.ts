@@ -93,6 +93,9 @@ export const CAP_DEFS: CapDef[] = [
      to Picked Up. Given to the transporter, who has no other way to move a file. */
   { key: 'vehicle_return', label: 'Return a vehicle to the customer', section: 'Files', see: 'returnVehicles' },
 
+  /* Hands the phone to a customer to sign the shop's work order, and sends the copy. */
+  { key: 'sign_work_order', label: 'Have a customer sign a work order', section: 'Files', see: 'signWorkOrders' },
+
   { key: 'wholesale_clients', label: 'Create and edit wholesale accounts', section: 'Clients', see: 'manageWholesaleClients' },
 
   { key: 'leads',         label: 'Leads',                      section: 'Leads',    see: 'viewLeads',        change: 'manageLeads' },
@@ -171,6 +174,8 @@ export interface Caps {
   uncloseRepairOrders: boolean;
   /** Return a car to its customer: signature, loaner, and the move to Picked Up. */
   returnVehicles: boolean;
+  /** Have a customer sign a work order, and send the signed copy. */
+  signWorkOrders: boolean;
   /* clients */
   /** Wholesale accounts are billing relationships, so their own tick: a shop can
       let everyone write files while only the office sets up who gets billed. */
@@ -239,7 +244,7 @@ const CAPS_FIELDS: Array<keyof Caps> = [
   'money', 'editMoney', 'partsMoney', 'editPartsMoney', 'laborMoney', 'editLaborMoney',
   'commissionMoney', 'viewPayments', 'recordPayments', 'editPayments', 'viewBills', 'enterBills', 'seesRepairOrders', 'viewNotes', 'addNotes', 'viewInternalNotes', 'seesAllRepairOrders', 'ownWorkOnly',
   'editRepairOrders', 'anyStatus', 'markTotalLoss', 'voidRepairOrders', 'closeRepairOrders',
-  'uncloseRepairOrders', 'returnVehicles', 'manageWholesaleClients', 'viewLeads', 'manageLeads', 'deleteLeads', 'winLeads', 'salesManager', 'viewPaperwork',
+  'uncloseRepairOrders', 'returnVehicles', 'signWorkOrders', 'manageWholesaleClients', 'viewLeads', 'manageLeads', 'deleteLeads', 'winLeads', 'salesManager', 'viewPaperwork',
   'uploadPaperwork', 'deleteDocuments', 'acceptImports', 'editAssignments', 'manageParts',
   'manageSublet', 'viewReports', 'exportReports', 'viewMoneyReports', 'viewPayPlans',
   'editPayPlans', 'viewCustomerContact', 'editCustomerContact', 'viewAudit', 'manageWebForms', 'admin', 'managePermissions'
@@ -315,7 +320,7 @@ const LEGACY: Record<string, Array<[string, 0 | 1, 0 | 1]>> = {
     ['sees_all', 1, 0], ['edit_ro', 1, 1], ['any_status', 1, 1], ['total_loss', 1, 1], ['close_ro', 1, 0],
     ['leads', 1, 1], ['del_lead', 1, 1], ['paperwork', 1, 1], ['del_doc', 1, 1], ['imports', 1, 1],
     ['assign', 1, 1], ['parts', 1, 1], ['sublet', 1, 1], ['reports', 1, 0], ['money_reports', 1, 0],
-    ['notes', 1, 1]],
+    ['notes', 1, 1], ['sign_work_order', 1, 0]],
   production_manager: [['labour_money', 1, 0], ['sees_all', 1, 0], ['edit_ro', 1, 1], ['any_status', 1, 1],
     ['total_loss', 1, 0], ['paperwork', 1, 1], ['imports', 1, 1], ['assign', 1, 1], ['parts', 1, 1],
     ['sublet', 1, 1], ['reports', 1, 0], ['notes', 1, 1]],
@@ -323,8 +328,8 @@ const LEGACY: Record<string, Array<[string, 0 | 1, 0 | 1]>> = {
     ['sublet', 1, 1], ['notes', 1, 1]],
   front_office: [['ro_totals', 1, 0], ['payments', 1, 1], ['sees_all', 1, 0], ['edit_ro', 1, 1], ['any_status', 1, 1],
     ['close_ro', 1, 1], ['leads', 1, 1], ['del_lead', 1, 0], ['paperwork', 1, 1], ['notes', 1, 1],
-    ['cust_contact', 1, 1], ['vehicle_return', 1, 0]],
-  salesperson: [['sees_all', 1, 0], ['leads', 1, 1], ['paperwork', 1, 0], ['notes', 1, 1]],
+    ['cust_contact', 1, 1], ['vehicle_return', 1, 0], ['sign_work_order', 1, 0]],
+  salesperson: [['sees_all', 1, 0], ['leads', 1, 1], ['paperwork', 1, 0], ['notes', 1, 1], ['sign_work_order', 1, 0]],
   /* Moves vehicles. The board, the schedule, leads read-only, and the customer
      details — which is the whole reason the role exists. No money capability
      and no hours: absence is how that is said here. */

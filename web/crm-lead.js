@@ -67,7 +67,7 @@
       (appt.note ? '<span style="flex-basis:100%;color:var(--muted);overflow-wrap:anywhere">' + C.esc(appt.note) + '</span>' : '') + '</div>';
     if (cb) extra += '<div style="font:400 12px var(--font);color:' + (new Date(cb.due_at) < new Date() ? 'var(--stopped)' : 'var(--acc)') + '">Callback ' + C.esc(C.when(new Date(cb.due_at))) + (cb.note ? ' · ' + C.esc(cb.note) : '') + '</div>';
     if (lost) extra += '<div style="font:400 12px var(--font);color:var(--stopped)">Lost: ' + C.esc(l.lost_reason || '—') + '</div>';
-    extra += '<div id="lPhotos"></div><div id="tfLead"></div>';
+    extra += '<div id="lWork"></div><div id="lPhotos"></div><div id="tfLead"></div>';
     var lad = ln.ladderMin || [60, 240, 1440], q = Number(l.quiet_hours || 0) * 60, stopped = !!appt || !!l.ro_id || lost || (C.meta.closed || []).indexOf(st.key) >= 0;
     var step = stopped ? 0 : q >= lad[2] ? 3 : q >= lad[1] ? 2 : q >= lad[0] ? 1 : 0;
     var who = [d.ownerName || 'Lead owner', ln.step2Who || 'Sales managers', 'Owner'];
@@ -112,6 +112,7 @@
   function after(msg) { if (msg) C.toast(msg); draw(); C.refresh(); }
   function wire() {
     var el = host(), l = L.d.lead;
+    WorkOrder.panel(el.querySelector('#lWork'), { lead: L.id, from: 'crm' });
     LeadPhotos.panel(el.querySelector('#lPhotos'), L.id, !!C.me.caps.manageLeads && !l.moved_to_company_id && !l.deleted_at, after);
     Transfer.button(el.querySelector('#tfLead'), { leadId: L.id }, function (mode) { if (mode === 'move') C.closeLead(); C.refresh(); });
     C.each(el, '[data-act]', function (b) {
@@ -208,6 +209,7 @@
       '<div style="display:flex;gap:8px;justify-content:flex-end"><span data-close="1" style="font:500 11px var(--font);color:var(--dim);padding:7px 10px;cursor:pointer">Cancel</span><span id="cGo" style="font:500 11px var(--font);color:var(--bg);background:var(--acc);border-radius:4px;padding:7px 14px;cursor:pointer">Open RO</span></div>');
     var vin = m.querySelector('#cVin'), ro = m.querySelector('#cRo');
     vin.addEventListener('input', function () { var v = vin.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); vin.value = v; if (v.length >= 6) ro.value = v.slice(-6); });
+    if (d.signedVin) { vin.value = d.signedVin; ro.value = d.signedVin.slice(-6); }
     m.querySelector('#cGo').addEventListener('click', function () {
       if (!ro.value.trim()) return C.toast('An RO number is required.');
       C.api('/api/leads/' + l.id + '/convert', { method: 'POST', body: JSON.stringify({ roNumber: ro.value.trim(), vin: vin.value.trim() || undefined }) })

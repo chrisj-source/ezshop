@@ -366,6 +366,8 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       events, appointments, followup: cfg,
       referral: await referralFor(cid, 'lead', id, ctx.caps).catch(() => null),
       mayEditFee: mayEditFee(ctx.caps),
+      /* The VIN the customer signed for, so opening the RO does not ask for it again. */
+      signedVin: (await tqOne<RowDataPacket>(cid, "SELECT JSON_UNQUOTE(JSON_EXTRACT(data, '$.vin')) AS vin FROM work_orders WHERE lead_id = ? ORDER BY id DESC LIMIT 1", [id]).catch(() => null))?.vin ?? null,
       callbacks: await tq<RowDataPacket[]>(cid, 'SELECT id, due_at, note FROM lead_callbacks WHERE lead_id = ? AND done_at IS NULL ORDER BY due_at', [id]).catch(() => []),
       ownerName: lead.owner_user_id ? (await tqOne<RowDataPacket>(cid, 'SELECT display_name FROM staff WHERE user_id = ?', [lead.owner_user_id]))?.display_name ?? null : null
     };

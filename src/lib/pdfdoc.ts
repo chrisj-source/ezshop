@@ -100,6 +100,15 @@ export class PdfDoc {
     }
   }
 
+  /** One small grey line at the foot of every page. Call it last. Returns the page count. */
+  footer(line: (page: number, of: number) => string, x = this.left): number {
+    const of = this.pages.length;
+    this.pages.forEach((ops, i) => {
+      ops.push(`BT 0.35 g /F1 7.5 Tf ${n(x)} 30 Td ${pdfString(line(i + 1, of))} Tj ET`);
+    });
+    return of;
+  }
+
   build(info: { title: string }): Buffer {
     const objs: Buffer[] = [];
     const add = (b: Buffer | string): number => { objs.push(Buffer.isBuffer(b) ? b : Buffer.from(b, 'latin1')); return objs.length; };

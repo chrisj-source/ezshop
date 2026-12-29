@@ -35,6 +35,8 @@ export interface Mail {
    * complaints) can be honoured.
    */
   companyId?: number | null;
+  /** Files sent with it, such as a signed work order. */
+  attachments?: Array<{ filename: string; content: Buffer }>;
   /** What this was, for the suppression_hits row if it is refused. */
   context?: string;
 }
@@ -142,7 +144,8 @@ export async function sendMail(m: Mail): Promise<MailResult> {
           'List-Unsubscribe': `<${unsubscribeUrl(m.companyId, 'email', m.to)}>`,
           'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click'
         } } : {}),
-        ...(m.html ? { html: m.html } : {})
+        ...(m.html ? { html: m.html } : {}),
+        ...(m.attachments?.length ? { attachments: m.attachments.map(a => ({ filename: a.filename, content: a.content.toString('base64') })) } : {})
       })
     });
 
