@@ -1,3 +1,17 @@
+# a0.8.42 — tags work, and follow the person — 29 Dec 2026
+
+- Tagging somebody in a note on a car did nothing. Both note boxes on the board save through the status route,
+  which never read tags. It does now, and a reply through the same boxes clears the mark.
+- A tag at the end of a sentence (`@ChrisJ.`) was missed, and `@Raymond` could tag somebody called only Ray. Both fixed.
+- Somebody who works at more than one location of an account sees their tags from all of them in the inbox, the
+  count and Messages, with the location named. Opening one switches to that location. Reading or deleting it
+  once does it everywhere.
+- Notes, calls and emails logged on a lead can tag. No red mark and no reminder there.
+- Somebody held to their own cars and not on the car gets the message, but nothing waits on their reply.
+- Links in notification emails name the shop, so they open the right car.
+
+No migration.
+
 # a0.8.41 — the sales page is gone — 29 Dec 2026
 
 - Sales in the menu opens the work order. `sales.html`, its three-step form and the Mine list are removed; the

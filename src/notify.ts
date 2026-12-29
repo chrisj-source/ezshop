@@ -15,6 +15,11 @@ import { config } from './config';
  * notified about disassembly.
  */
 
+/** Where a message opens. The shop is named because ids repeat between shops and the
+    reader may be signed in to another one; shell.js switches to it first. */
+const linkTo = (n: NotifyInput): string | null => n.roId ? `${config.appUrl}/board.html?ro=${n.roId}&shop=${n.companyId}`
+  : n.leadId ? `${config.appUrl}/crm.html?lead=${n.leadId}&shop=${n.companyId}` : null;
+
 export type EventKey =
   | 'status.change' | 'parts.arrived' | 'parts.late' | 'parts.return'
   | 'supp.decision' | 'age.red' | 'assign.file' | 'sms.reply' | 'mention' | 'lead.chase'
@@ -226,8 +231,9 @@ async function mirrorToEmail(
        WHERE user_id = ? AND event_key = ?
        ORDER BY id DESC LIMIT 1`, [userId, input.event]).catch(() => null);
 
-    const body = letter(input.title, [input.body], input.roId
-      ? { label: 'Open the file', url: `${config.appUrl}/board.html?ro=${input.roId}` }
+    const url = linkTo(input);
+    const body = letter(input.title, [input.body], url
+      ? { label: input.roId ? 'Open the file' : 'Open the lead', url }
       : undefined,
       /* The footer link. Signed against this shop and this address, so it works
          without a sign-in and keeps working if the customer record changes. */

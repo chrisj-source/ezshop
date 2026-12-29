@@ -1,7 +1,9 @@
 import { RowDataPacket } from 'mysql2/promise';
 import { mq } from '../db/master';
 import { texec, tq } from '../db/tenant';
+import { capsAt } from '../middleware/context';
 import { notify } from '../notify';
+import { mayReadLeads } from '../permissions';
 
 /**
  * Tagging somebody in a note.
@@ -97,35 +99,28 @@ export function findMentions(body: string, people: Taggable[]): Taggable[] {
   if (!body.includes('@')) return [];
 
   const hits = new Map<number, Taggable>();
-  const lower = body.toLowerCase();
+  let left = body;
+  /* Not after a letter, so an email address tags nobody. Not before one either, so
+     '@Rays' is not '@Ray' — but a full stop that ends the sentence is fine. What
+     matched is taken out, so '@Ray Whitlock' does not also tag somebody called Ray. */
+  const take = (what: string, who: Taggable[]): void => {
+    const re = new RegExp('(^|[^\\w@.])@' + escapeRe(what) + '(?!\\w|[.@]\\w)', 'gi');
+    if (!re.test(left)) return;
+    left = left.replace(re, '$1 ');
+    for (const p of who) hits.set(p.id, p);
+  };
 
-  /* Full names first, longest to shortest. */
-  for (const p of people) {
-    if (lower.includes('@' + p.name.toLowerCase())) hits.set(p.id, p);
-  }
-
-  /* Then handles — '@ChrisJ'. Bounded the same way a first name is, so
-     '@ChrisJohnson' is not caught as '@ChrisJ' with stray letters after it. */
-  for (const p of people) {
-    if (hits.has(p.id) || !p.handle) continue;
-    const re = new RegExp('(^|[^\\w@.])@' + escapeRe(p.handle) + '(?![\\w.])', 'i');
-    if (re.test(body)) hits.set(p.id, p);
-  }
+  /* Full names first, longest to shortest, then handles — '@ChrisJ'. */
+  for (const p of people) if (/\s/.test(p.name.trim())) take(p.name.trim(), [p]);
+  for (const p of people) if (p.handle) take(p.handle, [p]);
 
   /* Then first names, but only the ones that identify exactly one person. */
   const byFirst = new Map<string, Taggable[]>();
   for (const p of people) {
-    const first = p.name.split(/\s+/)[0].toLowerCase();
+    const first = p.name.trim().split(/\s+/)[0].toLowerCase();
     byFirst.set(first, [...(byFirst.get(first) ?? []), p]);
   }
-  for (const [first, group] of byFirst) {
-    if (group.length !== 1) continue;
-    if (hits.has(group[0].id)) continue;
-    /* Bounded so `@Rays` does not match `@Ray`, and so an email address in the
-       note body cannot tag anybody. */
-    const re = new RegExp('(^|[^\\w@.])@' + escapeRe(first) + '(?![\\w.])', 'i');
-    if (re.test(body)) hits.set(group[0].id, group[0]);
-  }
+  for (const [first, group] of byFirst) if (first && group.length === 1) take(first, group);
 
   return [...hits.values()];
 }
@@ -158,6 +153,9 @@ export async function raiseMentions(opts: {
   if (!tagged.length) return [];
 
   for (const p of tagged) {
+    /* Somebody held to their own cars cannot open this one, so cannot write the note
+       that would clear the mark. They get the message and nothing waits on them. */
+    if (!await canOpen(opts.companyId, opts.roId, p.id)) continue;
     await texec(opts.companyId,
       `INSERT INTO ro_mentions (ro_id, note_id, user_id, by_user_id, by_user_name)
        VALUES (?, ?, ?, ?, ?)`,
@@ -179,11 +177,46 @@ export async function raiseMentions(opts: {
     body: trim(opts.body, 400),
     actorUserId: opts.byUserId,
     directUserIds: tagged.map(p => p.id),
+    onlyDirect: true,
     appOnly: !!opts.internal,
     dedupeKey: `mention:${opts.noteId}`
   }).catch(() => undefined);
 
   return tagged;
+}
+
+async function canOpen(companyId: number, roId: number, userId: number): Promise<boolean> {
+  if ((await capsAt(userId, companyId)).seesAllRepairOrders) return true;
+  return (await tq<RowDataPacket[]>(companyId,
+    'SELECT 1 AS x FROM ro_assignments WHERE ro_id = ? AND user_id = ? LIMIT 1', [roId, userId])).length > 0;
+}
+
+/**
+ * A tag in a note on a lead. It is a message and nothing more: no red mark and no
+ * reminder, because a lead already has its own clock. Somebody who may not read
+ * leads is not sent the note, and is named so the writer can be told.
+ */
+export async function tagOnLead(opts: {
+  companyId: number; leadId: number; noteId: number; body: string; byUserId: number; byUserName: string;
+}): Promise<{ tagged: string[]; notTagged: string[] }> {
+  const out = { tagged: [] as string[], notTagged: [] as string[] };
+  const named = findMentions(opts.body, await taggablePeople(opts.companyId)).filter(p => p.id !== opts.byUserId);
+  const ids: number[] = [];
+  for (const p of named) {
+    const may = mayReadLeads(await capsAt(p.id, opts.companyId));
+    (may ? out.tagged : out.notTagged).push(p.name);
+    if (may) ids.push(p.id);
+  }
+  if (!ids.length) return out;
+  const lead = (await tq<RowDataPacket[]>(opts.companyId,
+    "SELECT lead_number, CONCAT_WS(' ', first_name, last_name) AS name FROM leads WHERE id = ?", [opts.leadId]))[0];
+  await notify({
+    companyId: opts.companyId, event: 'mention', leadId: opts.leadId,
+    title: `${opts.byUserName} tagged you on a lead: ${lead?.name || lead?.lead_number || ''}`,
+    body: trim(opts.body, 400), actorUserId: opts.byUserId, directUserIds: ids, onlyDirect: true,
+    appOnly: /^#\s/.test(opts.body), dedupeKey: `mention:lead:${opts.noteId}`
+  });
+  return out;
 }
 
 /**

@@ -45,7 +45,26 @@ window.Shell = (function () {
    * and never let a failure return quietly — a rejected promise with a real
    * message is what the screens show the user.
    */
-  function api(path, opts) {
+  /* A link from a message names its shop, because ids repeat between shops. Everything the
+     page asks for waits until the session is at that shop; if it cannot be, the page is left. */
+  var TO_SHOP = (function () {
+    var u = new URL(location.href), shop = Number(u.searchParams.get('shop'));
+    if (!shop) return null;
+    return send('/api/auth/switch-company', { method: 'POST', body: JSON.stringify({ companyId: shop }) }).then(function () {
+      u.searchParams.delete('shop');
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
+    }, function (e) {
+      if (e.message !== 'signed out') {
+        alert(e.status === 403 ? 'That is at a shop you do not have access to.' : e.message);
+        location.replace('/board.html');
+      }
+      return new Promise(function () {});
+    });
+  })();
+
+  function api(path, opts) { return TO_SHOP ? TO_SHOP.then(function () { return send(path, opts); }) : send(path, opts); }
+
+  function send(path, opts) {
     var o = Object.assign({}, opts || {});
     o.headers = Object.assign({}, o.headers || {});
     if (o.body != null && !o.headers['content-type']) o.headers['content-type'] = 'application/json';
@@ -510,6 +529,12 @@ window.Shell = (function () {
     });
   }
 
+  /** Where a message opens, at the shop it came from. Empty when it is about no car or lead. */
+  function linkTo(n) {
+    var at = n.shop_id ? '&shop=' + n.shop_id : '';
+    return n.ro_id ? '/board.html?ro=' + n.ro_id + at : n.lead_id ? '/crm.html?lead=' + n.lead_id + at : '';
+  }
+
   function loadInbox() {
     var list = document.getElementById('inboxList');
     list.innerHTML = '<div class="inboxempty">Loading…</div>';
@@ -526,11 +551,11 @@ window.Shell = (function () {
       }
       list.innerHTML = d.items.map(function (n) {
         return '<div class="inboxrow' + (n.read_at ? ' read' : '') + '" data-id="' + n.id +
-          '" data-ro="' + (n.ro_id || '') + '">' +
+          '" data-to="' + esc(linkTo(n)) + '">' +
           '<div class="inboxdot"></div>' +
           '<div class="inboxbody"><div class="inboxt">' + esc(n.title) + '</div>' +
           '<div class="inboxb">' + esc(n.body) + '</div>' +
-          '<div class="inboxm">' + when(n.created_at) + '</div></div>' +
+          '<div class="inboxm">' + when(n.created_at) + (n.shop_name ? ' · ' + esc(n.shop_name) : '') + '</div></div>' +
           '<div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end">' +
           '<button class="flip" data-read="' + (n.read_at ? 1 : 0) + '">' +
           (n.read_at ? 'Unread' : 'Read') + '</button>' +
@@ -543,7 +568,7 @@ window.Shell = (function () {
           e.stopPropagation();
           var row = b.closest('.inboxrow');
           api('/api/inbox/delete', {
-            method: 'POST', body: JSON.stringify({ ids: [Number(row.dataset.id)] })
+            method: 'POST', body: JSON.stringify({ ids: [row.dataset.id] })
           }).then(loadInbox).then(refreshCount);
         });
       });
@@ -560,11 +585,11 @@ window.Shell = (function () {
 
       Array.prototype.forEach.call(list.querySelectorAll('.inboxrow'), function (row) {
         row.addEventListener('click', function () {
-          var ro = row.dataset.ro;
+          var to = row.dataset.to;
           api('/api/inbox/' + row.dataset.id + '/read', {
             method: 'POST', body: JSON.stringify({ read: true })
           }).then(function () {
-            if (ro) location.href = '/board.html?ro=' + ro;
+            if (to) location.href = to;
             else { loadInbox(); refreshCount(); }
           });
         });
@@ -574,6 +599,6 @@ window.Shell = (function () {
 
   return {
     mount: mount, api: api, esc: esc, when: when, wall: wall,
-    refreshCount: refreshCount, announce: announce
+    refreshCount: refreshCount, linkTo: linkTo, announce: announce
   };
 })();

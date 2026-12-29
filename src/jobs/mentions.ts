@@ -84,6 +84,7 @@ export async function runMentionReminders(): Promise<{ shops: number; sent: numb
         body: `${Math.round(Number(m.age_hours))} hours with no reply. ` +
               'A note on the file clears it.',
         directUserIds: [...who],
+        onlyDirect: true,
         /* One reminder per mention, whatever else happens on the file. */
         dedupeKey: `mention-remind:${m.id}`
       }).catch(() => undefined);

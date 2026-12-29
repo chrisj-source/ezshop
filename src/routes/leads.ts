@@ -11,6 +11,7 @@ import { tq, texec, tqOne, withTenantTx } from '../db/tenant';
 import { consentToFile, releaseFromFile } from '../lib/consent';
 import { requireCompany, requireFeature } from '../middleware/context';
 import { notify } from '../notify';
+import { tagOnLead, taggablePeople } from '../lib/mentions';
 import { daysBetweenSql, shopToday, tzOffset, wallClock } from '../lib/shoptime';
 import { audit } from '../lib/audit';
 import { isOwnerHere } from '../lib/people-guard';
@@ -363,7 +364,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
 
     return {
       lead: scrubLead(lead as Record<string, unknown>, ctx.caps, ctx.user.id),
-      events, appointments, followup: cfg,
+      events, appointments, followup: cfg, taggable: await taggablePeople(cid),
       referral: await referralFor(cid, 'lead', id, ctx.caps).catch(() => null),
       mayEditFee: mayEditFee(ctx.caps),
       /* The VIN the customer signed for, so opening the RO does not ask for it again. */
@@ -888,7 +889,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     if (!body?.trim()) return reply.code(400).send({ error: 'Note is empty' });
 
     const cid = ctx.company!.id;
-    await texec(cid,
+    const ev = await texec(cid,
       `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'note', ?, ?, ?)`,
       [id, body.trim(), ctx.user.id, ctx.user.name]);
     /* A note is a touch: it resets the clock and the ladder. */
@@ -904,7 +905,9 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
          last_followup_at = NOW(), chase_notified_at = NULL
        WHERE id = ?`, [id]);
 
-    return { ok: true };
+    const tags = await tagOnLead({ companyId: cid, leadId: id, noteId: ev.insertId, body: body.trim(),
+      byUserId: ctx.user.id, byUserName: ctx.user.name }).catch(e => { req.log.error(e); return {}; });
+    return { ok: true, ...tags };
   });
 
   /* ------------------------------------------------- won by hand, and linking

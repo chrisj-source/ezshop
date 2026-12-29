@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.41**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.42**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -133,6 +133,19 @@ how many were withheld, for the same reason there is no placeholder. Every
 export writes an `audit_log` row through `audit` (not `auditRead`, which folds
 repeats within the hour — right for opening a screen, wrong for taking a copy).
 
+## Tags
+
+Fixed 29 Dec 2026, a0.8.42 (`lib/mentions.ts`, `routes/notifications.ts`, `web/tags.js`).
+
+- **Tags follow the person across the locations of one account.** The inbox reads their own `mention`
+  messages from each location where they have an active membership (`placesFor`). Nothing else crosses,
+  and nothing is copied: read and delete happen in the shop the tag came from.
+- **A message from another location has the id `<shop>-<id>`.** Do not turn an inbox id into a number.
+- **A link to a car or lead that may be opened from another shop needs `&shop=`**, because ids repeat
+  between shops. `shell.js` switches first and only then loads the page.
+- **Both note boxes on the board post to `/status`, not `/notes`.** Whatever a note does must be in both.
+- **A tag on a lead is a message only.** `ro_mentions` is for cars.
+
 ## Tech flags and the pay week
 
 Rebuilt 30 Sep 2026 (migration 035). **The flag date is the only thing that
@@ -211,7 +224,7 @@ Built 28 Dec 2026, a0.8.38 (`lib/accounting.ts`, `routes/accounting.ts`, `web/ac
 tenant 063). Vendor bills and payments, typed or imported, for the main shop and its locations.
 
 - **It reads and writes more than one shop database at run time**, which nothing else does except
-  a granted report. `placesOf` decides: the person's own permissions at each location, all cars
+  a granted report and a person's own tags. `placesOf` decides: the person's own permissions at each location, all cars
   included. Never trust a location id from the request, and never let a grant open this screen.
 - **A bill line names the parts or sublet it pays for** (`bill_line_id`). Those lines stop counting
   and the bill's amount counts instead. `parts_cost_cents` and `sublet_cost_cents` are worked out
@@ -241,7 +254,7 @@ Built 28 Dec 2026, a0.8.38 (`lib/sms-check.ts`). Platform admin, on the shop's t
 
 Built 1 Oct 2026, a0.8.0. A location is a company with `group_id`; the group
 holds the parent, the combined-reports grants and nothing else. **Nothing is
-read across databases at run time except a granted report and the Accounting screen**, and that read is
+read across databases at run time except a granted report, the Accounting screen and a person's own tags**, and that read is
 audited in the shop that was read. A new location gets *copies* of the parent's
 roles, permissions, routing and settings at creation and owns them afterwards —
 do not add syncing. Seats are per location; a grant takes none.

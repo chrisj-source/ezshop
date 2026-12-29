@@ -304,7 +304,7 @@ export async function registerReturns(app: FastifyInstance): Promise<void> {
         `Returned ${longDate(on)} by ${ctx.user.name}.`
       ];
       const l = letter(`Return survey: ${notGood.map(q => q.label + ' ' + SCORE_LABEL[scores[q.key]!]).join(', ')}`, lines,
-        { label: 'Open the file', url: `${config.appUrl}/board.html?ro=${id}` }, null,
+        { label: 'Open the file', url: `${config.appUrl}/board.html?ro=${id}&shop=${cid}` }, null,
         'You are getting this because you are an owner of this shop and a customer did not answer Good on a return survey.');
       let sent = 0;
       for (const o of owners) {

@@ -148,7 +148,7 @@
 <div id="selbar"></div>
 <div id="main"></div>
 
-<script src="/shell.js?v=13"></script>
+<script src="/shell.js?v=14"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc, when = Shell.when;
@@ -162,7 +162,7 @@
     if (text) setTimeout(function () { if (m.textContent === text) m.textContent = ''; }, 6000);
   }
   function pickedIds() {
-    return Object.keys(PICKED).filter(function (k) { return PICKED[k]; }).map(Number);
+    return Object.keys(PICKED).filter(function (k) { return PICKED[k]; });
   }
 
   api('/api/me').then(function (me) {
@@ -175,8 +175,8 @@
     var qs = '?filter=' + FILTER + (Q ? '&q=' + encodeURIComponent(Q) : '');
     return api('/api/inbox' + qs).then(function (d) {
       DATA = d;
-      if (SEL && !d.items.some(function (i) { return i.id === SEL; })) SEL = null;
-      if (!SEL && d.items.length) SEL = d.items[0].id;
+      if (SEL && !d.items.some(function (i) { return String(i.id) === SEL; })) SEL = null;
+      if (!SEL && d.items.length) SEL = String(d.items[0].id);
       renderTabs();
       renderHead();
       render();
@@ -247,14 +247,14 @@
 
     DATA.items.forEach(function (n) {
       var file = n.ro_number ? 'RO ' + n.ro_number : (n.lead_number ? 'Lead ' + n.lead_number : '—');
-      h.push('<div class="row' + (n.read_at ? ' read' : '') + (n.id === SEL ? ' sel' : '') +
+      h.push('<div class="row' + (n.read_at ? ' read' : '') + (String(n.id) === SEL ? ' sel' : '') +
         '" data-id="' + n.id + '">' +
         '<button class="tick' + (PICKED[n.id] ? ' on' : '') + '" data-pick="' + n.id + '">✓</button>' +
         '<div><div class="t"><div class="dot"></div>' +
         '<div class="ev">' + esc(eventLabel(n.event_key)) + '</div>' +
         '<div class="ti">' + esc(n.title) + '</div></div>' +
         '<div class="b">' + esc(n.body || '') + '</div></div>' +
-        '<div class="cell hide-sm">' + esc(file) + '</div>' +
+        '<div class="cell hide-sm">' + esc(file) + (n.shop_name ? '<br>' + esc(n.shop_name) : '') + '</div>' +
         '<div class="cell dim hide-sm">' + when(n.created_at) + '</div>' +
         '<div style="text-align:right"><button class="del" data-del="' + n.id + '">Del</button></div>' +
         '</div>');
@@ -272,12 +272,12 @@
       });
     });
     Array.prototype.forEach.call($('main').querySelectorAll('[data-del]'), function (b) {
-      b.addEventListener('click', function (e) { e.stopPropagation(); del([Number(b.dataset.del)]); });
+      b.addEventListener('click', function (e) { e.stopPropagation(); del([b.dataset.del]); });
     });
     Array.prototype.forEach.call($('main').querySelectorAll('.row'), function (row) {
       row.addEventListener('click', function () {
-        SEL = Number(row.dataset.id);
-        var n = DATA.items.filter(function (i) { return i.id === SEL; })[0];
+        SEL = row.dataset.id;
+        var n = DATA.items.filter(function (i) { return String(i.id) === SEL; })[0];
         if (n && !n.read_at) {
           api('/api/inbox/' + SEL + '/read', { method: 'POST', body: JSON.stringify({ read: true }) })
             .then(function () { Shell.refreshCount(); return load(); });
@@ -298,7 +298,7 @@
     'parts.ordered': 'Parts', 'status.change': 'Status', 'estimate.approved': 'Approval',
     'lead.stale': 'Lead', 'lead.new': 'Lead', 'ro.total_loss': 'Total loss',
     'ro.voided': 'Void', 'pay.period_closed': 'Payroll', 'rental.long': 'Rental',
-    'ro.closed': 'Closed', 'appointment.booked': 'Schedule'
+    'ro.closed': 'Closed', mention: 'Tag', 'appointment.booked': 'Schedule'
   };
   function eventLabel(k) { return EVENTS[k] || String(k || '').split('.')[0] || 'Message'; }
 
@@ -312,7 +312,7 @@
   function renderSide() {
     var side = $('side');
     if (!side) return;
-    if (!SEL || !DETAIL || DETAIL.message.id !== SEL) {
+    if (!SEL || !DETAIL || String(DETAIL.message.id) !== SEL) {
       side.innerHTML = '<div class="empty">Pick a message to read it.</div>';
       return;
     }
@@ -323,7 +323,7 @@
       '<div class="ev" style="font:600 8.5px var(--font);letter-spacing:.08em;text-transform:uppercase;color:var(--acc2)">' +
       esc(eventLabel(m.event_key)) + '</div>' +
       '<div class="sub">' + esc(new Date(m.created_at).toLocaleString()) + ' · ' +
-      (m.read_at ? 'read' : 'new') + '</div>' +
+      (m.read_at ? 'read' : 'new') + (m.shop_name ? ' · ' + esc(m.shop_name) : '') + '</div>' +
       '<div style="margin-left:auto;display:flex;gap:7px">' +
       '<button class="ghost2" id="flip">' + (m.read_at ? 'Mark unread' : 'Mark read') + '</button>' +
       '<button class="dangerbtn" id="delOne">Delete</button></div></div>',
@@ -358,7 +358,7 @@
     $('delOne').addEventListener('click', function () { del([SEL]); });
     var of = $('openFile');
     if (of) of.addEventListener('click', function () {
-      location.href = m.ro_id ? '/board.html?ro=' + m.ro_id : '/crm.html?lead=' + m.lead_id;
+      location.href = Shell.linkTo(m);
     });
   }
 

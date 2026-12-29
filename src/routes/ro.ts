@@ -1490,6 +1490,8 @@ export async function applyMove(
        approval. Moving about inside either side is not. */
     const approving = !!target && isWaiting(current.status_slot, current.group_id) && !isWaiting(target.slot_id, target.group_id);
     let approvedNow = 0;
+    let noteId = 0;
+    const text = note?.trim() ?? '', internal = /^#\s/.test(text);
     const arriving = !!target && current.status_slot === SCHEDULED_SLOT && target.slot_id !== SCHEDULED_SLOT;
 
     await withTenantTx(cid, async (c: PoolConnection) => {
@@ -1533,14 +1535,26 @@ export async function applyMove(
 
       /* A note ridden in on a status change is still a note — including the
          "# " flag, which must mean the same thing in both boxes. */
-      if (note && note.trim() && ctx.caps.addNotes) {
-        await c.query(
+      if (text && ctx.caps.addNotes) {
+        const [n] = await c.query<ResultSetHeader>(
           `INSERT INTO ro_notes (ro_id, kind, body, internal, user_id, user_name)
            VALUES (?, 'note', ?, ?, ?, ?)`,
-          [id, note.trim(), /^#\s/.test(note.trim()) ? 1 : 0, ctx.user.id, ctx.user.name]
+          [id, text, internal ? 1 : 0, ctx.user.id, ctx.user.name]
         );
+        noteId = n.insertId;
       }
     });
+
+    /* Both note boxes on the board save through here, so this is where a tag in one is
+       read. Writing answers your own tags first, as in the notes route. */
+    if (noteId) {
+      try {
+        await clearMentionsFor(cid, id, ctx.user.id, noteId);
+        const r = await tqOne<RowDataPacket>(cid, 'SELECT ro_number FROM repair_orders WHERE id = ?', [id]);
+        await raiseMentions({ companyId: cid, roId: id, noteId, body: text, byUserId: ctx.user.id,
+          byUserName: ctx.user.name, roNumber: r ? String(r.ro_number) : null, internal });
+      } catch (e) { log.error(e); }
+    }
 
     if (target) {
       const ro = await tqOne<RowDataPacket & { ro_number: string; vehicle: string | null }>(

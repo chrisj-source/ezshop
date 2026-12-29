@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import { tagOnLead } from '../lib/mentions';
 import { surveysFor } from '../lib/survey';
 import { RowDataPacket } from 'mysql2/promise';
 import { tq, tqOne, texec } from '../db/tenant';
@@ -382,9 +383,11 @@ export async function registerLeadOps(app: FastifyInstance): Promise<void> {
     await texec(cid, 'INSERT INTO lead_callbacks (lead_id, user_id, due_at, note, created_by) VALUES (?, ?, ?, ?, ?)',
       [id, lead.owner_user_id ?? ctx.user.id, due, String(b.note ?? '').slice(0, 255) || null, ctx.user.id]);
     await touched(cid, id);
-    await texec(cid, `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'note', ?, ?, ?)`,
+    const ev = await texec(cid, `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'note', ?, ?, ?)`,
       [id, `${b.how ? b.how + '. ' : ''}Callback booked for ${due.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}${b.note ? ': ' + b.note : ''}.`, ctx.user.id, ctx.user.name]);
-    return { ok: true };
+    const tags = b.note ? await tagOnLead({ companyId: cid, leadId: id, noteId: ev.insertId, body: String(b.note).trim(),
+      byUserId: ctx.user.id, byUserName: ctx.user.name }).catch(e => { req.log.error(e); return {}; }) : {};
+    return { ok: true, ...tags };
   });
 
   app.post('/api/callbacks/:id/done', async (req, reply) => {

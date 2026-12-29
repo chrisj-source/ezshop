@@ -41,7 +41,7 @@
       var cbs = [['2h', 'In 2 hours'], ['tom', 'Tomorrow 9 AM'], ['2d', 'In 2 days'], ['', 'None']];
       comp = '<div style="display:flex;flex-direction:column;gap:8px;padding:12px;background:var(--bg);border:1px solid var(--line);border-radius:6px">' +
         '<span style="' + LAB + '">' + title + '</span>' +
-        '<textarea id="lcText" rows="3" placeholder="' + (L.comp === 'call' ? 'What was said' : L.comp === 'email' ? 'What was sent or received' : 'Start with # and a space for an internal note') + '" style="background:var(--surf);border:1px solid var(--line);border-radius:4px;color:var(--text);font:400 12px/1.45 var(--font);padding:8px 10px;resize:vertical"></textarea>' +
+        '<div style="position:relative"><textarea id="lcText" aria-label="' + title + '" autocomplete="off" rows="3" placeholder="' + (L.comp === 'call' ? 'What was said' : L.comp === 'email' ? 'What was sent or received' : 'Type @ to tag somebody. Start with # and a space for an internal note') + '" style="background:var(--surf);border:1px solid var(--line);border-radius:4px;color:var(--text);font:400 12px/1.45 var(--font);padding:8px 10px;resize:vertical;width:100%;box-sizing:border-box"></textarea><div id="lcTags" class="taglist" role="listbox" aria-label="People you can tag" hidden></div></div>' +
         '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span style="font:400 11px var(--font);color:var(--dim)">Callback</span>' + cbs.map(function (c) {
           var on = (L.cb || '') === c[0];
           return '<span data-cb="' + c[0] + '" style="font:400 11px var(--font);padding:4px 9px;border-radius:4px;cursor:pointer;border:1px solid ' + (on ? 'var(--acc)' : 'var(--line)') + ';color:' + (on ? 'var(--acc)' : 'var(--muted)') + '">' + c[1] + '</span>';
@@ -129,6 +129,7 @@
       });
     });
     C.each(el, '[data-cb]', function (b) { b.addEventListener('click', function () { var t = el.querySelector('#lcText').value; L.cb = b.dataset.cb; paint(); el.querySelector('#lcText').value = t; }); });
+    Tags.wire(el.querySelector('#lcText'), el.querySelector('#lcTags'), L.d.taggable || []);
     var sv = el.querySelector('#lcSave');
     if (sv) sv.addEventListener('click', function () {
       var text = el.querySelector('#lcText').value.trim(), kind = L.comp;
@@ -141,7 +142,11 @@
       if (L.cb === '2d') due = new Date(n.getTime() + 2 * 864e5);
       var p = due ? C.api('/api/leads/' + l.id + '/callback', { method: 'POST', body: JSON.stringify({ dueAt: due.toISOString(), note: text, how: label || 'Note' }) })
         : C.api('/api/leads/' + l.id + '/notes', { method: 'POST', body: JSON.stringify({ body: body }) });
-      p.then(function () { L.comp = null; after('Logged.'); }).catch(C.fail);
+      p.then(function (r) {
+        L.comp = null;
+        after('Logged.' + (r.tagged && r.tagged.length ? ' Tagged ' + r.tagged.join(', ') + '.' : '') +
+          (r.notTagged && r.notTagged.length ? ' Not tagged, because they cannot open leads: ' + r.notTagged.join(', ') + '.' : ''));
+      }).catch(C.fail);
     });
     var ow = el.querySelector('#lOwner');
     ow.addEventListener('change', function () {

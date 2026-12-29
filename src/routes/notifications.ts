@@ -1,7 +1,8 @@
 import { FastifyInstance } from 'fastify';
 import { RowDataPacket } from 'mysql2/promise';
 import { tq, tqOne, texec } from '../db/tenant';
-import { requireCompany } from '../middleware/context';
+import { mq } from '../db/master';
+import { Ctx, requireCompany } from '../middleware/context';
 import { audit } from '../lib/audit';
 import { actorFrom } from './audit';
 import { unreadTexts } from './texts';
@@ -9,6 +10,48 @@ import {
   ROUTE_ROLES, ROUTE_ASSIGNED, allRoutes, saveRoutes, routingConfigured,
   defaultRoutesFor, RouteRow
 } from '../lib/status-routes';
+
+/**
+ * Tags follow the person, not the shop they are in. Somebody who works at more than
+ * one location of the same account sees tags from all of them, wherever they are
+ * signed in. Only their own tags, only where they still work; every other kind of
+ * message stays with its shop. Each stays in the database of the shop it came from,
+ * so reading or deleting it there is reading or deleting it once.
+ */
+interface Place { cid: number; name: string | null; only: string }
+
+async function placesFor(ctx: Ctx): Promise<Place[]> {
+  const cid = ctx.company!.id;
+  const others = await mq<RowDataPacket[]>(`
+    SELECT c.id, c.name FROM companies h
+      JOIN companies c ON c.group_id = h.group_id AND c.id <> h.id AND c.status IN ('trial','active')
+      JOIN memberships m ON m.company_id = c.id AND m.user_id = ? AND m.status = 'active'
+     WHERE h.id = ? ORDER BY c.id`, [ctx.user.id, cid]).catch(() => []);
+  return [{ cid, name: null, only: '' },
+    ...others.map(o => ({ cid: Number(o.id), name: String(o.name), only: " AND event_key = 'mention'" }))];
+}
+
+/** One location that cannot be read must not empty the list for the rest. */
+async function everywhere<T>(places: Place[], fn: (p: Place) => Promise<T>, none: T): Promise<T[]> {
+  return Promise.all(places.map((p, i) => i ? fn(p).catch(() => none) : fn(p)));
+}
+
+/** '12' is a message here. '7-12' is message 12 at shop 7. */
+function split(id: unknown): { shop: number | null; id: number } | null {
+  const m = /^(?:(\d+)-)?(\d+)$/.exec(String(id));
+  return m ? { shop: m[1] ? Number(m[1]) : null, id: Number(m[2]) } : null;
+}
+
+async function placeOf(ctx: Ctx, id: unknown): Promise<{ p: Place; id: number } | null> {
+  const s = split(id);
+  if (!s) return null;
+  const p = (await placesFor(ctx)).find(x => s.shop === null ? x.name === null : x.name !== null && x.cid === s.shop);
+  return p ? { p, id: s.id } : null;
+}
+
+/** What the screens are given: an id they can send back, and the shop if it is another. */
+const shown = (p: Place, r: RowDataPacket) =>
+  p.name === null ? { ...r, shop_id: null, shop_name: null } : { ...r, id: `${p.cid}-${r.id}`, shop_id: p.cid, shop_name: p.name };
 
 /**
  * Messages.
@@ -38,7 +81,6 @@ export async function registerNotifications(app: FastifyInstance): Promise<void>
   app.get('/api/inbox', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    const cid = ctx.company!.id;
     const q = req.query as { filter?: string; limit?: string; q?: string };
 
     const filter = q.filter === 'new' ? 'new' : q.filter === 'old' ? 'old' : 'all';
@@ -54,46 +96,52 @@ export async function registerNotifications(app: FastifyInstance): Promise<void>
       args.push(like, like, like);
     }
 
-    const rows = await tq<RowDataPacket[]>(cid,
-      `${LIST} ${where.length ? 'AND ' + where.join(' AND ') : ''}
-       ORDER BY n.created_at DESC, n.id DESC LIMIT ${limit}`, args);
+    const places = await placesFor(ctx);
+    const rows = (await everywhere(places, async p => (await tq<RowDataPacket[]>(p.cid,
+      `${LIST}${p.only.replace('event_key', 'n.event_key')} ${where.length ? 'AND ' + where.join(' AND ') : ''}
+       ORDER BY n.created_at DESC, n.id DESC LIMIT ${limit}`, args)).map(r => shown(p, r) as RowDataPacket), [] as RowDataPacket[])).flat();
+    if (places.length > 1) {
+      rows.sort((a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime());
+      rows.length = Math.min(rows.length, limit);
+    }
 
-    const [tally] = await tq<RowDataPacket[]>(cid, `
+    const tallies = (await everywhere(places, p => tq<RowDataPacket[]>(p.cid, `
       SELECT SUM(read_at IS NULL) AS unread, SUM(read_at IS NOT NULL) AS read_count, COUNT(*) AS total
-      FROM notifications WHERE user_id = ? AND deleted_at IS NULL`, [ctx.user.id]);
+      FROM notifications WHERE user_id = ? AND deleted_at IS NULL${p.only}`, [ctx.user.id]), [] as RowDataPacket[])).flat();
+    const sum = (k: string): number => tallies.reduce((n, t) => n + Number(t[k] ?? 0), 0);
 
     return {
       items: rows,
       filter,
-      unread: Number(tally?.unread ?? 0),
-      old: Number(tally?.read_count ?? 0),
-      total: Number(tally?.total ?? 0)
+      unread: sum('unread'),
+      old: sum('read_count'),
+      total: sum('total')
     };
   });
 
   app.get('/api/inbox/count', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    const [row] = await tq<RowDataPacket[]>(ctx.company!.id,
-      'SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL AND deleted_at IS NULL',
-      [ctx.user.id]
-    );
-    return { unread: Number(row.n ?? 0), texts: await unreadTexts(ctx) };
+    const n = await everywhere(await placesFor(ctx), async p => Number((await tq<RowDataPacket[]>(p.cid,
+      `SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL AND deleted_at IS NULL${p.only}`,
+      [ctx.user.id]))[0]?.n ?? 0), 0);
+    return { unread: n.reduce((a, b) => a + b, 0), texts: await unreadTexts(ctx) };
   });
 
   /** One message and its delivery record — in-app now, email and SMS later. */
   app.get('/api/inbox/:id', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    const cid = ctx.company!.id;
-    const id = Number((req.params as { id: string }).id);
+    const at = await placeOf(ctx, (req.params as { id: string }).id);
+    if (!at) return reply.code(404).send({ error: 'No such message.' });
+    const { p, id } = at, cid = p.cid;
 
     const row = await tqOne<RowDataPacket>(cid, `
       SELECT n.*, r.ro_number, l.lead_number
       FROM notifications n
       LEFT JOIN repair_orders r ON r.id = n.ro_id
       LEFT JOIN leads l ON l.id = n.lead_id
-      WHERE n.id = ? AND n.user_id = ?`, [id, ctx.user.id]);
+      WHERE n.id = ? AND n.user_id = ?${p.only.replace('event_key', 'n.event_key')}`, [id, ctx.user.id]);
     if (!row) return reply.code(404).send({ error: 'No such message.' });
 
     const deliveries = await tq<RowDataPacket[]>(cid, `
@@ -101,7 +149,7 @@ export async function registerNotifications(app: FastifyInstance): Promise<void>
       FROM notification_deliveries WHERE notification_id = ? ORDER BY id`, [id]);
 
     return {
-      message: row,
+      message: shown(p, row),
       /* The in-app row always exists; the other two are off until a shop turns
          them on, and "off" is a real answer rather than a missing one. */
       deliveries: ['app', 'email', 'sms'].map(ch => {
@@ -118,9 +166,11 @@ export async function registerNotifications(app: FastifyInstance): Promise<void>
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
     const { read } = req.body as { read?: boolean };
-    await texec(ctx.company!.id,
-      'UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ?',
-      [read === false ? null : new Date(), Number((req.params as { id: string }).id), ctx.user.id]
+    const at = await placeOf(ctx, (req.params as { id: string }).id);
+    if (!at) return reply.code(404).send({ error: 'No such message.' });
+    await texec(at.p.cid,
+      `UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ?${at.p.only}`,
+      [read === false ? null : new Date(), at.id, ctx.user.id]
     );
     return { ok: true };
   });
@@ -132,10 +182,9 @@ export async function registerNotifications(app: FastifyInstance): Promise<void>
     /* Marking all read from the New tab means the ones on screen, not the lot. */
     const only = filter === 'new' ? ' AND read_at IS NULL'
       : filter === 'old' ? ' AND read_at IS NOT NULL' : '';
-    await texec(ctx.company!.id,
-      `UPDATE notifications SET read_at = ? WHERE user_id = ? AND deleted_at IS NULL${only}`,
-      [read === false ? null : new Date(), ctx.user.id]
-    );
+    await everywhere(await placesFor(ctx), p => texec(p.cid,
+      `UPDATE notifications SET read_at = ? WHERE user_id = ? AND deleted_at IS NULL${only}${p.only}`,
+      [read === false ? null : new Date(), ctx.user.id]).then(() => 0), 0);
     return { ok: true };
   });
 
@@ -146,34 +195,36 @@ export async function registerNotifications(app: FastifyInstance): Promise<void>
   app.post('/api/inbox/delete', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    const cid = ctx.company!.id;
-    const b = req.body as { ids?: number[]; all?: 'old' | 'read' };
-
-    let ids = (b.ids ?? []).map(Number).filter(n => Number.isFinite(n));
+    const b = req.body as { ids?: Array<number | string>; all?: 'old' | 'read' };
+    const wanted = (b.ids ?? []).map(split).filter((x): x is NonNullable<typeof x> => !!x);
 
     /* "Delete everything I have already read" — the one bulk action worth
        having, and the only one that does not need a selection. */
-    if (b.all === 'old' || b.all === 'read') {
-      const rows = await tq<RowDataPacket[]>(cid,
-        'SELECT id FROM notifications WHERE user_id = ? AND read_at IS NOT NULL AND deleted_at IS NULL',
-        [ctx.user.id]);
-      ids = rows.map(r => Number(r.id));
-    }
-    if (!ids.length) return { ok: true, deleted: 0 };
+    const allRead = b.all === 'old' || b.all === 'read';
 
-    const marks = ids.map(() => '?').join(',');
-    const { affectedRows } = await texec(cid,
-      `UPDATE notifications SET deleted_at = NOW()
-        WHERE user_id = ? AND deleted_at IS NULL AND id IN (${marks})`,
-      [ctx.user.id, ...ids]);
+    const gone = await everywhere(await placesFor(ctx), async p => {
+      const ids = allRead
+        ? (await tq<RowDataPacket[]>(p.cid,
+            `SELECT id FROM notifications WHERE user_id = ? AND read_at IS NOT NULL AND deleted_at IS NULL${p.only}`,
+            [ctx.user.id])).map(r => Number(r.id))
+        : wanted.filter(w => p.name === null ? w.shop === null : w.shop === p.cid).map(w => w.id);
+      if (!ids.length) return 0;
 
-    await audit(cid, actorFrom(req), {
-      entity: 'notification', action: 'deleted', area: 'Messages',
-      label: `${affectedRows} message${affectedRows === 1 ? '' : 's'} deleted from ${ctx.user.name}’s list`,
-      detail: { ids },
-      /* Their own inbox, not the record — a delete here is housekeeping. */
-      sensitive: false
-    });
+      const { affectedRows } = await texec(p.cid,
+        `UPDATE notifications SET deleted_at = NOW()
+          WHERE user_id = ? AND deleted_at IS NULL${p.only} AND id IN (${ids.map(() => '?').join(',')})`,
+        [ctx.user.id, ...ids]);
+
+      if (affectedRows) await audit(p.cid, actorFrom(req), {
+        entity: 'notification', action: 'deleted', area: 'Messages',
+        label: `${affectedRows} message${affectedRows === 1 ? '' : 's'} deleted from ${ctx.user.name}’s list`,
+        detail: { ids },
+        /* Their own inbox, not the record — a delete here is housekeeping. */
+        sensitive: false
+      });
+      return affectedRows;
+    }, 0);
+    const affectedRows = gone.reduce((a, n) => a + n, 0);
 
     return { ok: true, deleted: affectedRows };
   });
