@@ -1833,3 +1833,14 @@ CREATE TABLE IF NOT EXISTS work_orders (
   KEY ix_wo_leaddoc (lead_document_id),
   KEY ix_wo_doc (document_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Work orders filled in but not signed (tenant 065).
+CREATE TABLE IF NOT EXISTS work_order_drafts (
+  lead_id    BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+  data       MEDIUMTEXT  NULL COMMENT 'JSON, filled in but not signed; NULL once signed',
+  write_key  VARCHAR(40) NULL COMMENT 'one per write-up in the sales app, so one sent twice makes one lead',
+  user_name  VARCHAR(120) NULL,
+  updated_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_wod_key (write_key),
+  CONSTRAINT fk_wod_lead FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

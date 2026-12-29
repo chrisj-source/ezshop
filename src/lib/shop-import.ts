@@ -98,6 +98,7 @@ function plans(from: string, to: string, src: number, dst: number): Plan[] {
     { table: 'leads', id: true,
       refs: { ro_id: 'repair_orders', referrer_id: 'referrers', contract_doc_id: 'lead_documents', appointment_id: 'appointments' }, plain: ['moved_to_company_id'],
       set: { lead_number: 'COALESCE(m.new_number, s.lead_number)' } },
+    { table: 'work_order_drafts', refs: { lead_id: 'leads' }, parent: 'lead_id', set: { write_key: 'NULL' } },
     { table: 'lead_events', id: true, refs: { lead_id: 'leads' }, parent: 'lead_id' },
     { table: 'lead_documents', id: true, refs: { lead_id: 'leads', ro_document_id: 'documents' }, parent: 'lead_id', set: { storage_key: key('storage_key'), thumb_key: key('thumb_key') } },
     { table: 'lead_callbacks', id: true, refs: { lead_id: 'leads' }, parent: 'lead_id' },

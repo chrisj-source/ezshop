@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.39**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.40**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -434,6 +434,11 @@ the shop, and is sent a copy.
 - **`requested` is used only because the customer ticks Text it on that screen.** Neither box may be ticked for them.
 - **`sign.html` is held to WCAG 2.1 AA**, as `return.html` and `checkin.html` are.
 - The address and phone are each location's own and are never copied to another.
+- **It is the sales form** (a0.8.40, tenant 065). Write one in the sales app opens `sign.html?new=1`. The three
+  steps in `sales.html` are used only by a shop with no work order set up, or a role that may not sign one.
+- **The lead is saved before the customer gets the phone**, through `/api/sales/opportunity`, with one key per
+  write-up so one sent twice makes one lead. What was filled in is in `work_order_drafts` until it is signed.
+- **A draft stays out of `leads`**: lead lists read every column there, and it holds the policy number.
 
 ## Sales manager overrides
 

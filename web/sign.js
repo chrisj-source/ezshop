@@ -2,22 +2,24 @@
    reads and signs the second. Every answer is checked again by the server. */
 (function () {
   var api = Shell.api, esc = Shell.esc, P = new URLSearchParams(location.search);
-  var RO = Number(P.get('ro')) || 0, LEAD = Number(P.get('lead')) || 0, FROM = P.get('from');
+  var RO = Number(P.get('ro')) || 0, LEAD = Number(P.get('lead')) || 0, FROM = P.get('from'), NEW = P.get('new') === '1';
+  var CAP = null, SHOTS = [], SENT = null, WROTE = null;
   var D = null, V = {}, BY_HAND = false, inked = false, saving = false, done = false, dirty = false;
   var KEY = Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(16)), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
   function $(id) { return document.getElementById(id); }
-  var HOME = RO ? '/board.html?ro=' + RO : FROM === 'sales' ? '/sales.html' : (FROM === 'leads' ? '/leads.html' : '/crm.html') + '?lead=' + LEAD;
+  if (NEW) FROM = 'sales';
+  var HOME = RO ? '/board.html?ro=' + RO : FROM === 'sales' ? '/sales.html#mine' : (FROM === 'leads' ? '/leads.html' : '/crm.html') + '?lead=' + LEAD;
   $('back').href = $('toFile').href = HOME;
 
   function show(n) {
     [1, 2, 3].forEach(function (i) { $('s' + i).hidden = i !== n; });
     /* The customer should not land back in the shop's screens. */
-    $('back').hidden = n !== 1; $('car').hidden = n !== 1; $('top').hidden = n === 2;
+    $('back').hidden = n !== 1 || NEW; $('car').hidden = n !== 1; $('tabs').hidden = n !== 1 || !NEW; $('top').hidden = n === 2;
     window.scrollTo(0, 0);
     var h = $('s' + n).querySelector('h1'); if (h) h.focus();
   }
-  window.addEventListener('beforeunload', function (e) { if (!done && dirty) { e.preventDefault(); e.returnValue = ''; } });
-  if (!RO && !LEAD) { $('car').innerHTML = '<b>Nothing chosen</b><span>Open this from a lead or a file.</span>'; return; }
+  window.addEventListener('beforeunload', function (e) { if ((!done && dirty) || SENT === 'going') { e.preventDefault(); e.returnValue = ''; } });
+  if (!RO && !LEAD && !NEW) { $('car').innerHTML = '<b>Nothing chosen</b><span>Open this from a lead or a file.</span>'; return; }
 
   /* ------------------------------------------------------- staff's screen */
   function fld(k, label, o) {
@@ -66,10 +68,103 @@
       vis();
     });
     vis(); lock(); if (V.vin) vin();
+    if (NEW) more();
   }
   function vis() {
     $('ins').hidden = V.pay !== 'insurance'; $('rno').hidden = !V.rental || V.rental === 'None'; $('pt').hidden = V.promised !== 'yes';
   }
+  /* A new customer: what the old sales form asked for and the work order does not.
+     It goes with the lead, so it is fixed once the lead is saved. */
+  var DAY = '', TIME = '', DRIVE = false;
+  function more() {
+    if (WROTE) {
+      $('more').innerHTML = '<h2 class="part">Drop-off</h2><p class="sub" style="margin-top:10px">' + (DAY ? 'Booked for ' + esc(dayOf(DAY).label) + ' at ' + clock(TIME) + '. To change it, use the schedule.' : 'No drop-off is booked.') + '</p>';
+      return;
+    }
+    var t = CAP.texts || {}, tx = $('cUpdates') && $('cUpdates').checked;
+    $('more').innerHTML = '<h2 class="part">Drop-off</h2>' +
+      '<div class="f" id="w_dropDay"><label class="lbl" for="f_dropDay">Day' + (CAP.rules.drop ? '' : ' <i>(optional)</i>') + '</label><select id="f_dropDay" aria-describedby="m_dropDay"><option value="">Pick a day</option>' + CAP.days.map(function (d) {
+        var full = d.closed || (CAP.capacity > 0 && d.open <= 0) || !times(d).length;
+        return '<option value="' + d.day + '"' + (full ? ' disabled' : '') + (d.day === DAY ? ' selected' : '') + '>' + esc(d.label) + (d.closed ? ', closed' : full ? ', full' : CAP.capacity > 0 ? ', ' + d.open + ' left' : '') + '</option>';
+      }).join('') + '<option value="self"' + (DRIVE ? ' selected' : '') + '>I will bring it in myself</option></select><div class="m" id="m_dropDay"></div></div>' +
+      (DAY ? '<div class="f" id="w_dropTime"><label class="lbl" for="f_dropTime">Time</label><select id="f_dropTime" aria-describedby="m_dropTime">' + times(dayOf(DAY)).map(function (x) {
+        return '<option value="' + x + '"' + (x === TIME ? ' selected' : '') + '>' + clock(x) + '</option>'; }).join('') + '</select><div class="m" id="m_dropTime"></div></div>' : '') +
+      (t.ready ? '<h2 class="part">Text updates</h2><div class="f" id="w_textUpdates" style="margin-top:14px"><label class="opt"><input type="checkbox" id="cUpdates"' + (tx ? ' checked' : '') + '><span>The customer agreed to get texts about this repair' +
+        '<small>Read them this: ' + esc(t.wording) + '</small></span></label><div class="m" id="m_textUpdates"></div></div>' : '') +
+      '<h2 class="part">Photos</h2><p class="sub" style="margin-top:8px">Optional. The car, or paperwork.</p><div id="shots"></div>';
+    $('f_dropDay').addEventListener('change', function () {
+      DRIVE = this.value === 'self'; DAY = DRIVE ? '' : this.value; dirty = true;
+      var ts = DAY ? times(dayOf(DAY)) : [];
+      if (ts.indexOf(TIME) < 0) TIME = ts.indexOf('09:00') >= 0 ? '09:00' : ts[0] || '';
+      more(); $('f_dropDay').focus();
+    });
+    if ($('f_dropTime')) $('f_dropTime').addEventListener('change', function () { TIME = this.value; bad('dropTime', ''); });
+    shots(0);
+  }
+  function dayOf(d) { return CAP.days.filter(function (x) { return x.day === d; })[0] || { label: d }; }
+  function clock(t) { var h = Number(t.slice(0, 2)); return ((h % 12) || 12) + ':' + t.slice(3) + (h < 12 ? ' AM' : ' PM'); }
+  /* Every half hour the shop is open that day, leaving out times already past. */
+  function times(d) {
+    var m = function (t) { var p = String(t || '').split(':'); return Number(p[0]) * 60 + Number(p[1] || 0); }, p2 = function (n) { return String(n).padStart(2, '0'); };
+    var n = new Date(), today = n.getFullYear() + '-' + p2(n.getMonth() + 1) + '-' + p2(n.getDate()), out = [];
+    for (var t = m(d.from || '08:00'); t < m(d.to || '17:00'); t += 30) {
+      if (d.day === today && t <= n.getHours() * 60 + n.getMinutes()) continue;
+      out.push(p2(Math.floor(t / 60)) + ':' + p2(t % 60));
+    }
+    return out;
+  }
+  var getting = 0;
+  function shots() {
+    var el = $('shots'); if (!el) return;
+    el.innerHTML = (SHOTS.length ? '<div class="shots">' + SHOTS.map(function (s, i) {
+      return '<div><img src="' + s.url + '" alt="Photo ' + (i + 1) + '"><button type="button" data-rm="' + i + '" aria-label="Remove photo ' + (i + 1) + '"><span aria-hidden="true">&times;</span></button></div>'; }).join('') + '</div>' : '') +
+      (getting ? '<p class="sub" role="status">Getting ' + getting + ' photo' + (getting === 1 ? '' : 's') + ' ready…</p>' : '') +
+      '<label class="add"><span>' + (SHOTS.length ? 'Add another photo' : 'Add photos') + '</span><input type="file" accept="image/*" multiple></label>';
+    el.querySelector('input').addEventListener('change', function (e) {
+      var n = e.target.files.length; if (!n) return;
+      getting += n; dirty = true;
+      Photos.take(e.target.files).then(function (got) { getting -= n; SHOTS = SHOTS.concat(got); shots(); });
+      shots();
+    });
+    Array.prototype.forEach.call(el.querySelectorAll('[data-rm]'), function (b) { b.addEventListener('click', function () { SHOTS.splice(Number(b.dataset.rm), 1); shots(); }); });
+  }
+
+  /* The lead first, then its photos one at a time, so a weak signal never costs
+     the write-up. From here on this page is that lead's: a reload keeps it. */
+  function write() {
+    var on = $('cUpdates') && $('cUpdates').checked, name = String(V.name || '').replace(/\s+/g, ' ').trim(), sp = name.lastIndexOf(' '), fd = new FormData();
+    var put = { firstName: sp > 0 ? name.slice(0, sp) : name, lastName: sp > 0 ? name.slice(sp + 1) : '', phone: V.phone, email: V.email, address: V.street, city: V.city, addrState: String(V.state || '').toUpperCase(), zip: V.zip,
+      vehicleText: [V.year, V.make, V.model].filter(Boolean).join(' '), note: V.note, dropDay: DAY, dropTime: DAY ? TIME : '', selfDeliver: DRIVE ? '1' : '', textUpdates: on ? '1' : '',
+      key: KEY, draft: JSON.stringify(answers()) };
+    Object.keys(put).forEach(function (k) { if (String(put[k] || '').trim()) fd.append(k, String(put[k]).trim()); });
+    return Photos.settled().then(function () {
+      if (SHOTS.length) fd.append('photoCount', String(SHOTS.length));
+      return fetch('/api/sales/opportunity', { method: 'POST', body: fd });
+    }).then(function (r) {
+      if (r.status === 401) { var e = new Error('You are signed out. Sign in on another tab, then press it again.'); throw e; }
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok) { var e = new Error(j.error || 'The server did not accept it.'); e.data = { field: { address: 'street', drop: 'dropDay' }[j.field] || j.field }; throw e; }
+        WROTE = j; LEAD = j.leadId; D.ref = 'Lead ' + j.leadNumber;
+        history.replaceState(null, '', '/sign.html?lead=' + LEAD + '&from=sales');
+        $('car').querySelector('span').textContent = D.ref;
+        more(); sendShots(SHOTS);
+      });
+    });
+  }
+  function sendShots(list) {
+    if (!list.length) return;
+    SENT = 'going';
+    Photos.send(list, { url: '/api/leads/' + LEAD + '/documents' }).then(function (out) { SENT = out; photoNote(); });
+  }
+  function photoNote() {
+    if ($('s3').hidden) return;
+    var n = SENT && SENT !== 'going' ? SENT.failed.length : 0;
+    $('photoLine').textContent = SENT === 'going' ? 'Photos are still sending. Keep this page open.' : SENT && !n ? 'Photos sent.' : '';
+    $('err3').textContent = n ? n + ' photo' + (n === 1 ? '' : 's') + ' did not upload. ' + (SENT.error || '') : '';
+    $('again').hidden = !n;
+  }
+  $('again').addEventListener('click', function () { sendShots(SENT.failed); photoNote(); });
+
   function bad(k, msg) {
     var w = $('w_' + k); if (!w) return;
     w.classList.toggle('bad', !!msg); $('m_' + k).textContent = msg || '';
@@ -128,24 +223,58 @@
     }
     need('rental', !t('rental'), 'Pick the rental, or None.');
     need('promised', !t('promised'), 'Pick None, or Yes and write what was promised.');
+    if (NEW && !WROTE) need('dropDay', CAP.rules.drop && !DAY && !DRIVE, 'Pick a day, or that you are bringing it in yourself.');
     need('promises', V.promised === 'yes' && !t('promises'), 'Write what was promised.');
     return out;
   }
   function answers() { var a = {}; Object.keys(V).forEach(function (k) { a[k] = V[k]; }); a.byHand = BY_HAND; return a; }
 
-  $('toCust').addEventListener('click', function () {
-    var b = this, out = missing();
+  /* What a lead needs when nobody signs. The VIN and the rest can wait. */
+  var ENOUGH = ['name', 'phone', 'street', 'city', 'state', 'zip', 'email', 'dropDay'];
+  function keep() {
+    if (NEW && !WROTE) return write();
+    if (RO) return Promise.resolve();
+    return api('/api/work-order/draft', { method: 'POST', body: JSON.stringify({ lead: LEAD, answers: answers() }) });
+  }
+  function failed(e) {
+    $('err1').textContent = e.message === 'Failed to fetch' || e.message === 'Load failed' ? 'No connection. Nothing was lost. Try again.' : e.message;
+    if (e.data && e.data.field) { bad(e.data.field, e.message); go(e.data.field); }
+  }
+  $('later').addEventListener('click', function () {
+    var b = this, out = missing().filter(function (o) { return ENOUGH.indexOf(o[0]) >= 0; });
+    if (!wants(out)) return;
+    b.disabled = $('toCust').disabled = true;
+    keep().then(function () {
+      done = true;
+      $('s3').querySelector('h1').textContent = 'Saved, not signed'; $('sentTo').textContent = 'The work order is filled in and waiting. Open it from Mine or the lead when the customer is ready.'; $('handBack').hidden = true;
+      finish(); $('open').hidden = true;
+    }).catch(failed).then(function () { b.disabled = $('toCust').disabled = false; });
+  });
+  /* The last screen, for the shop. */
+  function finish(more) {
+    var lines = ['For the shop: saved to ' + esc(D.ref) + '.'];
+    if (WROTE && DAY) lines.push('Drop-off booked for ' + esc(dayOf(DAY).label) + ' at ' + clock(TIME) + '.');
+    if (WROTE && WROTE.textUpdates === 'on') lines.push('Text updates are on.');
+    if (WROTE && WROTE.textUpdates === 'stopped') lines.push('Text updates are off. This number replied STOP, and only the customer can undo that by texting START.');
+    $('staffDone').innerHTML = lines.concat(more || []).join('<br>') + '<div id="photoLine" role="status"></div>';
+    $('another').hidden = FROM !== 'sales';
+    show(3); photoNote();
+  }
+  function wants(out) {
     Array.prototype.forEach.call(document.querySelectorAll('.f.bad'), function (w) { bad(w.id.slice(2), ''); });
     out.forEach(function (o) { bad(o[0], o[1]); });
     $('err1').textContent = out.length ? (out.length === 1 ? '1 answer still needs' : out.length + ' answers still need') + ' to be filled in or fixed.' : '';
-    if (out.length) return go(out[0][0]);
+    if (out.length) go(out[0][0]);
+    return !out.length;
+  }
+
+  $('toCust').addEventListener('click', function () {
+    var b = this, out = missing();
+    if (!wants(out)) return;
     b.disabled = true;
-    api('/api/work-order/check', { method: 'POST', body: JSON.stringify(answers()) }).then(function () {
+    api('/api/work-order/check', { method: 'POST', body: JSON.stringify(answers()) }).then(keep).then(function () {
       dirty = true; paint(); show(2); sizePad();
-    }).catch(function (e) {
-      $('err1').textContent = e.message;
-      if (e.data && e.data.field) { bad(e.data.field, e.message); go(e.data.field); }
-    }).then(function () { b.disabled = false; });
+    }).catch(failed).then(function () { b.disabled = false; });
   });
   function go(k) { var w = $('w_' + k); if (!w) return; w.scrollIntoView({ block: 'center' }); var i = $('f_' + k) || w.querySelector('input'); if (i) i.focus({ preventScroll: true }); }
 
@@ -211,20 +340,19 @@
       done = true;
       var ok = (r.sent || []).filter(function (s) { return s.ok; }).map(function (s) { return s.how === 'text' ? 'text to ' + tel(V.phone) : 'email to ' + V.email; });
       $('sentTo').textContent = ok.length ? 'Your signed copy is on its way by ' + ok.join(' and ') + '.' : 'Your work order is signed.';
-      $('staffDone').innerHTML = ['For the shop: saved to ' + esc(D.ref) + '.'].concat((r.sent || []).filter(function (s) { return !s.ok; }).map(function (s) {
-        return 'The ' + s.how + ' did not go. ' + esc(s.reason || ''); })).join('<br>');
       $('open').href = '/api/work-orders/' + r.id + '/pdf';
-      show(3);
+      finish((r.sent || []).filter(function (s) { return !s.ok; }).map(function (s) { return 'The ' + s.how + ' did not go. ' + esc(s.reason || ''); }));
     }).catch(function (e) {
       saving = false; b.disabled = false; b.textContent = 'Sign and finish';
       $('err2').textContent = e.message === 'Failed to fetch' || e.message === 'Load failed' ? 'No connection. Nothing was lost. Press Sign and finish again.' : e.message;
     });
   });
 
-  api('/api/work-order/start?' + (RO ? 'ro=' + RO : 'lead=' + LEAD)).then(function (d) {
-    D = d;
-    $('who').textContent = d.staff;
-    $('car').innerHTML = '<b>' + esc(d.values.name || 'Work order') + '</b><span>' + esc(d.ref) + '</span>';
+  Promise.all([api('/api/work-order/start?' + (NEW ? 'new=1' : RO ? 'ro=' + RO : 'lead=' + LEAD)), NEW ? api('/api/sales/capacity?days=30') : null]).then(function (got) {
+    var d = D = got[0]; CAP = got[1];
+    $('later').hidden = !!RO; $('laterNote').hidden = !NEW;
+    $('who').textContent = d.shop + ' \u00b7 ' + d.staff;
+    $('car').innerHTML = '<b>' + esc(d.values.name || (NEW ? 'New customer' : 'Work order')) + '</b><span>' + esc(NEW ? 'Nothing is saved yet' : d.ref) + '</span>';
     if (d.earlier.length) {
       $('earlier').hidden = false;
       $('earlier').textContent = 'Already signed by ' + d.earlier[0].by + ' on ' + new Date(d.earlier[0].at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) + '. This makes a new one. Both are kept.';

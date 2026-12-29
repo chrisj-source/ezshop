@@ -1,3 +1,12 @@
+# a0.8.40 — the work order is the sales form — 29 Dec 2026
+
+- Write one in the sales app opens the work order for a new customer (`sign.html?new=1`), with drop-off,
+  text updates and photos from the old form added to it. The old form stays for a shop with no work order set up
+  and for a role that may not have one signed.
+- The lead, booking and photos are saved when the phone is handed over. Save without signing keeps it for later.
+- Tenant 065: `work_order_drafts`. Kept answers fill the form in next time and are cleared by signing.
+- Mine shows Work order filled in, not signed.
+
 # a0.8.39 — work orders signed on a phone — 29 Dec 2026
 
 - Staff open a work order from a lead, a file or the sales app, fill in what is missing, and hand the

@@ -173,6 +173,7 @@ export async function purgeExpiredFiles(): Promise<RetentionResult> {
         await removeFile(s.storage_key);
         await texec(cid, "UPDATE lead_documents SET deleted_at = NOW(), storage_key = '' WHERE id = ?", [s.id]);
       }
+      await texec(cid, 'DELETE d FROM work_order_drafts d JOIN leads l ON l.id = d.lead_id WHERE l.ro_id = ?', [f.id]).catch(() => undefined);
       await texec(cid, "UPDATE work_orders SET data = '{}', initials = NULL, signer_name = '' WHERE ro_id = ?", [f.id]).catch(() => undefined);
       await texec(cid, `DELETE p FROM document_pages p
                          JOIN documents d ON d.id = p.document_id WHERE d.ro_id = ?`, [f.id]);

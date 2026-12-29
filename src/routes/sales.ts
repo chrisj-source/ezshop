@@ -5,7 +5,7 @@ import { requireCompany, requireFeature } from '../middleware/context';
 import { extAllowed, extOfKey, extensionOf, removeFile, serveAs, storageKey, writeBuffer, writeStream } from '../lib/storage';
 import { EDGES, heicToJpeg, imageSize, resizeToKey } from '../lib/media';
 import { leadPhotosToFile } from '../lib/leaddocs';
-import { isSigned } from '../lib/workorder';
+import { formProblem, isSigned, readDraft, savedForm } from '../lib/workorder';
 import { batchNote, keepBatchNote, onceOnly, uploadId } from '../lib/uploads';
 import { mayReadLeads } from '../permissions';
 import { notify } from '../notify';
@@ -104,6 +104,8 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
 
     return {
       capacity: cap,
+      /* Write one is the work order itself, once the shop has set one up. */
+      workOrder: ctx.caps.signWorkOrders && ctx.caps.manageLeads && !formProblem(await savedForm(cid)),
       texts,
       days: out,
       // If nothing is open in the window, the rep drives it in themselves —
@@ -252,7 +254,21 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
       stopped = await isSuppressed('sms', phone, cid);
     }
 
-    const result = await withTenantTx(cid, async (c) => {
+    /* From the work order: what was filled in, and a key so one sent twice makes one lead. */
+    const writeKey = /^[A-Za-z0-9-]{16,40}$/.test(fields.key ?? '') ? fields.key : null;
+    let draft: Record<string, string> | null = null;
+    if (fields.draft && fields.draft.length < 40000) {
+      try { draft = readDraft(JSON.parse(fields.draft)); } catch { return reply.code(400).send({ error: 'Reload the page and try again.' }); }
+    }
+    const before = async () => {
+      const w = writeKey ? await tqOne<RowDataPacket>(cid,
+        'SELECT l.id, l.lead_number, l.appointment_id FROM work_order_drafts d JOIN leads l ON l.id = d.lead_id WHERE d.write_key = ? AND l.owner_user_id = ?', [writeKey, ctx.user.id]) : null;
+      return w ? { ok: true, leadId: Number(w.id), leadNumber: w.lead_number, appointmentId: w.appointment_id, textUpdates: !wantsTexts ? 'off' : stopped ? 'stopped' : 'on', photos: 0, again: true } : null;
+    };
+    const already = await before();
+    if (already) return already;
+
+    const made = await withTenantTx(cid, async (c) => {
       const [seq] = await c.query<RowDataPacket[]>(
         `SELECT COALESCE(MAX(CAST(SUBSTRING(lead_number, 2) AS UNSIGNED)), 0) + 1 AS n FROM leads`);
       const num = 'L' + String(Number(seq[0].n ?? 1)).padStart(5, '0');
@@ -269,6 +285,11 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
          ctx.user.id]);
 
       const leadId = l.insertId;
+      if (writeKey || draft) {
+        await c.query('INSERT INTO work_order_drafts (lead_id, data, write_key, user_name) VALUES (?, ?, ?, ?)',
+          [leadId, draft && JSON.stringify(draft), writeKey, ctx.user.name]);
+      }
+      if (draft?.pay === 'insurance') await c.query("UPDATE leads SET payer = 'insurance' WHERE id = ?", [leadId]);
 
       await c.query(
         `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
@@ -331,7 +352,14 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
 
       return { leadId, leadNumber: num, appointmentId,
         textUpdates: wantsTexts ? (stopped ? 'stopped' : 'on') : 'off' };
+    }).catch(async (e: { code?: string }) => {
+      /* The same write-up, sent twice at once. */
+      const was = e.code === 'ER_DUP_ENTRY' ? await before() : null;
+      if (was) return was;
+      throw e;
     });
+    if ('again' in made) return made;
+    const result = made;
 
     if (result.appointmentId) pushAppointment(cid, result.appointmentId, 'save').catch(() => {});
 
@@ -380,7 +408,8 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
              a.starts_at AS drop_at,
              (SELECT COUNT(*) FROM lead_documents d WHERE d.lead_id = l.id AND d.deleted_at IS NULL
                  AND NOT EXISTS (SELECT 1 FROM work_orders w WHERE w.lead_document_id = d.id)) AS photos,
-             (SELECT COUNT(*) FROM work_orders w WHERE w.lead_id = l.id) AS signed
+             (SELECT COUNT(*) FROM work_orders w WHERE w.lead_id = l.id) AS signed,
+             (SELECT COUNT(*) FROM work_order_drafts d WHERE d.lead_id = l.id AND d.data IS NOT NULL) AS drafted
       FROM leads l
       LEFT JOIN repair_orders r ON r.id = l.ro_id
       LEFT JOIN appointments a ON a.id = l.appointment_id

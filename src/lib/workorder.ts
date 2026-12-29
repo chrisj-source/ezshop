@@ -92,6 +92,19 @@ export interface WorkOrder {
   note: string; promised: 'yes' | 'none'; promises: string; dateIn: string;
 }
 
+const DRAFT_KEYS = ['name', 'phone', 'street', 'city', 'state', 'zip', 'email', 'vin', 'year', 'make', 'model', 'color', 'miles', 'plate', 'pay',
+  'insurer', 'policy', 'claim', 'lossDate', 'deductible', 'due', 'rental', 'rentalNo', 'rentalDay', 'rentalMax', 'note', 'promised', 'promises', 'dateIn'];
+
+/** Answers as typed, finished or not, to fill the form in with next time. */
+export function readDraft(raw: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of DRAFT_KEYS) {
+    const v = String(raw[k] ?? '').trim().slice(0, 1000);
+    if (v) out[k] = v;
+  }
+  return out;
+}
+
 /** The ninth character of a VIN is worked out from the other sixteen. */
 export function vinOk(vin: string): boolean {
   if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(vin)) return false;
