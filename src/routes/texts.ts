@@ -46,9 +46,11 @@ export async function registerTexts(app: FastifyInstance): Promise<void> {
       SELECT m.id, m.ro_id, m.destination, m.body, m.created_at, t.unread,
              r.ro_number, c.name AS customer_name, CONCAT_WS(' ', v.year, v.make, v.model) AS vehicle,
              EXISTS (SELECT 1 FROM sms_messages o
-                      WHERE o.id > m.id AND o.direction = 'out' AND o.trigger_key IS NULL AND o.state NOT IN ('refused','failed')
+                      WHERE (o.created_at > m.created_at OR (o.created_at = m.created_at AND o.id > m.id)) AND o.direction = 'out' AND o.trigger_key IS NULL AND o.state NOT IN ('refused','failed')
                         AND (o.ro_id = m.ro_id OR (m.ro_id IS NULL AND o.destination = m.destination))) AS answered
-        FROM (SELECT MAX(id) AS last_id, SUM(read_at IS NULL) AS unread FROM sms_messages
+        /* By when it was sent: a reply brought in from Twilio later has a newer id than it should. */
+        FROM (SELECT CAST(SUBSTRING_INDEX(GROUP_CONCAT(id ORDER BY created_at DESC, id DESC), ',', 1) AS UNSIGNED) AS last_id,
+                     SUM(read_at IS NULL) AS unread FROM sms_messages
                WHERE direction = 'in' AND ${RECENT} AND ${s.sql}
                GROUP BY COALESCE(CONCAT('r', ro_id), CONCAT('d', destination))) t
         JOIN sms_messages m ON m.id = t.last_id
@@ -56,7 +58,7 @@ export async function registerTexts(app: FastifyInstance): Promise<void> {
         LEFT JOIN clients c ON c.id = r.client_id
         LEFT JOIN vehicles v ON v.id = r.vehicle_id
        ${all ? '' : 'WHERE t.unread > 0'}
-       ORDER BY m.id DESC LIMIT 60`, s.params);
+       ORDER BY m.created_at DESC, m.id DESC LIMIT 60`, s.params);
 
     /* No file: it may be somebody in the leads. */
     const loose = [...new Set(rows.filter(r => !r.ro_id).map(r => String(r.destination)))];

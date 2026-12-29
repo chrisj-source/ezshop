@@ -1,3 +1,19 @@
+# a0.8.38 — accounting screen, Twilio check, missed replies — 28 Dec 2026
+
+- New Accounting screen: enter vendor bills and customer or insurer payments for one location or all
+  of them. Rows are typed, or imported from a CSV file or a paste out of a spreadsheet.
+- Each row is checked as it is entered: which car, whether the bill or check is already in, what the
+  car's cost or balance becomes. Nothing saves until every row is right, and Save twice saves once.
+- Bills can be searched, marked paid or not paid, and voided. Payments can be searched and voided.
+- A parts or sublet bill sets that cost on the car, in place of the parts it covers. A closed file's
+  profit and sales pay follow. Bills show on the file on the board and go with a moved car.
+- New permission "Bills from vendors", on for the owner and accounting.
+- Platform admin, texting: Check incoming texts shows where Twilio sends a shop's replies, can set it,
+  and brings in replies from the last 60 days that never arrived. STOP among them is obeyed.
+- Tested against a stand-in for Twilio, not a real account.
+
+Migration: tenant 063.
+
 # a0.8.37 — sending photos from a phone — 28 Dec 2026
 
 - Photos are opened and shrunk one at a time and sent one per request, with up to three more tries

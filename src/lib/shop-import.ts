@@ -80,8 +80,13 @@ function plans(from: string, to: string, src: number, dst: number): Plan[] {
     roChild('ro_promises', { id: true }),
     roChild('documents', { id: true, refs: { version_of: 'documents' }, set: { storage_key: key('storage_key'), thumb_key: key('thumb_key') } }),
     roChild('supplements', { id: true }),
-    roChild('sublets', { id: true }),
-    roChild('parts_lines', { id: true, refs: { supplement_id: 'supplements', vendor_id: 'vendors' } }),
+    roChild('sublets', { id: true, refs: { bill_line_id: 'vendor_bill_lines' } }),
+    roChild('parts_lines', { id: true, refs: { supplement_id: 'supplements', vendor_id: 'vendors', bill_line_id: 'vendor_bill_lines' } }),
+    /* A bill already there (another car on it came across earlier) gains the line. */
+    { table: 'vendor_bills', id: true, refs: { vendor_id: 'vendors' }, match: `SELECT MIN(t.id) FROM ${to}.vendor_bills t
+        WHERE s.voided_at IS NULL AND t.voided_at IS NULL AND t.vendor_id = ${ref('vendors', 's.vendor_id')} AND UPPER(t.bill_no) = UPPER(s.bill_no)` },
+    /* No parent on purpose: a second car off a bill already sent has to bring its own line. */
+    { table: 'vendor_bill_lines', id: true, refs: { bill_id: 'vendor_bills', ro_id: 'repair_orders' } },
     roChild('ro_triggers'),
     roChild('ro_labour'),
     roChild('ro_flag_entries', { id: true, set: { backfill_key: `IF(s.backfill_key IS NULL, NULL, LEFT(CONCAT('i', ${src}, ':', s.backfill_key), 80))` } }),
@@ -146,7 +151,7 @@ const LEFT = ['shop_settings', 'shop_hours', 'shop_closures', 'shop_holiday_pref
   'notification_groups', 'notification_group_members', 'notification_subscriptions', 'notify_groups', 'notify_group_members',
   'notifications', 'notification_deliveries', 'lead_lanes', 'teams', 'team_members', 'calendar_connections', 'funnel_settings',
   'funnel_domains', 'funnel_hours', 'funnel_blocks', 'funnel_fields', 'funnel_emails', 'funnel_consent', 'document_pages',
-  'retention_runs', 'shop_import_map'];
+  'retention_runs', 'shop_import_map', 'accounting_batches'];
 
 export interface Shop { id: number; name: string; status: string; db: string; host: string; version: number }
 
@@ -379,7 +384,10 @@ function picks(from: string, sel: Selection, c: Connection): Record<string, stri
     clients: `s.id IN (${clients})`,
     vehicles: `(s.client_id IN (${clients}) AND NOT EXISTS (SELECT 1 FROM ${from}.repair_orders r WHERE r.vehicle_id = s.id AND r.id NOT IN (${ros}))
       OR s.id IN (SELECT vehicle_id FROM ${from}.repair_orders WHERE id IN (${ros})))`,
-    vendors: `s.id IN (SELECT vendor_id FROM ${from}.parts_lines WHERE ro_id IN (${ros}))`,
+    vendors: `(s.id IN (SELECT vendor_id FROM ${from}.parts_lines WHERE ro_id IN (${ros}))
+      OR s.id IN (SELECT vb.vendor_id FROM ${from}.vendor_bills vb JOIN ${from}.vendor_bill_lines vl ON vl.bill_id = vb.id WHERE vl.ro_id IN (${ros})))`,
+    vendor_bills: `s.id IN (SELECT bill_id FROM ${from}.vendor_bill_lines WHERE ro_id IN (${ros}))`,
+    vendor_bill_lines: `s.ro_id IN (${ros})`,
     referrers: `(s.client_id IN (${clients}) OR s.id IN (SELECT referrer_id FROM ${from}.leads WHERE id IN (${leads})))`,
     repair_orders: `s.id IN (${ros})`,
     leads: `s.id IN (${leads})`,

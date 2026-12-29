@@ -578,6 +578,8 @@
       (s.configured
         ? '<div style="font:400 11px/1.6 var(--font);color:var(--dim);margin-top:12px">In Twilio, set the sender\u2019s incoming-message webhook (HTTP POST) to<br>' +
             '<code style="color:var(--text);user-select:all">' + esc(s.inboundUrl) + '</code><br>' +
+            '<div style="margin:10px 0"><button class="btn" id="smCheck" style="border:1px solid var(--acc);color:var(--acc);padding:5px 11px">Check incoming texts</button></div>' +
+            '<div id="smCheckOut" aria-live="polite"></div>' +
             'That is how STOP reaches this shop\u2019s list. Then switch <strong style="color:var(--text)">SMS customer updates</strong> on under Features.</div>'
         : '<div style="font:400 11px/1.6 var(--font);color:var(--dim);margin-top:10px">The shop\u2019s own Twilio account, from the Twilio console. The token is encrypted and never shown again.</div>') +
       '</div>';
@@ -613,6 +615,7 @@
       api('/api/platform/companies/' + c.id + '/sms', { method: 'DELETE' })
         .then(function () { SENDERS = null; return select(c.id); }).catch(showErr);
     });
+    if ($('smCheck')) $('smCheck').addEventListener('click', function () { checkTexts(c); });
     var t = $('smTest');
     if (t) t.addEventListener('click', function () {
       t.disabled = true;
@@ -620,6 +623,53 @@
         .then(function () { t.disabled = false; var m = $('pmsg'); m.textContent = 'Test sent.'; m.className = 'msg ok'; })
         .catch(function (e) { t.disabled = false; showErr(e); });
     });
+  }
+
+  /* Do replies reach Easy Shop, and which ones did not. */
+  function checkTexts(c, note) {
+    var el = $('smCheckOut'), url = '/api/platform/companies/' + c.id + '/sms/';
+    var small = 'padding:5px 11px;border:1px solid var(--acc);color:var(--acc);margin-top:7px';
+    var line = function (color, text) { return '<div style="color:' + color + ';margin-top:6px">' + text + '</div>'; };
+    var code = function (u) { return '<code style="color:var(--text);user-select:all;word-break:break-all">' + esc(u) + '</code>'; };
+    var fail = function (e) { el.innerHTML = line('var(--stopped)', esc(e.message)); };
+    el.innerHTML = line('var(--dim)', 'Asking Twilio\u2026');
+    api(url + 'inbound').then(function (r) {
+      var k = r.check, m = r.missed, h = note ? line('var(--done)', esc(note)) : '';
+      if (k.problem) h += line('var(--stopped)', esc(k.problem));
+      if (k.ok) h += line('var(--done)', 'Replies are set to come to Easy Shop.');
+      k.spots.forEach(function (s, i) {
+        if (s.verdict === 'ok') return;
+        var who = (s.kind === 'service' ? 'The Messaging Service ' : 'The number ') + esc(s.label);
+        h += line('var(--stopped)', s.verdict === 'empty' ? who + ' has no address for incoming texts, so replies stop at Twilio.'
+          : s.verdict === 'app' ? who + ' is run by a Twilio application, which decides where replies go. Change it in the Twilio console.'
+          : s.verdict === 'get' ? who + ' has the right address, but it is set to GET. It has to be POST.'
+          : who + ' sends incoming texts somewhere else:<br>' + code(s.url));
+        if (s.verdict === 'empty' && s.kind === 'service') h += line('var(--dim)', 'Twilio does not keep texts that arrive while a Messaging Service is set this way, so those cannot be brought in.');
+        if (s.verdict !== 'app') h += '<button class="btn" data-spot="' + i + '" style="' + small + '">Set it to Easy Shop</button>';
+      });
+      h += line(m.missed ? 'var(--acc)' : 'var(--dim)', m.missed
+        ? m.missed + (m.missed === 1 ? ' reply' : ' replies') + ' from the last 60 days never reached Easy Shop' +
+          (m.stops ? ', and ' + m.stops + (m.stops === 1 ? ' number asked' : ' numbers asked') + ' to stop' : '') + '.'
+        : m.received ? 'Easy Shop has all ' + m.received + ' of the replies Twilio kept from the last 60 days.' : 'Twilio has no replies from the last 60 days.');
+      if (m.cut) h += line('var(--dim)', 'There were too many to read at once, so the oldest are not counted.');
+      if (m.missed) h += '<button class="btn" id="smBring" style="' + small + '">Bring them in</button>';
+      el.innerHTML = h + '<div style="height:10px"></div>';
+      Array.prototype.forEach.call(el.querySelectorAll('[data-spot]'), function (b) {
+        b.addEventListener('click', function () {
+          var s = k.spots[Number(b.dataset.spot)];
+          if (s.verdict === 'other' && !confirm('Replies to ' + s.label + ' now go to:\n\n' + s.url + '\n\nThat will stop getting them. Send them to Easy Shop instead?')) return;
+          b.disabled = true;
+          api(url + 'inbound', { method: 'POST', body: JSON.stringify({ sid: s.sid, seen: s.url }) })
+            .then(function () { checkTexts(c, 'Changed at Twilio. Text the shop\u2019s number from your phone to test it.'); }).catch(fail);
+        });
+      });
+      if ($('smBring')) $('smBring').addEventListener('click', function () {
+        this.disabled = true;
+        api(url + 'missed', { method: 'POST' }).then(function (x) {
+          checkTexts(c, x.missed.brought + (x.missed.brought === 1 ? ' reply is' : ' replies are') + ' in. The shop sees them under Texts.');
+        }).catch(fail);
+      });
+    }).catch(fail);
   }
 
   function personTick(key, p, on) {

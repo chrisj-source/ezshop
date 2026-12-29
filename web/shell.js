@@ -20,6 +20,7 @@ window.Shell = (function () {
     { key: 'schedule', href: '/schedule.html', label: 'Schedule', feature: 'sched' },
     { key: 'import',   href: '/import.html',   label: 'Import',   feature: 'ems',     cap: 'acceptImports' },
     { key: 'closed',   href: '/closed.html',   label: 'Closed',   feature: 'board',   cap: 'closeRepairOrders' },
+    { key: 'accounting', href: '/accounting.html', label: 'Accounting', feature: 'board', any: ['viewBills', 'enterBills', 'recordPayments'] },
     { key: 'reports',  href: '/reports.html',  label: 'Reports',  feature: 'reports', cap: 'viewReports' },
     /* Phone screens. Sales is written standing next to the car and check-in runs
        off the camera, so neither earns a slot in the desktop nav — the link is
@@ -250,7 +251,7 @@ window.Shell = (function () {
   /** Screens worth staying on after a switch, and the feature each one needs. */
   var STAY = {
     '/sales.html': 'msales', '/checkin.html': 'mcheck', '/schedule.html': 'sched',
-    '/parts.html': 'parts', '/crm.html': 'leads'
+    '/parts.html': 'parts', '/crm.html': 'leads', '/accounting.html': 'board'
   };
 
   function otherShops() {

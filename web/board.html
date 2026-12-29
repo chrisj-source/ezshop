@@ -766,7 +766,7 @@
 <div id="coPrint" aria-hidden="true"></div>
 
 <script src="/photos.js?v=6"></script>
-<script src="/shell.js?v=11"></script>
+<script src="/shell.js?v=12"></script>
 <script src="/transfer.js?v=2"></script>
 <script>
 (function () {
@@ -3798,6 +3798,10 @@
       R.push('<div class="sec">Payments</div>');
       R.push('<div id="paySec"><div class="sub">Loading…</div></div>');
     }
+    if (ME.caps.viewBills) {
+      R.push('<div class="sec">Bills from vendors</div>');
+      R.push('<div id="billSec"><div class="sub">Loading…</div></div>');
+    }
     if (ME.caps.laborMoney) {
       R.push('<div class="sec">Labor</div>');
       R.push('<div id="flagSec"><div class="sub">Loading…</div></div>');
@@ -4540,7 +4544,21 @@
       });
     }
     if (ME.caps.viewCustomerContact) loadSms(id);
+    if (ME.caps.viewBills) loadBills(id);
     if (ME.features.indexOf('extinv') >= 0) loadInvoices(id);
+  }
+
+  /* Bills from vendors on this file. Entered and changed on the Accounting screen. */
+  function loadBills(id) {
+    api('/api/ro/' + id + '/bills').then(function (d) {
+      var el = $('billSec'); if (OPEN !== id || !el) return;
+      el.innerHTML = (d.bills.map(function (b) {
+        return '<div style="padding:7px 0;border-top:1px solid var(--whisper);font:400 12px/1.5 var(--font)"><div class="row" style="gap:8px"><span>' + esc(b.vendor) + ' ' + esc(b.billNo) + '</span>' +
+          '<span style="margin-left:auto;font-variant-numeric:tabular-nums">' + money(b.amountCents) + '</span></div><div class="sub" style="text-transform:none;letter-spacing:0">' +
+          esc([b.kind + (b.parts ? ', ' + b.parts + (b.parts === 1 ? ' part' : ' parts') : ''), 'dated ' + invDay(b.billDate), b.paidOn ? 'paid ' + invDay(b.paidOn) : 'not paid', b.note].filter(Boolean).join(' \u00b7 ')) + '</div></div>';
+      }).join('') || '<div class="sub">No bills on this file.</div>') +
+        (ME.caps.enterBills ? '<a href="/accounting.html#enter-bills" style="font:400 11.5px var(--font);color:var(--acc);display:inline-block;margin-top:6px">Enter a bill</a>' : '');
+    }).catch(function (e) { var el = $('billSec'); if (OPEN === id && el) el.innerHTML = '<div class="sub">' + esc(e.message) + '</div>'; });
   }
 
   /* ============================================ invoices (external) */

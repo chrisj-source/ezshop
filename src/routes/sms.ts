@@ -8,6 +8,7 @@ import {
   receiveSms, removeAccount, replyRouting, saveAccount, sendSms, signatureOk, smsReady, smsSummary,
   statusCallback, verifyAccount
 } from '../lib/sms';
+import { checkInbound, missedReplies, setInbound } from '../lib/sms-check';
 import { fileFacts, fill, sentLength, SAMPLE, shopFacts, TOKENS } from '../lib/sms-status';
 import { consentText, mayContact, normalise, recordConsent } from '../lib/consent';
 import { suppressionState } from '../lib/suppression';
@@ -58,6 +59,39 @@ export async function registerSms(app: FastifyInstance): Promise<void> {
     } catch (e) {
       return reply.code(400).send({ error: (e as Error).message, summary: await smsSummary(id) });
     }
+  });
+
+  /** Where Twilio sends this shop's replies, and any replies it has that we do not. Changes nothing. */
+  app.get('/api/platform/companies/:id/sms/inbound', async (req, reply) => {
+    const ctx = requirePlatformOwner(req, reply);
+    if (!ctx) return;
+    const id = Number((req.params as { id: string }).id);
+    try { return { check: await checkInbound(id), missed: await missedReplies(id, false) }; }
+    catch (e) { return reply.code(400).send({ error: (e as Error).message }); }
+  });
+
+  /** Put our address in at Twilio, in place of the one the person was shown. */
+  app.post('/api/platform/companies/:id/sms/inbound', async (req, reply) => {
+    const ctx = requirePlatformOwner(req, reply);
+    if (!ctx) return;
+    const id = Number((req.params as { id: string }).id);
+    const b = (req.body ?? {}) as { sid?: string; seen?: string | null };
+    try {
+      const r = await setInbound(id, String(b.sid ?? ''), b.seen ?? null);
+      await paudit(ctx.user.id, id, 'sms.inbound.set', { sid: b.sid, was: r.was, now: r.check.want });
+      return { check: r.check };
+    } catch (e) { return reply.code(400).send({ error: (e as Error).message }); }
+  });
+
+  app.post('/api/platform/companies/:id/sms/missed', async (req, reply) => {
+    const ctx = requirePlatformOwner(req, reply);
+    if (!ctx) return;
+    const id = Number((req.params as { id: string }).id);
+    try {
+      const missed = await missedReplies(id, true);
+      await paudit(ctx.user.id, id, 'sms.missed.brought', missed);
+      return { missed };
+    } catch (e) { return reply.code(400).send({ error: (e as Error).message }); }
   });
 
   /** Removing the account also switches texting off — nothing could send anyway. */

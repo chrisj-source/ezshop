@@ -51,6 +51,7 @@ import { startMentionReminders } from './jobs/mentions';
 import { startLeadChase } from './jobs/leadchase';
 import { startFunnelHolds } from './jobs/funnel-holds';
 import { registerExtInvoices } from './routes/extinvoices';
+import { registerAccounting } from './routes/accounting';
 import { registerReferrers } from './routes/referrers';
 import { registerPipeline } from './routes/pipeline';
 import { registerLeadOps } from './routes/leadops';
@@ -139,6 +140,7 @@ async function main(): Promise<void> {
   await registerLocations(app);
   /* A shop's own invoicing database, read hourly (switched on per shop). */
   await registerExtInvoices(app);
+  await registerAccounting(app);
   /* Referrers, the fee on a referral lead, and the referral payout list. */
   await registerReferrers(app);
   /* The lead pipeline: lanes by source, a status per lead, the automatic moves. */

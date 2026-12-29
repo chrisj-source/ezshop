@@ -1,5 +1,6 @@
 import { RowDataPacket } from 'mysql2/promise';
 import { tq, tqOne, texec } from '../db/tenant';
+import { Actor, audit } from './audit';
 
 /**
  * Money against a file.
@@ -193,4 +194,29 @@ export async function duplicateOf(
      WHERE ro_id = ? AND method = ? AND reference = ? AND voided_at IS NULL
      LIMIT 1`, [roId, method, ref]);
   return row ? { amountCents: Number(row.amount_cents), receivedAt: day(row.received_at) } : null;
+}
+
+/** Void one payment. The row stays, the money comes off the balance, and the log keeps both. */
+export async function voidPayment(companyId: number, id: number, reason: string, actor: Actor):
+  Promise<{ roId: number; balance: Balance } | { error: string; code: number }> {
+  const pay = await tqOne<RowDataPacket>(companyId, `
+    SELECT p.id, p.ro_id, p.amount_cents, p.method, p.voided_at, r.moved_to_company_id
+      FROM ro_payments p JOIN repair_orders r ON r.id = p.ro_id WHERE p.id = ?`, [id]);
+  if (!pay) return { error: 'No such payment', code: 404 };
+  if (pay.moved_to_company_id) return { error: 'This file was moved to another location. Work on it there.', code: 409 };
+  if (pay.voided_at) return { error: 'That payment is already void.', code: 400 };
+
+  await texec(companyId,
+    'UPDATE ro_payments SET voided_at = NOW(), voided_by = ?, void_reason = ? WHERE id = ?',
+    [actor.user.id, reason, id]);
+  const roId = Number(pay.ro_id);
+  const balance = await recount(companyId, roId);
+  await audit(companyId, actor, {
+    entity: 'payment', entityId: id, roId, action: 'void', area: 'Money',
+    label: `$${(Number(pay.amount_cents) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ` +
+      `${METHOD_LABEL[pay.method as Method].toLowerCase()} voided — ${reason}`,
+    detail: { reason, balanceCents: balance.balanceCents },
+    sensitive: true
+  });
+  return { roId, balance };
 }

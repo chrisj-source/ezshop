@@ -21,18 +21,18 @@ import { suppressionState, noteSuppressionHit, suppress, release } from './suppr
  * edited off. STOP in reply revokes through `suppress()`.
  */
 
-const API = 'https://api.twilio.com/2010-04-01';
+export const API = 'https://api.twilio.com/2010-04-01';
 export const STOP_LINE = 'Reply STOP to opt out.';
-const STOP_WORDS = new Set(['stop', 'stopall', 'unsubscribe', 'cancel', 'end', 'quit', 'revoke', 'optout']);
-const START_WORDS = new Set(['start', 'unstop']);
+export const STOP_WORDS = new Set(['stop', 'stopall', 'unsubscribe', 'cancel', 'end', 'quit', 'revoke', 'optout']);
+export const START_WORDS = new Set(['start', 'unstop']);
 
-interface Account {
+export interface Account {
   company_id: number; account_sid: string; auth_token_sealed: string; auth_token_last4: string;
   sender_kind: 'number' | 'service' | null; sender: string | null; account_name: string | null;
   verified_at: Date | null; last_error: string | null; updated_at: Date;
 }
 
-async function account(companyId: number): Promise<Account | null> {
+export async function account(companyId: number): Promise<Account | null> {
   return (await mqOne<RowDataPacket & Account>('SELECT * FROM company_sms WHERE company_id = ?', [companyId])) ?? null;
 }
 
@@ -96,7 +96,7 @@ export async function removeAccount(companyId: number): Promise<void> {
   await mexec('DELETE FROM company_sms WHERE company_id = ?', [companyId]);
 }
 
-async function twilio(a: Account, method: 'GET' | 'POST', url: string, form?: Record<string, string>) {
+export async function twilio(a: Account, method: 'GET' | 'POST', url: string, form?: Record<string, string>) {
   const auth = Buffer.from(`${a.account_sid}:${unseal(a.auth_token_sealed)}`).toString('base64');
   const res = await fetch(url, {
     method,
@@ -266,7 +266,7 @@ export async function receiveSms(companyId: number, from: string, body: string, 
  * most recently moved; failing that, the file our last text to this number was
  * about. Null when neither — the reply is still kept and Front office is told.
  */
-async function fileForNumber(companyId: number, dest: string): Promise<number | null> {
+export async function fileForNumber(companyId: number, dest: string): Promise<number | null> {
   if (!dest) return null;
   const open = await tqOne<RowDataPacket & { id: number }>(companyId, `
     SELECT r.id FROM repair_orders r JOIN clients c ON c.id = r.client_id

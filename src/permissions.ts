@@ -77,6 +77,8 @@ export const CAP_DEFS: CapDef[] = [
   { key: 'payments',      label: 'Payments on a file',         section: 'Money',    see: 'viewPayments',     change: 'recordPayments' },
   { key: 'payment_edit',  label: 'Edit or void a payment',     section: 'Money',    see: 'editPayments' },
 
+  { key: 'vendor_bills',  label: 'Bills from vendors',         section: 'Money',    see: 'viewBills',        change: 'enterBills' },
+
   { key: 'sees_all',      label: 'Sees files on the board',    section: 'Files',    see: 'seesRepairOrders' },
   { key: 'cust_contact',  label: "Customer address and contact details", section: 'Files', see: 'viewCustomerContact', change: 'editCustomerContact' },
   { key: 'notes',         label: 'Notes and history on a file', section: 'Files',   see: 'viewNotes',        change: 'addNotes' },
@@ -134,6 +136,10 @@ export interface Caps {
   recordPayments: boolean;
   /** Change or void a payment that has already been recorded. */
   editPayments: boolean;
+  /** Bills from vendors, on the Accounting screen: see them. */
+  viewBills: boolean;
+  /** Enter, mark paid and void a bill. Changes what a file cost the shop. */
+  enterBills: boolean;
   /* files */
   seesRepairOrders: boolean;
   /** The notes and history block on a file. Its own tick because it is the one
@@ -231,7 +237,7 @@ export interface Caps {
 
 const CAPS_FIELDS: Array<keyof Caps> = [
   'money', 'editMoney', 'partsMoney', 'editPartsMoney', 'laborMoney', 'editLaborMoney',
-  'commissionMoney', 'viewPayments', 'recordPayments', 'editPayments', 'seesRepairOrders', 'viewNotes', 'addNotes', 'viewInternalNotes', 'seesAllRepairOrders', 'ownWorkOnly',
+  'commissionMoney', 'viewPayments', 'recordPayments', 'editPayments', 'viewBills', 'enterBills', 'seesRepairOrders', 'viewNotes', 'addNotes', 'viewInternalNotes', 'seesAllRepairOrders', 'ownWorkOnly',
   'editRepairOrders', 'anyStatus', 'markTotalLoss', 'voidRepairOrders', 'closeRepairOrders',
   'uncloseRepairOrders', 'returnVehicles', 'manageWholesaleClients', 'viewLeads', 'manageLeads', 'deleteLeads', 'winLeads', 'salesManager', 'viewPaperwork',
   'uploadPaperwork', 'deleteDocuments', 'acceptImports', 'editAssignments', 'manageParts',
@@ -298,7 +304,7 @@ export function capsFromRows(roleKeys: string[], roles: RoleRow[], caps: CapRow[
 const LEGACY: Record<string, Array<[string, 0 | 1, 0 | 1]>> = {
   owner: CAP_KEYS.map(k => [k, 1, 1] as [string, 1, 1]),
   accounting: [['ro_totals', 1, 1], ['parts_money', 1, 0], ['labour_money', 1, 0], ['commission', 1, 1],
-    ['payments', 1, 1], ['payment_edit', 1, 0],
+    ['payments', 1, 1], ['payment_edit', 1, 0], ['vendor_bills', 1, 1],
     ['sees_all', 1, 0], ['close_ro', 1, 1], ['unclose', 1, 1], ['wholesale_clients', 1, 1],
     ['leads', 1, 0], ['paperwork', 1, 1],
     ['reports', 1, 1], ['money_reports', 1, 0], ['pay_plans', 1, 1], ['notes', 1, 1],

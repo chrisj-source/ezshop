@@ -6,7 +6,7 @@ import { audit, diff } from '../lib/audit';
 import { actorFrom } from './audit';
 import {
   METHODS, METHOD_LABEL, REF_FIELD, Method, balanceFor, checkPayment, duplicateOf,
-  paymentsFor, recount
+  paymentsFor, recount, voidPayment
 } from '../lib/payments';
 import {
   JOB_TYPES, JOB_LABEL, JobType, PlanBasis, flagRowsFor, fileBasis, plansFor, priceFlag
@@ -148,27 +148,10 @@ export async function registerMoney(app: FastifyInstance): Promise<void> {
     const reason = String((req.body as { reason?: string })?.reason ?? '').trim().slice(0, 190);
     if (!reason) return reply.code(400).send({ error: 'Say why it is being voided.' });
 
-    const pay = await tqOne<RowDataPacket>(cid,
-      'SELECT id, ro_id, amount_cents, method, reference, voided_at FROM ro_payments WHERE id = ?',
-      [id]);
-    if (!pay) return reply.code(404).send({ error: 'No such payment' });
-    if (pay.voided_at) return reply.code(400).send({ error: 'That payment is already void.' });
+    const r = await voidPayment(cid, id, reason, actorFrom(req));
+    if ('error' in r) return reply.code(r.code).send({ error: r.error });
 
-    await texec(cid,
-      'UPDATE ro_payments SET voided_at = NOW(), voided_by = ?, void_reason = ? WHERE id = ?',
-      [ctx.user.id, reason, id]);
-
-    const balance = await recount(cid, Number(pay.ro_id));
-
-    await audit(cid, actorFrom(req), {
-      entity: 'payment', entityId: id, roId: Number(pay.ro_id), action: 'void', area: 'Money',
-      label: `${money(Number(pay.amount_cents))} ` +
-        `${METHOD_LABEL[pay.method as Method].toLowerCase()} voided — ${reason}`,
-      detail: { reason, balanceCents: balance.balanceCents },
-      sensitive: true
-    });
-
-    return { balance, payments: await paymentsFor(cid, Number(pay.ro_id)) };
+    return { balance: r.balance, payments: await paymentsFor(cid, r.roId) };
   });
 
   /**

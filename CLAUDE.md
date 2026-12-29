@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.37**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.38**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -205,11 +205,43 @@ review link). Do not use it for anything the customer did not tap for.
 - **Phone numbers are ten digits** in `consents`, `suppressions` and
   `sms_messages`. Both `normalise()`s drop a leading 1.
 
+## Accounting
+
+Built 28 Dec 2026, a0.8.38 (`lib/accounting.ts`, `routes/accounting.ts`, `web/accounting.js`,
+tenant 063). Vendor bills and payments, typed or imported, for the main shop and its locations.
+
+- **It reads and writes more than one shop database at run time**, which nothing else does except
+  a granted report. `placesOf` decides: the person's own permissions at each location, all cars
+  included. Never trust a location id from the request, and never let a grant open this screen.
+- **A bill line names the parts or sublet it pays for** (`bill_line_id`). Those lines stop counting
+  and the bill's amount counts instead. `parts_cost_cents` and `sublet_cost_cents` are worked out
+  only in `lib/filecosts.ts`. Adding a bill without that would count a part twice, because a part
+  with no cost counts at its list price.
+- **Anything that changes a bill calls `settleCosts`**, which also re-settles sales pay, and the
+  profit on a closed file.
+- **Nothing saves while any row has a problem.** Each location is then one transaction.
+  `accounting_batches` holds the key of each press of Save, so a second press saves nothing twice.
+- **A bill is voided, never deleted or edited.** Its number can then be used again.
+- **Marking a bill paid is a record.** It sends no money.
+- `vendor_bills` goes to the owner and accounting. Parts reports and the parts screen use the
+  part's own cost and do not read bills.
+
+## Replies that never reached us
+
+Built 28 Dec 2026, a0.8.38 (`lib/sms-check.ts`). Platform admin, on the shop's texting section.
+
+- **A Messaging Service decides where replies go**, over the number, unless it defers to the
+  number's webhook. A service with no address does not keep replies at all: they cannot be recovered.
+- **Setting the address sends back the one the person was shown** and is refused if it changed.
+- **Imported replies keep the time they were sent**, so a newer id is not a newer text. Order
+  `sms_messages` by `created_at`.
+- **Only each number's last STOP or START is obeyed**, and STOP is written first.
+
 ## Locations and tax
 
 Built 1 Oct 2026, a0.8.0. A location is a company with `group_id`; the group
 holds the parent, the combined-reports grants and nothing else. **Nothing is
-read across databases at run time except a granted report**, and that read is
+read across databases at run time except a granted report and the Accounting screen**, and that read is
 audited in the shop that was read. A new location gets *copies* of the parent's
 roles, permissions, routing and settings at creation and owns them afterwards —
 do not add syncing. Seats are per location; a grant takes none.

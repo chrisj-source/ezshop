@@ -6,6 +6,7 @@ import { notify } from '../notify';
 import { mayReadParts, scrubMoney } from '../permissions';
 import { mayTouch } from './ro';
 import { audit, diff } from '../lib/audit';
+import { recomputePartsCost, recomputeSubletCost } from '../lib/filecosts';
 import { actorFrom } from './audit';
 
 /**
@@ -20,24 +21,6 @@ const VENDOR_KINDS = ['OEM dealer', 'Aftermarket', 'Recycled / LKQ', 'Glass', 'P
 function marginPct(listCents: number, costCents: number): number | null {
   if (!listCents) return null;
   return Math.round(((listCents - costCents) / listCents) * 100);
-}
-
-/** Keeps the file's sublet figure equal to the sublet lines on it. */
-async function recomputeSubletCost(cid: number, roId: number): Promise<void> {
-  await texec(cid, `
-    UPDATE repair_orders r SET r.sublet_cost_cents = (
-      SELECT COALESCE(SUM(s.cost_cents), 0) FROM sublets s WHERE s.ro_id = r.id
-    ) WHERE r.id = ?`, [roId]);
-}
-
-/** Keeps the file's parts cost equal to what was actually ordered. */
-async function recomputePartsCost(cid: number, roId: number): Promise<void> {
-  await texec(cid, `
-    UPDATE repair_orders r SET r.parts_cost_cents = (
-      SELECT COALESCE(SUM(IF(p.cost_cents > 0, p.cost_cents, p.price_cents) * p.qty), 0)
-      FROM parts_lines p
-      WHERE p.ro_id = r.id AND p.state <> 'not_needed'
-    ) WHERE r.id = ?`, [roId]);
 }
 
 export async function registerParts(app: FastifyInstance): Promise<void> {
