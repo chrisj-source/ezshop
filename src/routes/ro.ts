@@ -843,7 +843,8 @@ export async function registerRepairOrders(app: FastifyInstance): Promise<void> 
       sets.push(`${def.col} = ?`);
       vals.push(def.time ? d : raw.slice(0, 10));
       changes.push(`${def.label} set to ${d.toLocaleDateString('en-US', {
-        month: 'short', day: 'numeric', year: 'numeric'
+        month: 'short', day: 'numeric', year: 'numeric',
+        ...(key === 'openedAt' && raw.length > 10 ? { hour: 'numeric', minute: '2-digit', timeZone: tz } : {})
       })}`);
     }
 

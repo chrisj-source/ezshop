@@ -38,6 +38,7 @@
   .dghead { font:600 13px var(--font); padding:16px 10px 2px; }
   .dghead .sub { margin-left:6px; }
   .printonly { display:none; }
+  #payName { font:500 12px var(--font); align-self:center; white-space:nowrap; }
   @media print, (min-width:761px) {
     /* Same widths in every salesperson's list. */
     .dcars table { table-layout:fixed; }
@@ -96,6 +97,9 @@
   <select id="fWindow"></select>
   <input type="date" id="fFrom" hidden>
   <input type="date" id="fTo" hidden>
+  <button class="btn btn-ghost" id="payPrev" aria-label="Earlier pay week" hidden>‹</button>
+  <button class="btn btn-ghost" id="payNext" aria-label="Later pay week" hidden>›</button>
+  <span id="payName" hidden></span>
   <button class="btn btn-ghost" id="refresh">Refresh</button>
   <button class="btn btn-ghost" id="print">Print</button>
 </div>
@@ -148,10 +152,6 @@
   }).then(function (m) {
     if (!m) return;
     META = m;
-    $('fWindow').innerHTML = m.windows.map(function (w) {
-      return '<option value="' + w.key + '"' + (w.key === WINDOW ? ' selected' : '') + '>' +
-        esc(w.label) + '</option>';
-    }).join('');
     /* Locations: only shown when this person may read more than one shop. */
     if (m.shops && m.shops.length) {
       $('fShop').innerHTML = m.shops.map(function (s) {
@@ -171,7 +171,25 @@
     });
   }
 
+  /* The pay week goes by the time a car came in, so only Drops has it. */
+  var PAYEND = '';
+  function renderWindows() {
+    if (TAB !== 'drops' && WINDOW === 'payweek') WINDOW = 'mtd';
+    var list = (TAB === 'drops' ? [{ key: 'payweek', label: 'Pay week' }] : []).concat(META.windows);
+    $('fWindow').innerHTML = list.map(function (w) {
+      return '<option value="' + w.key + '"' + (w.key === WINDOW ? ' selected' : '') + '>' + esc(w.label) + '</option>';
+    }).join('');
+    ['payPrev', 'payName', 'payNext'].forEach(function (id) { $(id).hidden = WINDOW !== 'payweek'; });
+  }
+  /** '2026-12-30 15:00:00' as Wed, Dec 30, 3:00 PM. Shop time, read as written. */
+  function wallText(s) {
+    return new Date(s.replace(' ', 'T')).toLocaleString('en-US',
+      { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+  function payRange(p) { return 'after ' + wallText(p.fromAt) + ', through ' + wallText(p.cutoffAt); }
+
   function renderTabs() {
+    renderWindows();
     $('tabs').innerHTML = visible().map(function (r) {
       return '<button class="tab' + (r.key === TAB ? ' sel' : '') + '" data-tab="' + r.key + '" ' +
         'title="' + esc(r.note) + '">' + esc(r.label) + '</button>';
@@ -184,6 +202,7 @@
   function qs() {
     var s = 'window=' + WINDOW;
     if (!$('fShop').hidden) s += '&shop=' + encodeURIComponent($('fShop').value);
+    if (WINDOW === 'payweek' && PAYEND) s += '&end=' + PAYEND;
     if (WINDOW === 'custom') s += '&from=' + ($('fFrom').value || '') + '&to=' + ($('fTo').value || '');
     return s;
   }
@@ -198,7 +217,15 @@
 
     api('/api/reports/' + TAB + '?' + qs()).then(function (d) {
       if (ask !== ASKED) return;
-      if (d.window) {
+      if (d.pay) {
+        PAYEND = d.pay.end;
+        $('payName').textContent = 'Week ending ' + new Date(d.pay.end + 'T12:00').toLocaleDateString('en-US',
+          { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+        $('payPrev').onclick = function () { PAYEND = d.pay.prevEnd; load(); };
+        $('payNext').disabled = !d.pay.nextEnd;
+        $('payNext').onclick = function () { if (d.pay.nextEnd) { PAYEND = d.pay.nextEnd; load(); } };
+        $('headmeta').textContent = $('payName').textContent + ' · Cars in ' + payRange(d.pay) + '.';
+      } else if (d.window) {
         $('headmeta').textContent = d.window.label +
           (d.window.openOnly || WINDOW === 'custom' ? '' : ' · ' + d.window.from + ' to ' + d.window.to) +
           (r ? ' · ' + r.note : '');
@@ -334,7 +361,8 @@
       { v: count('wholesale'), k: 'wholesale' }
     ]));
     h.push('<div class="sub" style="margin-top:12px">Counted by the Date in on the file. The date the file or work ' +
-      'order was created is not used. Cars still at Drop-off Scheduled and voided files are left out.</div>');
+      'order was created is not used. Cars still at Drop-off Scheduled and voided files are left out.' +
+      (d.pay ? ' <span class="printhide">The day and time a pay week closes are set on the Payroll screen.</span>' : '') + '</div>');
 
     if (!DWHO && d.cars.length) {
       h.push('<div class="sec">By salesperson</div>');
@@ -370,7 +398,8 @@
           .concat(cash ? [{ t: 'Amount', num: true }] : []),
         byDate(rows).map(function (c) {
           return [
-            day(c.day) + (c.bookedDay ? '<div class="sub" style="color:var(--stopped)">Drop off was booked for ' +
+            day(c.day) + (d.pay ? '<div class="sub">' + new Date(c.day + 'T' + c.time).toLocaleTimeString('en-US',
+              { hour: 'numeric', minute: '2-digit' }) + '</div>' : '') + (c.bookedDay ? '<div class="sub" style="color:var(--stopped)">Drop off was booked for ' +
               day(c.bookedDay) + '. Check the Date in.</div>' : ''),
             '<a href="/board.html?ro=' + c.id + '">' + esc(c.roNumber) + '</a>',
             esc(c.customer || '—') + (c.vehicle ? '<div class="sub">' + esc(c.vehicle) + '</div>' : ''),
@@ -386,7 +415,7 @@
         var mine = of(n);
         h.push('<div class="dgroup"><div class="dghead">' + esc(n) + ' <span class="sub">' + mine.length +
           (mine.length === 1 ? ' car' : ' cars') + '</span><div class="sub printonly" style="margin:3px 0 6px">' +
-          esc(shopName() + ' · Drops · ' + (d.window.openOnly ? d.window.label : d.window.from + ' to ' + d.window.to)) + '</div></div>' + list(mine) + '</div>');
+          esc(shopName() + ' · Drops · ' + (d.pay ? 'Cars in ' + payRange(d.pay) : d.window.openOnly ? d.window.label : d.window.from + ' to ' + d.window.to)) + '</div></div>' + list(mine) + '</div>');
       });
     } else h.push(list(cars));
 
@@ -802,6 +831,8 @@
     var custom = WINDOW === 'custom';
     $('fFrom').hidden = !custom;
     $('fTo').hidden = !custom;
+    PAYEND = '';
+    renderWindows();
     if (!custom) load();
   });
   $('fFrom').addEventListener('change', load);

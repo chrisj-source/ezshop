@@ -595,6 +595,8 @@
     .subgrid > div:nth-child(4), .subgrid > div:nth-child(5) { display:none; }
   }
 
+  .dtin { width:100%; min-width:0; box-sizing:border-box; background:var(--whisper); border:1px solid var(--line);
+          border-radius:4px; color:var(--text); font:400 12px var(--font); padding:7px 8px; color-scheme:dark; }
 </style>
 </head>
 <body>
@@ -2674,7 +2676,8 @@
     var dateBody = {}, dateN = 0;
     Array.prototype.forEach.call(document.querySelectorAll('[data-date]'), function (el) {
       if (el.value === el.dataset.was) return;
-      dateBody[el.dataset.date] = el.value || null;
+      dateBody[el.dataset.date] = !el.value ? null
+        : el.type === 'datetime-local' ? new Date(el.value).toISOString() : el.value;
       dateN++;
     });
     if (dateN) jobs.push(function () {
@@ -2792,6 +2795,14 @@
     var d = new Date(v);
     if (isNaN(d.getTime())) return '';
     return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  }
+  /** Date in carries its time: the pay cut off on the Drops report goes by it. */
+  function timeField(key, label, value) {
+    var d = new Date(value), was = !value || isNaN(d.getTime()) ? ''
+      : new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    return '<div><label class="fl" for="d_' + key + '">' + esc(label) + '</label>' +
+      '<input type="datetime-local" class="dtin" id="d_' + key + '" data-date="' + key + '" ' +
+      'data-was="' + was + '" value="' + was + '"></div>';
   }
   function dateField(key, label, value) {
     return '<div><label class="fl" for="d_' + key + '">' + esc(label) + '</label>' +
@@ -3085,7 +3096,7 @@
     L.push('<div class="sec">Targets and cycle</div>');
     if (ME.caps.editRepairOrders) {
       L.push('<div class="fieldset">' +
-        dateField('openedAt', 'Date in', r.opened_at) +
+        timeField('openedAt', 'Date in', r.opened_at) +
         f2('Approved', r.approved_at ? shopDate(r.approved_at) : 'Not yet', 1) +
         dateField('promisedAt', 'Promised delivery', r.promised_at) +
         dateField('deliveredAt', 'Date completed', r.delivered_at) +

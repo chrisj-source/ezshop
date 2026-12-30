@@ -6,6 +6,8 @@ import { requireCompany, requireFeature } from '../middleware/context';
 import { scrubMoney } from '../permissions';
 import { SCHEDULED_SLOT } from '../lib/coming';
 import { atShopWallClock } from '../lib/shophours';
+import { periodEndForMoment } from '../lib/flags';
+import { buildPeriod, payrollSettings, periodEndOnOrAfter } from '../lib/payroll';
 import { shopWall } from '../lib/shoptime';
 import { auditRead } from '../lib/audit';
 import { actorFrom } from './audit';
@@ -205,11 +207,28 @@ export async function registerReports(app: FastifyInstance): Promise<void> {
     if (!ctx.caps.viewReports) return reply.code(403).send({ error: 'Not permitted' });
 
     const tz = String((await mqOne<RowDataPacket>('SELECT timezone FROM companies WHERE id = ?', [cid]))?.timezone || 'America/Chicago');
-    const r = resolveWindow(req.query as never, new Date(shopWall(tz).slice(0, 10) + 'T12:00'));
+    const q = req.query as { window?: string; end?: string };
+    /* A pay week runs from cut off to cut off, on the Payroll screen's own day and
+       time. A car in at the cut off belongs to the week that closes then; one
+       minute later is the next week. */
+    let pay: { end: string; prevEnd: string; nextEnd: string | null; fromAt: string; cutoffAt: string } | null = null;
+    if (q.window === 'payweek') {
+      const { closeDay, cutoff } = await payrollSettings(cid);
+      const now = periodEndForMoment(shopWall(tz) + ':00', closeDay, cutoff);
+      const asked = /^\d{4}-\d{2}-\d{2}$/.test(q.end ?? '') && !isNaN(Date.parse(q.end!))
+        ? periodEndOnOrAfter(new Date(q.end + 'T12:00'), closeDay) : now;
+      const p = buildPeriod(asked, closeDay, cutoff);
+      pay = { end: p.end, prevEnd: p.prevEnd, nextEnd: p.end < now ? p.nextEnd : null, fromAt: p.fromAt, cutoffAt: p.cutoffAt };
+    }
+    const r: Range = pay
+      ? { from: pay.fromAt.slice(0, 10), to: pay.end, label: 'Pay week', openOnly: false }
+      : resolveWindow(q as never, new Date(shopWall(tz).slice(0, 10) + 'T12:00'));
     const nextDay = new Date(r.to + 'T12:00Z');
     if ([r.from, r.to].some(d => isNaN(Date.parse(d)))) return reply.code(400).send({ error: 'Pick a valid date.' });
     nextDay.setUTCDate(nextDay.getUTCDate() + 1);
-    const where = r.openOnly
+    const where = pay
+      ? { sql: 'r.opened_at > ? AND r.opened_at <= ?', params: [atShopWallClock(pay.fromAt, tz), atShopWallClock(pay.cutoffAt, tz)] as unknown[] }
+      : r.openOnly
       ? { sql: 'r.close_date IS NULL AND r.closed_at IS NULL AND r.picked_up_at IS NULL', params: [] as unknown[] }
       : { sql: 'r.opened_at >= ? AND r.opened_at < ?',
           params: [atShopWallClock(r.from + ' 00:00', tz), atShopWallClock(nextDay.toISOString().slice(0, 10) + ' 00:00', tz)] as unknown[] };
@@ -236,12 +255,12 @@ export async function registerReports(app: FastifyInstance): Promise<void> {
 
     const days = new Map<string, number>(), people = new Map<string, number>();
     const cars = rows.map(x => {
-      const day = shopWall(tz, new Date(x.opened_at as Date)).slice(0, 10);
+      const wall = shopWall(tz, new Date(x.opened_at as Date)), day = wall.slice(0, 10);
       const sales = [...new Set([x.sales1, x.sales2, x.sales3].filter(Boolean).map(String))];
       days.set(day, (days.get(day) ?? 0) + 1);
       for (const n of sales.length ? sales : ['No salesperson']) people.set(n, (people.get(n) ?? 0) + 1);
       return {
-        id: Number(x.id), roNumber: x.ro_number, day, customer: x.customer_name, vehicle: x.vehicle || null, sales,
+        id: Number(x.id), roNumber: x.ro_number, day, time: wall.slice(11), customer: x.customer_name, vehicle: x.vehicle || null, sales,
         pays: x.pays, insurer: x.insurer_name, status: x.status_label, here: !!Number(x.here),
         /* The file says it came in before the day it was booked to. Probably made early. */
         bookedDay: x.booked_day && String(x.booked_day) > day ? String(x.booked_day) : null,
@@ -251,7 +270,7 @@ export async function registerReports(app: FastifyInstance): Promise<void> {
     const count = (k: string) => cars.filter(c => c.pays === k).length;
 
     return {
-      window: r, cars,
+      window: r, pay, cars,
       totals: { drops: cars.length, here: cars.filter(c => c.here).length, insurance: count('insurance'), customer: count('customer'), wholesale: count('wholesale') },
       byDay: [...days].map(([day, n]) => ({ day, n })),
       bySales: [...people].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name))

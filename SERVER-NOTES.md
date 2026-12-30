@@ -1,3 +1,14 @@
+# a0.8.49 — Drops by pay week — 30 Dec 2026
+
+- The Drops report has a Pay week choice, with arrows for earlier weeks. It runs from cut off to cut off on the day and time
+  set on the Payroll screen. A car in by the cut off is in the week that closes then, a later one is in the next.
+- In a pay week each car shows the time it came in, on screen and on paper.
+- Date in on a file now has a time that can be corrected. Before, changing the date set it to noon.
+
+No migration. Needs `npm run build` and a restart.
+
+---
+
 # a0.8.48 — Drops report by salesperson, and printing — 30 Dec 2026
 
 - The list of cars opens sorted by salesperson, then date. It can also be sorted by Date in, newest or oldest first.

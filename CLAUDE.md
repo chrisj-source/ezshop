@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.48**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.49**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -326,7 +326,8 @@ A return or a sublet does not: that car is already here.
 - **A phone number with exactly one open lead joins it** instead of making a second one.
 - **Converting a lead puts its appointments on the new file.**
 - **A drop is counted by Date in (`opened_at`)**, which arriving from Drop-off Scheduled stamps and the desk can edit. The
-  Drops report leaves out cars still at that status, and its days are the shop's days.
+  Drops report leaves out cars still at that status, and its days are the shop's days. Its pay week uses the Payroll
+  screen's close day and cutoff (`payrollSettings`), in shop time; do not give it a setting of its own.
 
 ## Appointment confirmations
 
