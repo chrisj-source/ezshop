@@ -44,12 +44,12 @@
   .cols { display:grid; grid-template-columns:minmax(0,1fr) 420px; flex:1; min-height:0; }
   .list { border-top:1px solid var(--line); border-right:1px solid var(--whisper); overflow-y:auto; min-height:0; }
   .lhead {
-    display:grid; grid-template-columns:20px minmax(0,1fr) 150px 96px 54px; gap:12px;
+    display:grid; grid-template-columns:20px minmax(0,1fr) 150px 96px 62px; gap:12px;
     align-items:center; padding:8px 18px; border-bottom:1px solid var(--whisper);
     font:600 8.5px var(--font); letter-spacing:.12em; text-transform:uppercase; color:var(--dim);
   }
   .row {
-    display:grid; grid-template-columns:20px minmax(0,1fr) 150px 96px 54px; gap:12px;
+    display:grid; grid-template-columns:20px minmax(0,1fr) 150px 96px 62px; gap:12px;
     align-items:center; padding:11px 18px; border-bottom:1px solid var(--whisper); cursor:pointer;
   }
   .row:hover { background:var(--whisper); }
@@ -78,6 +78,7 @@
     font:400 10px var(--font); color:var(--dim); background:transparent;
     border:1px solid var(--line); border-radius:4px; padding:3px 7px;
   }
+  .more { display:block; margin:0 0 5px auto; }
   .del:hover { color:var(--stopped); border-color:var(--stopped); }
 
   .side { border-top:1px solid var(--line); background:var(--surf); overflow-y:auto; min-height:0; padding:16px 18px 24px; }
@@ -107,7 +108,7 @@
   .msg { font:400 11.5px var(--font); color:var(--stopped); }
   .msg.ok { color:var(--acc2); }
 
-  @media (max-width:1100px) { .cols { grid-template-columns:1fr; } .side { display:none; } }
+  @media (max-width:1100px) { .cols { grid-template-columns:1fr; } .side, .more { display:none; } }
   @media (max-width:760px) {
     .lhead { display:none; }
     .row { grid-template-columns:20px minmax(0,1fr) 44px; }
@@ -148,7 +149,7 @@
 <div id="selbar"></div>
 <div id="main"></div>
 
-<script src="/shell.js?v=14"></script>
+<script src="/shell.js?v=15"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc, when = Shell.when;
@@ -256,7 +257,8 @@
         '<div class="b">' + esc(n.body || '') + '</div></div>' +
         '<div class="cell hide-sm">' + esc(file) + (n.shop_name ? '<br>' + esc(n.shop_name) : '') + '</div>' +
         '<div class="cell dim hide-sm">' + when(n.created_at) + '</div>' +
-        '<div style="text-align:right"><button class="del" data-del="' + n.id + '">Del</button></div>' +
+        '<div style="text-align:right">' + (Shell.linkTo(n) ? '<button class="del more" data-more="' + n.id + '">Details</button>' : '') +
+        '<button class="del" data-del="' + n.id + '">Del</button></div>' +
         '</div>');
     });
 
@@ -275,7 +277,7 @@
       b.addEventListener('click', function (e) { e.stopPropagation(); del([b.dataset.del]); });
     });
     Array.prototype.forEach.call($('main').querySelectorAll('.row'), function (row) {
-      row.addEventListener('click', function () {
+      function details() {
         SEL = row.dataset.id;
         var n = DATA.items.filter(function (i) { return String(i.id) === SEL; })[0];
         if (n && !n.read_at) {
@@ -285,7 +287,18 @@
         }
         render();
         loadDetail(SEL);
+      }
+      /* A message opens what it is about. Details shows the message itself beside the list. */
+      row.addEventListener('click', function () {
+        var n = DATA.items.filter(function (i) { return String(i.id) === row.dataset.id; })[0];
+        var to = n && Shell.linkTo(n);
+        if (!to) return details();
+        var go = function () { location.href = to; };
+        if (n.read_at) return go();
+        api('/api/inbox/' + n.id + '/read', { method: 'POST', body: JSON.stringify({ read: true }) }).then(go, go);
       });
+      var more = row.querySelector('[data-more]');
+      if (more) more.addEventListener('click', function (e) { e.stopPropagation(); details(); });
     });
 
     renderSide();

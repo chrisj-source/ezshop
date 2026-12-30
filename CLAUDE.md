@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.42**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.43**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -133,14 +133,19 @@ how many were withheld, for the same reason there is no placeholder. Every
 export writes an `audit_log` row through `audit` (not `auditRead`, which folds
 repeats within the hour — right for opening a screen, wrong for taking a copy).
 
-## Tags
+## Tags, messages and texts across locations
 
-Fixed 29 Dec 2026, a0.8.42 (`lib/mentions.ts`, `routes/notifications.ts`, `web/tags.js`).
+Tags 29 Dec 2026, a0.8.42; every message and customer texts 30 Dec 2026, a0.8.43 (`lib/places.ts`,
+`lib/mentions.ts`, `routes/notifications.ts`, `routes/texts.ts`, `web/tags.js`).
 
-- **Tags follow the person across the locations of one account.** The inbox reads their own `mention`
-  messages from each location where they have an active membership (`placesFor`). Nothing else crosses,
-  and nothing is copied: read and delete happen in the shop the tag came from.
-- **A message from another location has the id `<shop>-<id>`.** Do not turn an inbox id into a number.
+- **They follow the person across the locations of one account.** The inbox reads their own messages from
+  each location where they have an active membership (`placesFor`). Nothing is copied: read and delete
+  happen in the shop it came from.
+- **Customer texts are held to what the person may do at that location** (`accessAt`): texting on there,
+  the customer contact permission there, and only their own cars if that is their role there.
+- **Clicking a message opens the file.** A message with no file on it looks for one by phone number when
+  it is listed (`linkReplies`, `find`). A lead that became a file opens the file.
+- **A message or text from another location has the id `<shop>-<id>`.** Do not turn an inbox id into a number.
 - **A link to a car or lead that may be opened from another shop needs `&shop=`**, because ids repeat
   between shops. `shell.js` switches first and only then loads the page.
 - **Both note boxes on the board post to `/status`, not `/notes`.** Whatever a note does must be in both.
@@ -215,6 +220,9 @@ review link). Do not use it for anything the customer did not tap for.
 - **A reply goes to the file**, then to the people in `sms_reply_routing`, and
   only them (`notify({ onlyDirect })`). File owner = the estimator on the file,
   else whoever opened it.
+- **Locations that send from one number share its replies** (`sharingNumber`, `shopForReply`). Twilio hands
+  them all to one location; the reply is filed at the one that texted that customer last. STOP and
+  START are kept at every location on that number, and only those.
 - **Phone numbers are ten digits** in `consents`, `suppressions` and
   `sms_messages`. Both `normalise()`s drop a leading 1.
 
@@ -224,7 +232,7 @@ Built 28 Dec 2026, a0.8.38 (`lib/accounting.ts`, `routes/accounting.ts`, `web/ac
 tenant 063). Vendor bills and payments, typed or imported, for the main shop and its locations.
 
 - **It reads and writes more than one shop database at run time**, which nothing else does except
-  a granted report and a person's own tags. `placesOf` decides: the person's own permissions at each location, all cars
+  a granted report, a person's own messages and texts, and replies to a shared number. `placesOf` decides: the person's own permissions at each location, all cars
   included. Never trust a location id from the request, and never let a grant open this screen.
 - **A bill line names the parts or sublet it pays for** (`bill_line_id`). Those lines stop counting
   and the bill's amount counts instead. `parts_cost_cents` and `sublet_cost_cents` are worked out
@@ -254,8 +262,8 @@ Built 28 Dec 2026, a0.8.38 (`lib/sms-check.ts`). Platform admin, on the shop's t
 
 Built 1 Oct 2026, a0.8.0. A location is a company with `group_id`; the group
 holds the parent, the combined-reports grants and nothing else. **Nothing is
-read across databases at run time except a granted report, the Accounting screen and a person's own tags**, and that read is
-audited in the shop that was read. A new location gets *copies* of the parent's
+read across databases at run time except a granted report, the Accounting screen, a person's own messages and texts, and replies to a shared number**.
+A report or Accounting read is audited in the shop that was read. A new location gets *copies* of the parent's
 roles, permissions, routing and settings at creation and owns them afterwards —
 do not add syncing. Seats are per location; a grant takes none.
 A shop that already exists is joined from platform admin (`joinGroup`), which

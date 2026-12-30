@@ -1,3 +1,18 @@
+# a0.8.43 — texts and messages at every location, reopening — 30 Dec 2026
+
+- Reopening a voided file always failed with Internal Server Error: the void date was cleared before the days
+  were counted from it. Fixed. Left blank, the RO number is now the one the file had, not the next number up.
+- The Texts list and its count, and every kind of Inbox message, cover all the locations where a person works.
+  The location is named, and opening one switches to it. Texts follow the person's permissions at each location.
+- Locations sending from the same Twilio number: a reply is filed at the location that texted that customer last.
+  STOP and START are kept at all of them. The missed reply import does the same.
+- Clicking a message opens the file, on the Messages page too, where a phone had no way to open it. Details shows
+  the message itself on a computer.
+- A text finds its file by the second phone number and on closed files. A text kept with no file is looked up again.
+- Opening a file marks read a text that was kept without a file for that number.
+
+No migration.
+
 # a0.8.42 — tags work, and follow the person — 29 Dec 2026
 
 - Tagging somebody in a note on a car did nothing. Both note boxes on the board save through the status route,

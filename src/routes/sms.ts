@@ -144,7 +144,7 @@ export async function registerSms(app: FastifyInstance): Promise<void> {
         FROM sms_messages
        WHERE ro_id = ? ${dest ? "OR (ro_id IS NULL AND destination = ?)" : ''}
        ORDER BY created_at, id`, dest ? [id, dest] : [id]).catch(() => []);
-    await texec(cid, "UPDATE sms_messages SET read_at = NOW() WHERE ro_id = ? AND direction = 'in' AND read_at IS NULL", [id])
+    await texec(cid, `UPDATE sms_messages SET read_at = NOW() WHERE ${dest ? '(ro_id = ? OR (ro_id IS NULL AND destination = ?))' : 'ro_id = ?'} AND direction = 'in' AND read_at IS NULL`, dest ? [id, dest] : [id])
       .catch(() => undefined);
     /* And this person's own Inbox copy of the same reply. */
     await texec(cid, "UPDATE notifications SET read_at = NOW() WHERE user_id = ? AND ro_id = ? AND event_key = 'sms.reply' AND read_at IS NULL", [ctx.user.id, id])

@@ -1344,8 +1344,8 @@ export async function registerRepairOrders(app: FastifyInstance): Promise<void> 
   });
 
   /**
-   * Bring a voided file back. Same record, renumbered — its old number may
-   * already be in use. Everything it carried comes with it; whoever reopens
+   * Bring a voided file back. Same record, and its old number unless another file
+   * has taken it. Everything it carried comes with it; whoever reopens
    * picks the slot and says whether the cancelled parts come back.
    */
   app.post('/api/ro/:id/reopen', async (req, reply) => {
@@ -1381,27 +1381,23 @@ export async function registerRepairOrders(app: FastifyInstance): Promise<void> 
           'SELECT id FROM repair_orders WHERE ro_number = ? AND id <> ?', [roNumber, id]);
         if (dup.length) return { error: `RO ${roNumber} is already taken.`, code: 409 };
       } else {
-        // Next in the shop's own sequence. Shops that number off the VIN have no
-        // sequence to follow, so they are asked to type one.
-        const [seq] = await c.query<RowDataPacket[]>(
-          `SELECT MAX(CAST(ro_number AS UNSIGNED)) AS top FROM repair_orders
-           WHERE ro_number REGEXP '^[0-9]+$'`);
-        const top = Number(seq[0]?.top ?? 0);
-        if (!top) {
-          return {
-            error: 'This shop does not number in sequence — type the number it should come back as.',
-            code: 400
-          };
-        }
-        roNumber = String(top + 1);
+        // The number it had, which is the last six of the VIN. Only another file
+        // having taken it since means somebody types one.
+        roNumber = String(voidRow?.ro_number ?? '');
+        if (!roNumber) return { error: 'Type the number it should come back as.', code: 400 };
+        const [dup] = await c.query<RowDataPacket[]>(
+          'SELECT id FROM repair_orders WHERE ro_number = ? AND id <> ?', [roNumber, id]);
+        if (dup.length) return { error: `Another file now has RO ${roNumber}. Type a different number.`, code: 409 };
       }
 
+      // MariaDB sets columns left to right: voided_at has to be cleared after it is read.
       // The clock was stopped while it sat voided, so those days come off the
       // days in shop rather than the original date in being rewritten.
       await c.query(
         `UPDATE repair_orders
-         SET ro_number = ?, voided_at = NULL, reopen_count = reopen_count + 1,
+         SET ro_number = ?, reopen_count = reopen_count + 1,
              voided_days = voided_days + GREATEST(DATEDIFF(NOW(), voided_at), 0),
+             voided_at = NULL,
              status_slot = ?, status_since = NOW()
          WHERE id = ?`, [roNumber, b.slot, id]);
 

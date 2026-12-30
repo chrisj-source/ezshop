@@ -1,7 +1,7 @@
 import { RowDataPacket } from 'mysql2/promise';
 import { texec, tq, tqOne } from '../db/tenant';
 import { normalise } from './consent';
-import { account, Account, API, fileForNumber, smsSummary, START_WORDS, STOP_WORDS, twilio } from './sms';
+import { account, Account, API, fileForNumber, sharingNumber, shopForReply, smsSummary, START_WORDS, STOP_WORDS, twilio } from './sms';
 import { release, suppress, suppressionState } from './suppression';
 
 /**
@@ -139,9 +139,10 @@ export async function missedReplies(companyId: number, bring: boolean): Promise<
   const a = await needAccount(companyId);
   const numbers = a.sender_kind === 'service' ? await serviceNumbers(a, a.sender!) : [a.sender!];
   const { list, cut } = await receivedAt(a, numbers);
-  const have = new Set<string>();
+  /* A reply may have been filed at another location that sends from the same number. */
+  const have = new Set<string>(), shops = await sharingNumber(companyId);
   for (let i = 0; i < list.length; i += 500) {
-    for (const r of await tq<RowDataPacket[]>(companyId, 'SELECT twilio_sid FROM sms_messages WHERE twilio_sid IN (?)', [list.slice(i, i + 500).map(m => m.sid)])) have.add(String(r.twilio_sid));
+    for (const s of shops) for (const r of await tq<RowDataPacket[]>(s, 'SELECT twilio_sid FROM sms_messages WHERE twilio_sid IN (?)', [list.slice(i, i + 500).map(m => m.sid)])) have.add(String(r.twilio_sid));
   }
   const missed = list.filter(m => !have.has(m.sid));
 
@@ -163,18 +164,19 @@ export async function missedReplies(companyId: number, bring: boolean): Promise<
   const stored = (d: Date) => new Date(d.getTime() + skew);
 
   /* STOP first: whatever else fails, nobody who said stop is texted again. */
-  for (const [dest, v] of acts) {
-    const now = await suppressionState('sms', dest, companyId);
-    if (v.word === 'stop') { if (!now.suppressed) await suppress(companyId, 'sms', dest, { reason: 'stop', source: 'reply', note: 'Found at Twilio later' }); }
-    else if (now.where === 'shop' && now.reason === 'stop' && now.since && now.since < stored(v.m.at)) await release(companyId, 'sms', dest, null);
+  for (const [dest, v] of acts) for (const shop of shops) {
+    const now = await suppressionState('sms', dest, shop);
+    if (v.word === 'stop') { if (!now.suppressed) await suppress(shop, 'sms', dest, { reason: 'stop', source: 'reply', note: 'Found at Twilio later' }); }
+    else if (now.where === 'shop' && now.reason === 'stop' && now.since && now.since < stored(v.m.at)) await release(shop, 'sms', dest, null);
   }
   for (const m of missed) {
     const dest = normalise('sms', m.from);
+    const shop = await shopForReply(shops, dest, stored(m.at));
     /* The file our last text before this one was about, else the open file for the number. */
-    const prior = await tqOne<RowDataPacket>(companyId, `SELECT ro_id FROM sms_messages WHERE destination = ? AND direction = 'out' AND ro_id IS NOT NULL AND created_at <= ?
+    const prior = await tqOne<RowDataPacket>(shop, `SELECT ro_id FROM sms_messages WHERE destination = ? AND direction = 'out' AND ro_id IS NOT NULL AND created_at <= ?
       ORDER BY created_at DESC LIMIT 1`, [dest, stored(m.at)]);
-    const roId = prior ? Number(prior.ro_id) : await fileForNumber(companyId, dest);
-    const r = await texec(companyId, `INSERT IGNORE INTO sms_messages (direction, ro_id, destination, body, purpose, state, twilio_sid, created_at)
+    const roId = prior ? Number(prior.ro_id) : await fileForNumber(shop, dest);
+    const r = await texec(shop, `INSERT IGNORE INTO sms_messages (direction, ro_id, destination, body, purpose, state, twilio_sid, created_at)
       VALUES ('in', ?, ?, ?, 'reply', 'received', ?, ?)`, [roId, dest, m.body.slice(0, 1600), m.sid, stored(m.at)]);
     out.brought += r.affectedRows ? 1 : 0;
   }

@@ -751,7 +751,7 @@
 <div id="coPrint" aria-hidden="true"></div>
 
 <script src="/photos.js?v=6"></script>
-<script src="/shell.js?v=14"></script>
+<script src="/shell.js?v=15"></script>
 <script src="/tags.js?v=1"></script>
 <script src="/transfer.js?v=2"></script>
 <script src="/work-order.js?v=2"></script>
@@ -3634,7 +3634,7 @@
     if (r.voided_at && !r.moved_to_company_id && d.canVoid) {
       LAST.push('<div class="sec">Bring it back</div>');
       LAST.push('<div class="stack">' +
-        '<input type="text" id="vNumber" aria-label="New RO number" placeholder="New RO number — blank takes the next in sequence" ' +
+        '<input type="text" id="vNumber" aria-label="RO number" placeholder="RO number. Leave blank to use the old one" ' +
         'style="width:100%">' +
         '<select id="vSlot" style="width:100%">' + statusOptions(r.status_slot) + '</select>' +
         '<label class="row" style="gap:7px;align-items:center">' +
@@ -3642,7 +3642,7 @@
         '<span class="sub" style="text-transform:none;letter-spacing:0">Bring the cancelled parts lines back as needed</span>' +
         '</label>' +
         '<div class="row"><button class="btn btn-solid" id="doReopen">Reopen this file</button>' +
-        '<span class="sub" style="flex:1;min-width:120px">Same file, new number. Documents, notes, ' +
+        '<span class="sub" style="flex:1;min-width:120px">Documents, notes, ' +
         'history, dates and money all come with it.</span></div></div>');
     } else if (!r.voided_at && d.canVoid) {
       // Last thing in the modal, hard against the right edge: voiding a file is

@@ -193,10 +193,10 @@ window.Shell = (function () {
 
     var bell = document.getElementById('bell');
     if (bell) {
+      /* Shown here if they may read texts here. The count shows it if only another location has them. */
       var texts = ME.features.indexOf('sms') >= 0 && ME.caps.viewCustomerContact;
-      bell.innerHTML = (texts
-        ? '<button class="bellbtn" id="textsBtn" aria-label="Texts from customers" aria-expanded="false">' +
-          '<span class="bellglyph">Texts</span><span class="badge" id="textsBadge" hidden>0</span></button>' : '') +
+      bell.innerHTML = '<button class="bellbtn" id="textsBtn"' + (texts ? '' : ' hidden style="display:none"') + ' aria-label="Texts from customers" aria-expanded="false">' +
+          '<span class="bellglyph">Texts</span><span class="badge" id="textsBadge" hidden>0</span></button>' +
         '<button class="bellbtn" id="bellBtn" aria-label="Notifications">' +
         '<span class="bellglyph">Inbox</span><span class="badge" id="bellBadge" hidden>0</span></button>' +
         '<div class="inbox" id="inbox" hidden>' +
@@ -207,10 +207,10 @@ window.Shell = (function () {
         '<div style="padding:10px 13px;border-top:1px solid var(--line)">' +
         '<a href="/messages.html" style="font:400 11.5px var(--font);color:var(--acc);' +
         'text-decoration:none">See all messages</a></div></div>' +
-        (texts ? '<div class="inbox" id="texts" hidden><div class="inboxhead"><div class="inboxtitle">Texts from customers</div>' +
+        '<div class="inbox" id="texts" hidden><div class="inboxhead"><div class="inboxtitle">Texts from customers</div>' +
           '<button class="markall" id="textsAll">Show all</button></div>' +
-          '<div class="inboxlist" id="textsList"></div></div>' : '');
-      if (texts) mountTexts();
+          '<div class="inboxlist" id="textsList"></div></div>';
+      mountTexts();
 
       document.getElementById('bellBtn').addEventListener('click', function (e) {
         e.stopPropagation();
@@ -474,21 +474,22 @@ window.Shell = (function () {
           '<div class="inboxdot"></div><div class="inboxbody">' +
           '<div class="inboxt">' + esc(t.name || phoneText(t.phone)) + (t.unread > 1 ? ' · ' + t.unread + ' new' : '') + '</div>' +
           '<div class="inboxb" style="overflow-wrap:anywhere">' + esc(t.body) + '</div>' +
-          '<div class="inboxm">' + esc(about) + ' · ' + when(t.at) + (t.answered ? '' : ' · Not answered') + '</div>' +
+          '<div class="inboxm">' + esc(about) + ' · ' + when(t.at) + (t.shopName ? ' · ' + esc(t.shopName) : '') + (t.answered ? '' : ' · Not answered') + '</div>' +
           (t.roId || t.leadId ? '' : '<div class="inboxm"><a href="tel:' + esc(t.phone) + '" style="color:var(--acc)">Call ' + esc(phoneText(t.phone)) + '</a></div>') +
           '</div><button class="flip">' + (t.unread ? 'Read' : 'Unread') + '</button></div>';
       }).join('');
       Array.prototype.forEach.call(list.children, function (row) {
-        var t = d.items[Number(row.dataset.i)];
+        var t = d.items[Number(row.dataset.i)], at = t.shopId ? '&shop=' + t.shopId : '';
         row.querySelector('.flip').addEventListener('click', function (e) {
           e.stopPropagation();
           api('/api/texts/' + t.id + '/read', { method: 'POST', body: JSON.stringify({ read: !!t.unread }) })
             .then(loadTexts).then(refreshCount);
         });
-        if (t.roId) row.addEventListener('click', function () { location.href = '/board.html?ro=' + t.roId + '&texts=1'; });
-        else if (t.leadId) row.addEventListener('click', function () {
+        /* On a file already, opening the drawer marks it read. */
+        if (t.roId && !t.loose) row.addEventListener('click', function () { location.href = '/board.html?ro=' + t.roId + '&texts=1' + at; });
+        else if (t.roId || t.leadId) row.addEventListener('click', function () {
           api('/api/texts/' + t.id + '/read', { method: 'POST', body: JSON.stringify({ read: true }) })
-            .then(function () { location.href = '/crm.html?lead=' + t.leadId; });
+            .then(function () { location.href = (t.roId ? '/board.html?ro=' + t.roId + '&texts=1' : '/crm.html?lead=' + t.leadId) + at; });
         });
       });
     }).catch(function (e) { list.innerHTML = '<div class="inboxempty">' + esc(e.message) + '</div>'; });
@@ -500,7 +501,8 @@ window.Shell = (function () {
       if (!b) return;
       b.textContent = d.unread;
       b.hidden = d.unread === 0;
-      var t = document.getElementById('textsBadge');
+      var t = document.getElementById('textsBadge'), tb = document.getElementById('textsBtn');
+      if (tb && d.texts !== null) { tb.hidden = false; tb.style.display = ''; }
       if (t) { t.textContent = d.texts || 0; t.hidden = !d.texts; }
     }).catch(function () {});
   }
@@ -532,7 +534,7 @@ window.Shell = (function () {
   /** Where a message opens, at the shop it came from. Empty when it is about no car or lead. */
   function linkTo(n) {
     var at = n.shop_id ? '&shop=' + n.shop_id : '';
-    return n.ro_id ? '/board.html?ro=' + n.ro_id + at : n.lead_id ? '/crm.html?lead=' + n.lead_id + at : '';
+    return n.ro_id ? '/board.html?ro=' + n.ro_id + (n.event_key === 'sms.reply' ? '&texts=1' : '') + at : n.lead_id ? '/crm.html?lead=' + n.lead_id + at : '';
   }
 
   function loadInbox() {

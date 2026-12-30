@@ -244,8 +244,14 @@ export async function signatureOk(companyId: number, url: string, params: Record
  * Opt-Out sends the carrier-required replies for STOP, START and HELP, so
  * nothing is answered from here.
  */
-export async function receiveSms(companyId: number, from: string, body: string, sid: string): Promise<void> {
+export async function receiveSms(at: number, from: string, body: string, sid: string): Promise<void> {
   const dest = normalise('sms', from);
+  const shops = await sharingNumber(at);
+  /* A retry must not land at a second location because one of them texted in between. */
+  if (sid && shops.length > 1) {
+    for (const s of shops) if (await tqOne<RowDataPacket>(s, 'SELECT id FROM sms_messages WHERE twilio_sid = ?', [sid]).catch(() => null)) return;
+  }
+  const companyId = await shopForReply(shops, dest);
   const word = body.trim().toLowerCase().replace(/[^a-z]/g, '');
   const roId = await fileForNumber(companyId, dest);
   const ins = await texec(companyId, `INSERT IGNORE INTO sms_messages (direction, ro_id, destination, body, purpose, state, twilio_sid)
@@ -254,30 +260,93 @@ export async function receiveSms(companyId: number, from: string, body: string, 
   if (!ins.affectedRows) return;
 
   if (STOP_WORDS.has(word)) {
-    await suppress(companyId, 'sms', dest, { reason: 'stop', source: 'reply' });
+    for (const s of shops) await suppress(s, 'sms', dest, { reason: 'stop', source: 'reply' });
   } else if (START_WORDS.has(word)) {
-    await release(companyId, 'sms', dest, null);
+    for (const s of shops) await release(s, 'sms', dest, null);
   }
   await notifyReply(companyId, roId, dest, body).catch(() => undefined);
 }
 
 /**
+ * Locations of one account can send from the same Twilio number, and Twilio hands every
+ * reply to that number to one of them. This shop first, then the others that send from
+ * it. STOP is said to the number, so it is obeyed at all of them.
+ */
+export async function sharingNumber(companyId: number): Promise<number[]> {
+  const rows = await mq<Array<RowDataPacket & { id: number }>>(`
+    SELECT c.id FROM company_sms me JOIN companies h ON h.id = me.company_id
+      JOIN companies c ON c.group_id = h.group_id AND c.id <> h.id AND c.status IN ('trial','active')
+      JOIN company_sms o ON o.company_id = c.id AND o.account_sid = me.account_sid AND o.sender = me.sender
+     WHERE me.company_id = ? AND me.sender IS NOT NULL ORDER BY c.id`, [companyId]);
+  return [companyId, ...rows.map(r => Number(r.id))];
+}
+
+/**
+ * Which of those locations a reply is for: the one that texted this customer last,
+ * failing that one with an open file for the number, failing that the one Twilio told.
+ */
+export async function shopForReply(shops: number[], dest: string, before: Date | null = null): Promise<number> {
+  if (shops.length < 2 || !dest) return shops[0];
+  let best: { shop: number; at: number } | null = null;
+  for (const shop of shops) {
+    const r = await tqOne<RowDataPacket & { at: Date | null }>(shop, `
+      SELECT MAX(created_at) AS at FROM sms_messages WHERE destination = ? AND direction = 'out'
+         AND state NOT IN ('refused','failed') AND purpose <> 'staff'${before ? ' AND created_at <= ?' : ''}`,
+      before ? [dest, before] : [dest]).catch(() => null);
+    const at = r?.at ? new Date(r.at).getTime() : 0;
+    if (at && (!best || at > best.at)) best = { shop, at };
+  }
+  if (best) return best.shop;
+  for (const shop of shops) if (await openFileFor(shop, dest)) return shop;
+  for (const shop of shops) if (await fileForNumber(shop, dest)) return shop;
+  return shops[0];
+}
+
+const TEN = (col: string) => `RIGHT(REGEXP_REPLACE(COALESCE(${col}, ''), '[^0-9]', ''), 10)`;
+
+async function customerFile(companyId: number, dest: string, open: boolean): Promise<number | null> {
+  const r = await tqOne<RowDataPacket & { id: number }>(companyId, `
+    SELECT r.id FROM repair_orders r JOIN clients c ON c.id = r.client_id
+     WHERE r.voided_at IS NULL ${open ? 'AND r.closed_at IS NULL' : ''}
+       AND (${TEN('c.phone')} = ? OR ${TEN('c.phone2')} = ?)
+     ORDER BY COALESCE(r.status_since, r.opened_at) DESC, r.id DESC LIMIT 1`, [dest, dest]).catch(() => null);
+  return r ? Number(r.id) : null;
+}
+
+export const openFileFor = (companyId: number, dest: string) => customerFile(companyId, dest, true);
+
+/** The lead for a number: one still being worked first, then the newest. */
+export async function leadForNumber(companyId: number, dest: string): Promise<{ id: number; number: string; name: string | null; roId: number | null; open: boolean } | null> {
+  if (!dest) return null;
+  const l = await tqOne<RowDataPacket>(companyId, `
+    SELECT l.id, l.lead_number, l.state, NULLIF(CONCAT_WS(' ', l.first_name, l.last_name), '') AS name,
+           IF(r.voided_at IS NULL, r.id, NULL) AS ro_id
+      FROM leads l LEFT JOIN repair_orders r ON r.id = l.ro_id
+     WHERE l.deleted_at IS NULL AND l.moved_to_company_id IS NULL AND ${TEN('l.phone')} = ?
+     ORDER BY l.state IN ('won','lost'), l.id DESC LIMIT 1`, [dest]).catch(() => null);
+  return l ? { id: Number(l.id), number: String(l.lead_number), name: l.name ?? null, roId: l.ro_id ? Number(l.ro_id) : null,
+    open: l.state !== 'won' && l.state !== 'lost' } : null;
+}
+
+/**
  * Which file a reply belongs to: the open file whose customer has this number,
  * most recently moved; failing that, the file our last text to this number was
- * about. Null when neither — the reply is still kept and Front office is told.
+ * about; failing that, the file its lead became, or the customer's last closed
+ * file. A lead still being worked comes before a closed file, and is not a file:
+ * null then, and null when nothing matches. The reply is kept either way.
  */
 export async function fileForNumber(companyId: number, dest: string): Promise<number | null> {
   if (!dest) return null;
-  const open = await tqOne<RowDataPacket & { id: number }>(companyId, `
-    SELECT r.id FROM repair_orders r JOIN clients c ON c.id = r.client_id
-     WHERE r.closed_at IS NULL AND r.voided_at IS NULL
-       AND RIGHT(REGEXP_REPLACE(COALESCE(c.phone, ''), '[^0-9]', ''), 10) = ?
-     ORDER BY r.status_since DESC LIMIT 1`, [dest]).catch(() => null);
-  if (open) return open.id;
+  const open = await openFileFor(companyId, dest);
+  if (open) return open;
   const last = await tqOne<RowDataPacket & { ro_id: number }>(companyId, `
-    SELECT ro_id FROM sms_messages WHERE destination = ? AND direction = 'out' AND ro_id IS NOT NULL
-     ORDER BY created_at DESC LIMIT 1`, [dest]).catch(() => null);
-  return last?.ro_id ?? null;
+    SELECT m.ro_id FROM sms_messages m JOIN repair_orders r ON r.id = m.ro_id AND r.voided_at IS NULL
+     WHERE m.destination = ? AND m.direction = 'out'
+     ORDER BY m.created_at DESC LIMIT 1`, [dest]).catch(() => null);
+  if (last) return Number(last.ro_id);
+  const lead = await leadForNumber(companyId, dest);
+  if (lead?.roId) return lead.roId;
+  return lead?.open ? null : customerFile(companyId, dest, false);
 }
 
 /** People holding any of these roles at this shop. */
@@ -314,7 +383,9 @@ async function notifyReply(companyId: number, roId: number | null, dest: string,
   const shown = dest.length === 10 ? `(${dest.slice(0, 3)}) ${dest.slice(3, 6)}-${dest.slice(6)}` : dest;
   if (!roId) {
     const ids = await holders(companyId, ['front_office']);
-    await notify({ companyId, event: 'sms.reply', title: `Text from ${shown} — no open file`,
+    const lead = await leadForNumber(companyId, dest);
+    await notify({ companyId, event: 'sms.reply', leadId: lead?.id ?? null,
+      title: lead ? `Text from ${lead.name || shown} — lead ${lead.number}` : `Text from ${shown} — no file`,
       body: body.slice(0, 280), directUserIds: ids, onlyDirect: true,
       dedupeKey: `sms:${dest}:${Date.now()}` });
     return;
