@@ -246,13 +246,15 @@ export async function signatureOk(companyId: number, url: string, params: Record
  */
 export async function receiveSms(at: number, from: string, body: string, sid: string): Promise<void> {
   const dest = normalise('sms', from);
+  const word = body.trim().toLowerCase().replace(/[^a-z]/g, '');
   const shops = await sharingNumber(at);
   /* A retry must not land at a second location because one of them texted in between. */
-  if (sid && shops.length > 1) {
-    for (const s of shops) if (await tqOne<RowDataPacket>(s, 'SELECT id FROM sms_messages WHERE twilio_sid = ?', [sid]).catch(() => null)) return;
+  const group = await groupShops(at);
+  if (sid && group.length > 1) {
+    for (const s of group) if (await tqOne<RowDataPacket>(s, 'SELECT id FROM sms_messages WHERE twilio_sid = ?', [sid]).catch(() => null)) return;
   }
-  const companyId = await shopForReply(shops, dest);
-  const word = body.trim().toLowerCase().replace(/[^a-z]/g, '');
+  /* STOP and START stay with the number they were said to. */
+  const companyId = STOP_WORDS.has(word) || START_WORDS.has(word) ? await shopForReply(shops, dest) : await homeForReply(shops, group, dest);
   const roId = await fileForNumber(companyId, dest);
   const ins = await texec(companyId, `INSERT IGNORE INTO sms_messages (direction, ro_id, destination, body, purpose, state, twilio_sid)
     VALUES ('in', ?, ?, ?, 'reply', 'received', ?)`, [roId, dest, body.slice(0, 1600), sid || null]);
@@ -313,6 +315,39 @@ async function customerFile(companyId: number, dest: string, open: boolean): Pro
   return r ? Number(r.id) : null;
 }
 
+/** This shop, then the other open locations of its account. */
+export async function groupShops(companyId: number): Promise<number[]> {
+  const rows = await mq<Array<RowDataPacket & { id: number }>>(`
+    SELECT c.id FROM companies h JOIN companies c ON c.group_id = h.group_id AND c.id <> h.id AND c.status IN ('trial','active')
+     WHERE h.id = ? ORDER BY c.id`, [companyId]);
+  return [companyId, ...rows.map(r => Number(r.id))];
+}
+
+/**
+ * A customer can text one location's number about a car that is at another. When the
+ * location they texted has no open file or lead for them and never texted them, the
+ * reply goes to the location that has their car, so it is in the car's conversation.
+ */
+export async function homeForReply(shops: number[], group: number[], dest: string, before: Date | null = null): Promise<number> {
+  const at = await shopForReply(shops, dest, before);
+  if (!dest || group.length === shops.length || await openFileFor(at, dest) || (await leadForNumber(at, dest))?.open
+    || await lastTextedFile(at, dest, before)) return at;
+  for (const shop of group) {
+    if (shops.includes(shop) || !(await companyFeatures(shop)).includes('sms')) continue;
+    if (await openFileFor(shop, dest)) return shop;
+  }
+  return at;
+}
+
+/** The file our last text to this number was about. */
+export async function lastTextedFile(companyId: number, dest: string, before: Date | null = null): Promise<number | null> {
+  const r = await tqOne<RowDataPacket & { ro_id: number }>(companyId, `
+    SELECT m.ro_id FROM sms_messages m JOIN repair_orders r ON r.id = m.ro_id AND r.voided_at IS NULL
+     WHERE m.destination = ? AND m.direction = 'out' AND m.state NOT IN ('refused','failed')${before ? ' AND m.created_at <= ?' : ''}
+     ORDER BY m.created_at DESC, m.id DESC LIMIT 1`, before ? [dest, before] : [dest]).catch(() => null);
+  return r ? Number(r.ro_id) : null;
+}
+
 export const openFileFor = (companyId: number, dest: string) => customerFile(companyId, dest, true);
 
 /** The lead for a number: one still being worked first, then the newest. */
@@ -329,21 +364,19 @@ export async function leadForNumber(companyId: number, dest: string): Promise<{ 
 }
 
 /**
- * Which file a reply belongs to: the open file whose customer has this number,
- * most recently moved; failing that, the file our last text to this number was
- * about; failing that, the file its lead became, or the customer's last closed
+ * Which file a reply belongs to: the file our last text to this number was about,
+ * so a reply is under the text it answers; failing that, or if that file is closed
+ * and there is an open one, the open file whose customer has this number; failing that, the file its lead became, or the customer's last closed
  * file. A lead still being worked comes before a closed file, and is not a file:
  * null then, and null when nothing matches. The reply is kept either way.
  */
-export async function fileForNumber(companyId: number, dest: string): Promise<number | null> {
+export async function fileForNumber(companyId: number, dest: string, before: Date | null = null): Promise<number | null> {
   if (!dest) return null;
+  const last = await lastTextedFile(companyId, dest, before);
+  if (last && await tqOne<RowDataPacket>(companyId, 'SELECT id FROM repair_orders WHERE id = ? AND closed_at IS NULL', [last])) return last;
   const open = await openFileFor(companyId, dest);
   if (open) return open;
-  const last = await tqOne<RowDataPacket & { ro_id: number }>(companyId, `
-    SELECT m.ro_id FROM sms_messages m JOIN repair_orders r ON r.id = m.ro_id AND r.voided_at IS NULL
-     WHERE m.destination = ? AND m.direction = 'out'
-     ORDER BY m.created_at DESC LIMIT 1`, [dest]).catch(() => null);
-  if (last) return Number(last.ro_id);
+  if (last) return last;
   const lead = await leadForNumber(companyId, dest);
   if (lead?.roId) return lead.roId;
   return lead?.open ? null : customerFile(companyId, dest, false);

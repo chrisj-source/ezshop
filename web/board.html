@@ -4549,6 +4549,23 @@
 
   var TO_TEXTS = new URLSearchParams(location.search).get('texts') === '1';
 
+  /* A reply that comes in while the file is open shows by itself. */
+  var SMS_SEEN = '';
+  function smsMark(d) { return JSON.stringify([d.on, d.allowed, d.stopped, (d.messages || []).map(function (m) { return [m.id, m.shop, m.state]; })]); }
+  setInterval(function () {
+    var id = OPEN;
+    if (!id || document.hidden || $('drawer').hidden || !$('smsSec') || !$('smsList') || $('smsSec').dataset.busy) return;
+    api('/api/ro/' + id + '/sms').then(function (d) {
+      if (OPEN !== id || !$('smsSec') || $('smsSec').dataset.busy || smsMark(d) === SMS_SEEN) return;
+      var box = $('smsBody'), typed = box ? box.value : '', on = box && document.activeElement === box, at = on ? box.selectionStart : 0;
+      renderSms(id, d);
+      box = $('smsBody');
+      if (box && typed) { box.value = typed; box.dispatchEvent(new Event('input')); }
+      if (box && on) { box.focus({ preventScroll: true }); box.setSelectionRange(at, at); }
+      if (d.unread) { Shell.announce('New text from the customer.'); Shell.refreshCount(); }
+    }).catch(function () {});
+  }, 15000);
+
   function loadSms(id) {
     api('/api/ro/' + id + '/sms').then(function (d) {
       if (OPEN !== id) return;
@@ -4574,6 +4591,8 @@
   function renderSms(id, d) {
     var el = $('smsSec');
     if (!el || !d.visible) { if (el) el.innerHTML = ''; return; }
+    SMS_SEEN = smsMark(d);
+    delete el.dataset.busy;
     var h = [];
     h.push('<div class="row" style="gap:8px;align-items:baseline;margin:0 0 10px">' +
       '<span class="sub" style="text-transform:none;letter-spacing:0">' + esc(d.phone || 'No phone number') + '</span>' +
@@ -4590,7 +4609,7 @@
       var who = inbound ? 'Customer'
         : m.trigger_key ? 'Automatic · ' + (SMS_KIND[m.trigger_key] || m.trigger_key)
         : m.purpose === 'test' ? 'Test' : (m.sent_by_name || 'Shop');
-      var state = inbound ? (m.read_at ? '' : ' · new')
+      var state = inbound ? (m.shop ? ' · texted ' + m.shop : '') + (m.read_at ? '' : ' · new')
         : bad ? ' · not sent: ' + (m.reason || m.state)
         : ' · ' + m.state;
       h.push('<div style="display:flex;flex-direction:column;align-items:' + (inbound ? 'flex-start' : 'flex-end') + '">' +
@@ -4643,6 +4662,7 @@
         var btn = this, text = box.value.trim();
         if (!text) return;
         btn.disabled = true;
+        el.dataset.busy = '1';
         api('/api/ro/' + id + '/sms', { method: 'POST', body: JSON.stringify({ body: text }) })
           .then(function () { loadSms(id); })
           .catch(function (e) {

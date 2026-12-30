@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.43**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.44**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -221,8 +221,11 @@ review link). Do not use it for anything the customer did not tap for.
   only them (`notify({ onlyDirect })`). File owner = the estimator on the file,
   else whoever opened it.
 - **Locations that send from one number share its replies** (`sharingNumber`, `shopForReply`). Twilio hands
-  them all to one location; the reply is filed at the one that texted that customer last. STOP and
-  START are kept at every location on that number, and only those.
+  them all to one location; the reply is filed at the one that texted that customer last.
+- **A reply is filed on the file our last text to that number was about** (`fileForNumber`), so it is under the
+  text it answers. If the location texted knows nothing of the customer, it goes to the location with their
+  open file (`homeForReply`).
+- STOP and START are kept at every location on that number, and only those.
 - **Phone numbers are ten digits** in `consents`, `suppressions` and
   `sms_messages`. Both `normalise()`s drop a leading 1.
 

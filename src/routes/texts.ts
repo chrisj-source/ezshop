@@ -22,7 +22,7 @@ const HERE = 'NOT EXISTS (SELECT 1 FROM repair_orders mv WHERE mv.id = sms_messa
 
 interface TextPlace extends Place { caps: Caps }
 
-async function textPlaces(ctx: Ctx): Promise<TextPlace[]> {
+export async function textPlaces(ctx: Ctx): Promise<TextPlace[]> {
   const all = await Promise.all((await placesFor(ctx)).map(async p => {
     const a = await accessAt(ctx, p).catch(() => null);
     return a && a.features.has('sms') && a.caps.viewCustomerContact ? { ...p, caps: a.caps } : null;

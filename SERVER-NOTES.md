@@ -1,3 +1,13 @@
+# a0.8.44 — replies in the car's conversation — 30 Dec 2026
+
+- A customer with two open cars had replies filed on the one whose status changed last. They now go on the car we last texted
+  about, and older ones show there too.
+- A customer who texts another location's number has the text filed on their open car. Ones already received
+  show in that car's conversation, naming the location they texted.
+- The conversation checks for new replies every 15 seconds while a file is open. What is being typed is kept.
+
+No migration.
+
 # a0.8.43 — texts and messages at every location, reopening — 30 Dec 2026
 
 - Reopening a voided file always failed with Internal Server Error: the void date was cleared before the days

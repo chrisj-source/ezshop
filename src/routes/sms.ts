@@ -5,7 +5,7 @@ import { RowDataPacket } from 'mysql2/promise';
 import { texec, tq } from '../db/tenant';
 import { invalidateFeatures, requireCompany, requirePlatformOwner } from '../middleware/context';
 import {
-  receiveSms, removeAccount, replyRouting, saveAccount, sendSms, signatureOk, smsReady, smsSummary,
+  fileForNumber, leadForNumber, openFileFor, receiveSms, removeAccount, replyRouting, saveAccount, sendSms, signatureOk, smsReady, smsSummary,
   statusCallback, verifyAccount
 } from '../lib/sms';
 import { checkInbound, missedReplies, setInbound } from '../lib/sms-check';
@@ -13,6 +13,7 @@ import { fileFacts, fill, sentLength, SAMPLE, shopFacts, TOKENS } from '../lib/s
 import { consentText, mayContact, normalise, recordConsent } from '../lib/consent';
 import { suppressionState } from '../lib/suppression';
 import { mayTouch } from './ro';
+import { textPlaces } from './texts';
 import { audit } from '../lib/audit';
 import { actorFrom } from './audit';
 import { approvalPeople, approvalSettings, fillStaff, STAFF_TOKENS } from '../lib/sms-staff';
@@ -139,12 +140,26 @@ export async function registerSms(app: FastifyInstance): Promise<void> {
     const f = await fileFacts(cid, id);
     const phone = f?.phone ?? null;
     const dest = phone ? normalise('sms', phone) : '';
-    const messages = await tq<RowDataPacket[]>(cid, `
-      SELECT id, direction, body, purpose, trigger_key, state, reason, sent_by_name, read_at, created_at
-        FROM sms_messages
-       WHERE ro_id = ? ${dest ? "OR (ro_id IS NULL AND destination = ?)" : ''}
-       ORDER BY created_at, id`, dest ? [id, dest] : [id]).catch(() => []);
-    await texec(cid, `UPDATE sms_messages SET read_at = NOW() WHERE ${dest ? '(ro_id = ? OR (ro_id IS NULL AND destination = ?))' : 'ro_id = ?'} AND direction = 'in' AND read_at IS NULL`, dest ? [id, dest] : [id])
+    /* Replies filed on the customer's other car before a0.8.44 belong under the text they
+       answered: the file our last text before them was about. */
+    const mine = dest ? `(ro_id = ? OR (ro_id IS NULL AND destination = ?) OR (direction = 'in' AND destination = ? AND ? = (
+        SELECT o.ro_id FROM sms_messages o WHERE o.destination = sms_messages.destination AND o.direction = 'out' AND o.ro_id IS NOT NULL
+           AND o.state NOT IN ('refused','failed') AND o.created_at <= sms_messages.created_at ORDER BY o.created_at DESC, o.id DESC LIMIT 1)))` : 'ro_id = ?';
+    const args = dest ? [id, dest, dest, id] : [id];
+    const COLS = 'id, direction, body, purpose, trigger_key, state, reason, sent_by_name, read_at, created_at';
+    const messages: RowDataPacket[] = await tq<RowDataPacket[]>(cid, `SELECT ${COLS} FROM sms_messages WHERE ${mine} ORDER BY created_at, id`, args).catch(() => []);
+    /* And ones this customer sent to another location's number, kept there with no file. */
+    const LOOSE = "direction = 'in' AND ro_id IS NULL AND destination = ?";
+    const away = dest && await openFileFor(cid, dest) ? (await textPlaces(ctx)).filter(p => p.name !== null && p.caps.seesAllRepairOrders) : [];
+    for (const p of away) {
+      if (await fileForNumber(p.cid, dest).catch(() => 1) || await leadForNumber(p.cid, dest).catch(() => 1)) continue;
+      const got = await tq<RowDataPacket[]>(p.cid, `SELECT ${COLS} FROM sms_messages WHERE ${LOOSE}`, [dest]).catch(() => []);
+      if (!got.length) continue;
+      messages.push(...got.map(m => ({ ...m, shop: p.name }) as RowDataPacket));
+      await texec(p.cid, `UPDATE sms_messages SET read_at = NOW() WHERE ${LOOSE} AND read_at IS NULL`, [dest]).catch(() => undefined);
+    }
+    messages.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+    await texec(cid, `UPDATE sms_messages SET read_at = NOW() WHERE ${mine} AND direction = 'in' AND read_at IS NULL`, args)
       .catch(() => undefined);
     /* And this person's own Inbox copy of the same reply. */
     await texec(cid, "UPDATE notifications SET read_at = NOW() WHERE user_id = ? AND ro_id = ? AND event_key = 'sms.reply' AND read_at IS NULL", [ctx.user.id, id])
