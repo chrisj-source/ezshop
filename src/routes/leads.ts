@@ -1,6 +1,6 @@
 import { openingSlot } from '../lib/coming';
 import { FastifyInstance } from 'fastify';
-import { SplitInput, splitColumns, splitError, warnNoPlan, salesFromLead } from '../lib/splits';
+import { SplitInput, splitColumns, splitError, warnNoPlan, salesFromLead, leadSales, onLead, salesToFile, tellAdded } from '../lib/splits';
 import { NewReferrer, referralFor, mayEditFee } from '../lib/referrals';
 import { LeadRef, leadIntake, touched } from '../lib/leadops';
 import { leadPhotosOffFile, leadPhotosToFile } from '../lib/leaddocs';
@@ -42,7 +42,7 @@ function applyShopClock(rows: Record<string, unknown>[], cal: Calendar): void {
 
 /**
  * Hide a lead's contact details from anyone without the capability — except
- * the person who created the lead, on their own lead.
+ * the lead's salespeople, on their own lead.
  *
  * That exception is deliberate and it is enforced here rather than in the
  * capability: they typed the address in at the counter, so a screen that took
@@ -53,9 +53,14 @@ function applyShopClock(rows: Record<string, unknown>[], cal: Calendar): void {
 function scrubLead<T extends Record<string, unknown>>(
   row: T, caps: Parameters<typeof scrubCustomer>[1], viewerId: number
 ): T {
-  if (Number(row.owner_user_id) === viewerId) return row;
+  if (onLead(row, viewerId)) return row;
   return scrubCustomer(row, caps);
 }
+
+const maySetFileSales = (c: { commissionMoney: boolean; editAssignments: boolean; editPayPlans: boolean }) =>
+  c.commissionMoney && (c.editAssignments || c.editPayPlans);
+const salesPaid = async (cid: number, roId: number) => !!(await tqOne<RowDataPacket>(cid,
+  "SELECT id FROM commission_lines WHERE ro_id = ? AND kind = 'commission' AND paid_at IS NOT NULL LIMIT 1", [roId]));
 
 const SOURCES = ['phone', 'walk-in', 'website', 'referral', 'google', 'scheduler', 'sales app', 'other'];
 const STATES = ['new', 'contacted', 'estimate_written', 'estimate_sent', 'appraisal_booked', 'won', 'lost'];
@@ -213,7 +218,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
        record stays. deleted=1 shows them so one can be restored. */
     where.push(q.deleted === '1' ? 'l.deleted_at IS NOT NULL' : 'l.deleted_at IS NULL');
 
-    if (q.mine === '1') { where.push('l.owner_user_id = ?'); params.push(ctx.user.id); }
+    if (q.mine === '1') { where.push('? IN (l.owner_user_id, l.sales2_user_id, l.sales3_user_id)'); params.push(ctx.user.id); }
 
     const cfg = await leadFollowupCfg(ctx.company!.id);
     /* The shop's day, not the server's. See lib/shoptime. */
@@ -283,12 +288,15 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       `SELECT u.id, u.name FROM memberships m JOIN users u ON u.id = m.user_id
        WHERE m.company_id = ? AND m.status = 'active' ORDER BY u.name`, [ctx.company!.id]);
 
+    const shown = rows.map(l => scrubLead({ ...l } as Record<string, unknown>, ctx.caps, ctx.user.id));
+    await leadSales(ctx.company!.id, shown, ctx.caps.commissionMoney);
+
     const won = Number(sum.won ?? 0), lost = Number(sum.lost ?? 0);
     const quotedCents = Number(sum.quoted_cents ?? 0);
     const wonCents = Number(sum.won_cents ?? 0);
     const quoted = Number(sum.quoted ?? 0);
     return {
-      leads: rows.map(l => scrubLead(l as Record<string, unknown>, ctx.caps, ctx.user.id)),
+      leads: shown,
       staff,
       followup: cfg,
       summary: {
@@ -362,15 +370,21 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     const events = await tq<RowDataPacket[]>(cid,
       'SELECT * FROM lead_events WHERE lead_id = ? ORDER BY created_at DESC, id DESC', [id]);
 
+    /* Hidden or shown by who is on the lead itself, then the file's salespeople go on. */
+    const shown = scrubLead({ ...lead } as Record<string, unknown>, ctx.caps, ctx.user.id);
+    await leadSales(cid, [shown], ctx.caps.commissionMoney);
+
     return {
-      lead: scrubLead(lead as Record<string, unknown>, ctx.caps, ctx.user.id),
+      lead: shown,
+      /* With a file, this changes who is paid, so it is held to what the board asks. */
+      salesCanEdit: ctx.caps.manageLeads && (!lead.ro_id || (maySetFileSales(ctx.caps) && !await salesPaid(cid, Number(lead.ro_id)))),
       events, appointments, followup: cfg, taggable: await taggablePeople(cid),
       referral: await referralFor(cid, 'lead', id, ctx.caps).catch(() => null),
       mayEditFee: mayEditFee(ctx.caps),
       /* The VIN the customer signed for, so opening the RO does not ask for it again. */
       signedVin: (await tqOne<RowDataPacket>(cid, "SELECT JSON_UNQUOTE(JSON_EXTRACT(data, '$.vin')) AS vin FROM work_orders WHERE lead_id = ? ORDER BY id DESC LIMIT 1", [id]).catch(() => null))?.vin ?? null,
       callbacks: await tq<RowDataPacket[]>(cid, 'SELECT id, due_at, note FROM lead_callbacks WHERE lead_id = ? AND done_at IS NULL ORDER BY due_at', [id]).catch(() => []),
-      ownerName: lead.owner_user_id ? (await tqOne<RowDataPacket>(cid, 'SELECT display_name FROM staff WHERE user_id = ?', [lead.owner_user_id]))?.display_name ?? null : null
+      ownerName: shown.owner_name ?? null
     };
   });
 
@@ -661,6 +675,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     if (b.split && (b.split.sales2UserId || b.split.sales3UserId)) {
       await warnNoPlan(cid, [owner1, b.split.sales2UserId, b.split.sales3UserId].filter(Boolean).map(Number),
         { leadId: id, label: 'a new lead' }, ctx.user.id);
+      await tellAdded(cid, [b.split.sales2UserId, b.split.sales3UserId].filter(Boolean).map(Number), { leadId: id, label: 'a new lead' }, ctx.user);
     }
     return { ok: true, id };
   });
@@ -771,11 +786,20 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     /* The split, and who is salesperson 1. Locked once the file this lead
        became has paid a commission — after that it is changed on the file, by
        owner and accounting. */
-    let splitWarn: number[] = [];
+    let splitWarn: number[] = [], added: number[] = [];
+    let toFile: { roId: number; owner: number | null; split: SplitInput } | null = null;
     if (b.split !== undefined || b.ownerUserId !== undefined) {
       const cur = await tqOne<RowDataPacket>(cid, `SELECT owner_user_id, owner_pct, sales2_user_id, sales2_pct, sales3_user_id, sales3_pct, ro_id FROM leads WHERE id = ?`, [id]);
-      if (cur?.ro_id && await tqOne<RowDataPacket>(cid, "SELECT id FROM commission_lines WHERE ro_id = ? AND kind = 'commission' AND paid_at IS NOT NULL LIMIT 1", [cur.ro_id])) {
+      const onRow = cur?.owner_user_id ? Number(cur.owner_user_id) : null;
+      if (cur?.ro_id) await leadSales(cid, [cur]);
+      if (cur?.ro_id && await salesPaid(cid, Number(cur.ro_id))) {
         return reply.code(403).send({ error: 'The commission on this lead\'s file has been paid. Change the salesperson or split on the file — owner and accounting only.' });
+      }
+      if (cur?.ro_id && !maySetFileSales(ctx.caps)) {
+        return reply.code(403).send({ error: 'This lead has a file, so its salespeople are changed by somebody who can assign people and see commission.' });
+      }
+      if (cur?.ro_id && await tqOne<RowDataPacket>(cid, 'SELECT id FROM repair_orders WHERE id = ? AND moved_to_company_id IS NOT NULL', [cur.ro_id])) {
+        return reply.code(409).send({ error: 'The file was moved to another location. Change its salespeople there.' });
       }
       const owner = b.ownerUserId !== undefined ? (b.ownerUserId ? Number(b.ownerUserId) : null) : (cur?.owner_user_id ? Number(cur.owner_user_id) : null);
       const sp = (b.split ?? { ownerPct: cur?.owner_pct, sales2UserId: cur?.sales2_user_id, sales2Pct: cur?.sales2_pct, sales3UserId: cur?.sales3_user_id, sales3Pct: cur?.sales3_pct }) as SplitInput;
@@ -785,6 +809,13 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
         for (const [k, v] of splitColumns('owner_pct', sp)) { sets.push(`${k} = ?`); vals.push(v); }
         notes.push(sp.sales2UserId || sp.sales3UserId ? 'Sales split changed' : 'Sales split removed');
         splitWarn = [owner, sp.sales2UserId, sp.sales3UserId].filter(Boolean).map(Number);
+        added = [sp.sales2UserId, sp.sales3UserId].filter(Boolean).map(Number).filter(u => !cur || !onLead(cur, u));
+      }
+      if (cur?.ro_id) {
+        toFile = { roId: Number(cur.ro_id), owner, split: sp };
+        /* The lead is written to match, whichever part of it was changed. */
+        if (b.ownerUserId === undefined && owner !== onRow) { sets.push('owner_user_id = ?'); vals.push(owner); }
+        if (b.split === undefined) for (const [k, v] of splitColumns('owner_pct', sp)) { sets.push(`${k} = ?`); vals.push(v); }
       }
     }
 
@@ -842,6 +873,10 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
 
     vals.push(id);
     await texec(cid, `UPDATE leads SET ${sets.join(', ')} WHERE id = ?`, vals);
+    if (toFile) {
+      await salesToFile(cid, toFile.roId, toFile.owner, toFile.split, ctx.user);
+      await reconcile(cid, toFile.roId, `sales changed on the lead by ${ctx.user.name}`).catch(e => req.log.error(e));
+    }
 
     if (notes.length) {
       await texec(cid,
@@ -849,6 +884,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
         [id, notes.join('. ') + '.', ctx.user.id, ctx.user.name]);
     }
     if (splitWarn.length) await warnNoPlan(cid, splitWarn, { leadId: id, label: 'a lead' }, ctx.user.id);
+    await tellAdded(cid, added, { leadId: id, label: 'a lead' }, ctx.user);
 
     /* Every field that moved, named. A lead edited quietly — a promise date
        pushed, an owner swapped — is exactly what nobody writes a note about. */

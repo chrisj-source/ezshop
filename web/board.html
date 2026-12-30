@@ -994,6 +994,26 @@
     }
   }
 
+  /** Salespeople in the same list: everybody set up for sales, and anybody who is
+      salesperson 1, 2 or 3 on a file here. Drawn again when the files load. */
+  function fillSalesFilter() {
+    var s = $('fTech'), was = s.value, seen = {}, list = [], old = s.querySelector('optgroup[label="Sales"]');
+    var add = function (id, name) { if (id && name && !seen[id]) { seen[id] = 1; list.push({ id: id, name: name }); } };
+    STAFF.forEach(function (st) { if (tradesOf(st).indexOf('sales') >= 0) add(st.user_id, st.display_name); });
+    FILES.forEach(function (f) {
+      ['sales', 'sales2', 'sales3'].forEach(function (k) { add((f.assignedIds || {})[k], (f.assigned || {})[k]); });
+    });
+    var pick = /^u(\d+):sales$/.exec(was), kept = pick && old && old.querySelector('option[value="' + was + '"]');
+    if (kept) add(Number(pick[1]), kept.textContent);
+    if (old) old.remove();
+    if (!list.length) return;
+    list.sort(function (a, b) { return a.name.localeCompare(b.name); });
+    s.insertAdjacentHTML('beforeend', '<optgroup label="Sales">' + list.map(function (x) {
+      return '<option value="u' + x.id + ':sales">' + esc(x.name) + '</option>';
+    }).join('') + '</optgroup>');
+    s.value = was;
+  }
+
   /** The picked technician, as { userId, position, lanes } — or null. */
   /**
    * Sublets needed — every live sublet line in the shop, under the lanes. The
@@ -1082,7 +1102,9 @@
     var v = $('fTech').value;
     if (!v || v === 'none') return null;
     var bits = v.slice(1).split(':');
-    return { userId: Number(bits[0]), position: bits[1], lanes: POSITION_LANES[bits[1]] || [] };
+    /* A salesperson has no lane of their own, so no lane is out of place. */
+    var lanes = bits[1] === 'sales' ? LANES.map(function (l) { return l.lane_key; }) : POSITION_LANES[bits[1]] || [];
+    return { userId: Number(bits[0]), position: bits[1], lanes: lanes };
   }
 
   /** Statuses at Vehicle Ready or past it.
@@ -1192,6 +1214,7 @@
       api('/api/board/coming').catch(function () { return { items: [] }; })])
       .then(function (r) {
         FILES = r[0].files;
+        fillSalesFilter();
         COMING = r[2].items;
         /* The count sits on the checkbox so the backlog is visible without ticking it. */
         var goneNow = goneSlots();
@@ -1288,7 +1311,7 @@
     /* A tech's printed list is a work list: a car at Vehicle Ready or gone is
        nothing for them to do, so it stays off the sheet. On screen it is still
        there — this only applies while printing. */
-    var drop = (PRINTING && tech && !$('fDone').checked) ? completeSlots() : null;
+    var drop = (PRINTING && tech && tech.position !== 'sales' && !$('fDone').checked) ? completeSlots() : null;
 
     /* The close is off the board unless the Closed checkbox asks for it, or the
        status filter names one of those statuses outright. Vehicle Ready and the
@@ -1342,7 +1365,7 @@
       if (tech) {
         var ids = f.assignedIds || {};
         var mine = Object.keys(ids).some(function (k) {
-          return String(ids[k]) === String(tech.userId);
+          return (tech.position !== 'sales' || /^sales/.test(k)) && String(ids[k]) === String(tech.userId);
         });
         if (!mine) return false;
       }
@@ -1772,9 +1795,11 @@
 
       case 'desk': {
         var who = (f.assigned && (f.assigned.sales || f.assigned.est)) || f.statusBy;
-        return '<div><span style="display:grid;place-items:center;width:24px;height:20px;border-radius:4px;' +
-          'background:var(--chip);font:500 9.5px var(--font);color:var(--muted)">' +
-          esc(initials(who) || '—') + '</span></div>';
+        var two = [who].concat(f.assigned && f.assigned.sales ? [f.assigned.sales2, f.assigned.sales3] : []).filter(function (n, i) { return !i || n; });
+        return '<div style="display:flex;flex-wrap:wrap;gap:2px" title="' + esc(two.filter(Boolean).join(', ')) + '">' + two.map(function (n) {
+          return '<span style="display:grid;place-items:center;width:24px;height:20px;border-radius:4px;' +
+            'background:var(--chip);font:500 9.5px var(--font);color:var(--muted)">' + esc(initials(n) || '—') + '</span>';
+        }).join('') + '</div>';
       }
 
       case 'assigned': {

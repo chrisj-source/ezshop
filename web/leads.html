@@ -478,7 +478,7 @@
         '<div class="lsub">' + esc(l.damage_note || l.lead_number) + '</div></div>' +
         '<div class="lcell">' + esc(l.vehicle_text || '—') + '</div>' +
         '<div class="lcell hide-sm">' + esc(l.source) + '</div>' +
-        '<div class="lcell hide-sm">' + esc(l.owner_name || '—') + '</div>' +
+        '<div class="lcell hide-sm">' + esc(salesNames(l) || '—') + '</div>' +
         '<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">' +
         '<div class="lstate" style="color:' + tone + ';border:1px solid ' + tone + '">' +
         esc(label(l.state)) + '</div>' + followTag(l) + '</div>' +
@@ -705,12 +705,12 @@
     var base = PIPE.leads.filter(function (l) { return PPARK ? l.parked : (!l.parked && (PCLOSED || !l.closed)); });
     var cnt = {
       all: base.length,
-      mine: base.filter(function (l) { return Number(l.owner_user_id) === PIPE.me; }).length,
+      mine: base.filter(function (l) { return onLead(l, PIPE.me); }).length,
       un: base.filter(function (l) { return !l.owner_user_id; }).length,
       esc: base.filter(function (l) { return l.step >= 2; }).length
     };
     var rows = base.filter(function (l) {
-      if (PSCOPE === 'mine' && Number(l.owner_user_id) !== PIPE.me) return false;
+      if (PSCOPE === 'mine' && !onLead(l, PIPE.me)) return false;
       if (PSCOPE === 'un' && l.owner_user_id) return false;
       if (PSCOPE === 'esc' && l.step < 2) return false;
       if (q && [l.lead_number, l.name, l.phone, l.vehicle_text, l.ro_number].join(' ').toLowerCase().indexOf(q) < 0) return false;
@@ -754,7 +754,7 @@
               '<span style="grid-row:span 2;align-self:start;margin-top:2px;font:600 10px var(--font);letter-spacing:.04em;color:' + s.tone + ';border:1px solid ' + s.tone + ';border-radius:3px;padding:2px 6px;min-width:44px;text-align:center">' + esc(s.code) + '</span>' +
               '<span style="font:500 13.5px var(--font);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(l.name || l.lead_number) + '</span>' +
               '<span></span>' +
-              '<span style="font:400 12px var(--font);color:' + (l.owner_user_id ? 'var(--muted)' : 'var(--acc)') + ';overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(l.owner_name || 'Unassigned') + '</span>' +
+              '<span style="font:400 12px var(--font);color:' + (l.owner_user_id ? 'var(--muted)' : 'var(--acc)') + ';overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(salesNames(l) || 'Unassigned') + '</span>' +
               '<span style="font:500 12px var(--font);color:' + fc + ';white-space:nowrap;text-align:right">' + esc(flag) + '</span></div>';
           }).join('') : '<div style="font:400 11.5px var(--font);color:var(--dim);padding:14px 12px">Nothing here.</div>') + '</div></div>';
       }).join('') + '</div>';
@@ -980,6 +980,8 @@
   /* Split sales. Salesperson 1 is the dropdown above; ticking 2 or 3 brings up
      their dropdown and a share. The three come to 100%, checked again on save.
      Each person is paid on their own plan, on their share. */
+  function salesNames(l) { return [l.owner_name, l.sales2_name, l.sales3_name].filter(Boolean).join(' + '); }
+  function onLead(l, me) { return [l.owner_user_id, l.sales2_user_id, l.sales3_user_id].some(function (u) { return Number(u) === me; }); }
   function splitEditor(p, l) {
     l = l || {};
     var opts = function (sel) {
@@ -1262,14 +1264,15 @@
             (noWin ? ' — convert it, or ask an owner' : '') +
             '</option>';
         }).join('') + '</select></div>');
-      h.push('<div><div class="detlbl">Salesperson</div><select class="detsel" id="dOwner">' +
+      h.push('<div><div class="detlbl">Salesperson</div><select class="detsel" id="dOwner"' + (d.salesCanEdit ? '' : ' disabled') + '>' +
         '<option value="">Unassigned</option>' +
         STAFF.map(function (s) {
           return '<option value="' + s.id + '"' +
             (String(lead.owner_user_id) === String(s.id) ? ' selected' : '') + '>' +
             esc(s.name) + '</option>';
         }).join('') + '</select>' +
-        (lead.owner_user_id ? splitEditor('d', lead) +
+        (!d.salesCanEdit ? (lead.sales2_name || lead.sales3_name ? '<div style="font:400 11px var(--font);color:var(--muted);margin-top:6px">With ' + esc([lead.sales2_name, lead.sales3_name].filter(Boolean).join(' and ')) + '</div>' : '') :
+          lead.owner_user_id ? splitEditor('d', lead) +
           '<button class="btn btn-ghost" id="dSplitSave" style="margin-top:6px">Save split</button>' : '') +
         '</div>');
       h.push(refDetail());

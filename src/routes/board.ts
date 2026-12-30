@@ -111,7 +111,7 @@ export async function registerBoard(app: FastifyInstance): Promise<void> {
       SELECT
         r.id, r.ro_number, r.status_slot, r.status_since, r.on_hold, r.hold_reason, r.hold_owner,
         r.claim_number, r.repair_path, r.ro_type, r.opened_at, r.promised_at, r.target_days,
-        r.amount_cents, r.labor_hours,
+        r.amount_cents, r.labor_hours, r.sales2_user_id, r.sales3_user_id,
         c.name AS customer_name, c.phone AS customer_phone, c.kind AS client_kind,
         /* Contact details. Selected for everyone and then stripped by
            scrubCustomer for anyone without the capability — one query, one
@@ -162,6 +162,18 @@ export async function registerBoard(app: FastifyInstance): Promise<void> {
       const ids = idsByRo.get(a.ro_id) ?? {};
       ids[a.position_key] = a.user_id;
       idsByRo.set(a.ro_id, ids);
+    }
+
+    /* The second and third salesperson are columns on the file, not assignments. */
+    if (rows.some(r => r.sales2_user_id || r.sales3_user_id)) {
+      const staff = new Map((await tq<RowDataPacket[]>(ctx.company!.id, 'SELECT user_id, display_name FROM staff'))
+        .map(s => [Number(s.user_id), String(s.display_name ?? '')]));
+      for (const r of rows) for (const k of ['sales2', 'sales3'] as const) {
+        const u = Number(r[k + '_user_id']);
+        if (!u) continue;
+        byRo.set(r.id, { ...byRo.get(r.id), [k]: staff.get(u) || null });
+        idsByRo.set(r.id, { ...idsByRo.get(r.id), [k]: u });
+      }
     }
 
     /* Who is still waiting on an answer, per file. One query for the page

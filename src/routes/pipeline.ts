@@ -3,6 +3,7 @@ import { RowDataPacket } from 'mysql2/promise';
 import { tq, tqOne, texec } from '../db/tenant';
 import { requireCompany } from '../middleware/context';
 import { LANES, PARKED, CLOSED, STATUS, laneOf, laneStatuses, meta, syncPipe } from '../lib/pipeline';
+import { leadSales, onLead } from '../lib/splits';
 import { routeUnowned, laneCfgs } from '../lib/leadops';
 
 export async function registerPipeline(app: FastifyInstance): Promise<void> {
@@ -27,20 +28,22 @@ export async function registerPipeline(app: FastifyInstance): Promise<void> {
     const staffN = await tq<RowDataPacket[]>(cid, 'SELECT user_id, display_name FROM staff').catch(() => []);
     const rows = await tq<RowDataPacket[]>(cid, `
       SELECT l.id, l.lead_number, TRIM(CONCAT_WS(' ', l.first_name, l.last_name)) AS name, l.phone, l.vehicle_text,
-             l.source, l.campaign, l.state, l.pipe_status, l.owner_user_id, s.display_name AS owner_name,
+             l.source, l.campaign, l.state, l.pipe_status, l.owner_user_id, l.sales2_user_id, l.sales3_user_id,
              l.received_at, r.ro_number, l.ro_id, l.estimate_written_at, l.esc_step,
              TIMESTAMPDIFF(MINUTE, l.received_at, NOW()) AS age_min,
              TIMESTAMPDIFF(MINUTE, GREATEST(l.received_at, COALESCE(l.last_followup_at, l.received_at)), NOW()) AS quiet_min,
              (SELECT MIN(a.starts_at) FROM appointments a WHERE a.lead_id = l.id AND a.cancelled_at IS NULL AND a.starts_at >= NOW()) AS next_appt
       FROM leads l
-      LEFT JOIN staff s ON s.user_id = l.owner_user_id
       LEFT JOIN repair_orders r ON r.id = l.ro_id
       WHERE l.deleted_at IS NULL
         AND (l.state NOT IN ('won','lost') OR COALESCE(l.settled_at, l.received_at) >= DATE_SUB(NOW(), INTERVAL 30 DAY))
       ORDER BY l.received_at ASC
       LIMIT 2000`);
     const own = !ctx.caps.salesManager && !ctx.caps.admin && ctx.caps.ownWorkOnly;
-    const out = rows.filter(r => !own || Number(r.owner_user_id) === ctx.user.id).map(r => {
+    /* On the lead or on its file: either one makes it theirs. */
+    const mine = new Set(rows.filter(r => onLead(r, ctx.user.id)).map(r => r.id));
+    await leadSales(cid, rows, false);
+    const out = rows.filter(r => !own || mine.has(r.id) || onLead(r, ctx.user.id)).map(r => {
       const lane = laneOf(r.source), c = cfgs[lane.key];
       let st = r.pipe_status && STATUS[String(r.pipe_status)] ? String(r.pipe_status) : '';
       if (!st) st = r.ro_id ? 'in_shop' : r.state === 'lost' ? 'not_repairing'

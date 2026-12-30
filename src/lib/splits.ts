@@ -103,9 +103,66 @@ export async function warnNoPlan(
   }).catch(() => undefined);
 }
 
+type Row = Record<string, unknown>;
+
+/**
+ * Put the salespeople on lead rows. Once a lead has a file, the file's are the
+ * ones shown: they can be changed on the board and that is what gets paid. A
+ * file with no salesperson yet shows the lead's. The file's percentages are
+ * commission, so they go only to people who can see it.
+ */
+export async function leadSales(companyId: number, rows: Row[], showPct = true): Promise<void> {
+  const ros = [...new Set(rows.map(r => Number(r.ro_id)).filter(Boolean))];
+  const files = ros.length ? await tq<RowDataPacket[]>(companyId, `
+    SELECT r.id, a.user_id AS s1, r.sales_pct, r.sales2_user_id, r.sales2_pct, r.sales3_user_id, r.sales3_pct
+    FROM repair_orders r JOIN ro_assignments a ON a.ro_id = r.id AND a.position_key = 'sales' AND a.user_id IS NOT NULL
+    WHERE r.id IN (?)`, [ros]) : [];
+  const names = new Map((await tq<RowDataPacket[]>(companyId, 'SELECT user_id, display_name FROM staff')).map(s => [Number(s.user_id), s.display_name]));
+  const by = new Map(files.map(x => [Number(x.id), x]));
+  for (const l of rows) {
+    const x = by.get(Number(l.ro_id));
+    if (x) {
+      l.owner_user_id = x.s1; l.owner_pct = showPct ? x.sales_pct : null;
+      l.sales2_user_id = x.sales2_user_id; l.sales2_pct = showPct ? x.sales2_pct : null;
+      l.sales3_user_id = x.sales3_user_id; l.sales3_pct = showPct ? x.sales3_pct : null;
+    }
+    for (const [k, id] of [['owner_name', l.owner_user_id], ['sales2_name', l.sales2_user_id], ['sales3_name', l.sales3_user_id]] as const) {
+      l[k] = id ? names.get(Number(id)) ?? null : null;
+    }
+  }
+}
+
+/** Is this person one of the lead's salespeople? */
+export const onLead = (l: Row, userId: number): boolean =>
+  [l.owner_user_id, l.sales2_user_id, l.sales3_user_id].some(u => Number(u) === userId);
+
+/** Salespeople changed on a lead that already has a file: the file gets the same ones. The caller re-settles pay. */
+export async function salesToFile(companyId: number, roId: number, ownerId: number | null, s: SplitInput, actor: { id: number; name: string }): Promise<void> {
+  const ids = [ownerId, s.sales2UserId, s.sales3UserId].filter(Boolean).map(Number);
+  const staff = ids.length ? await tq<RowDataPacket[]>(companyId, 'SELECT user_id, display_name FROM staff WHERE user_id IN (?)', [ids]) : [];
+  const name = (id: number) => staff.find(x => Number(x.user_id) === id)?.display_name ?? null;
+  await texec(companyId, `
+    INSERT INTO ro_assignments (ro_id, position_key, user_id, display_name, assigned_by) VALUES (?, 'sales', ?, ?, ?)
+    ON DUPLICATE KEY UPDATE user_id = VALUES(user_id), display_name = VALUES(display_name), assigned_by = VALUES(assigned_by), assigned_at = NOW()`,
+    [roId, ownerId, ownerId ? name(ownerId) : null, actor.id]);
+  const cols = splitColumns('sales_pct', s);
+  await texec(companyId, `UPDATE repair_orders SET ${cols.map(([c]) => c + ' = ?').join(', ')} WHERE id = ?`, [...cols.map(([, v]) => v), roId]);
+  await texec(companyId, `INSERT INTO ro_notes (ro_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
+    [roId, ids.length ? `Sales changed on the lead: ${ids.map(i => name(i) ?? 'somebody').join(', ')}.` : 'Salesperson removed on the lead.', actor.id, actor.name]);
+}
+
+/** Tell somebody they were put on a lead or a file as a second or third salesperson. */
+export async function tellAdded(companyId: number, ids: number[], where: { roId?: number; leadId?: number; label: string }, actor: { id: number; name: string }): Promise<void> {
+  if (!ids.length) return;
+  await notify({ companyId, event: where.roId ? 'assign.file' : 'lead.chase', roId: where.roId, leadId: where.leadId,
+    title: `You are a salesperson on ${where.label}`, body: `${actor.name} added you.`,
+    actorUserId: actor.id, directUserIds: ids, onlyDirect: true, appOnly: true,
+    dedupeKey: `sales2:${where.roId ?? 'l' + where.leadId}:${ids.join(',')}:${Date.now()}` }).catch(() => undefined);
+}
+
 /**
  * A lead's owner becomes the file's salesperson when the file has none and
- * the owner is set up for sales pay — the field rep who wrote it, the car drops,
+ * the owner is set up for sales pay, or somebody put a second salesperson on the lead — the field rep who wrote it, the car drops,
  * they are the sales rep. The split comes across with them.
  */
 export async function salesFromLead(companyId: number, leadId: number, roId: number, actor: { id: number; name: string }): Promise<boolean> {
@@ -114,10 +171,15 @@ export async function salesFromLead(companyId: number, leadId: number, roId: num
            s.display_name, p.active
     FROM leads l LEFT JOIN staff s ON s.user_id = l.owner_user_id
     LEFT JOIN pay_plans p ON p.user_id = l.owner_user_id WHERE l.id = ?`, [leadId]).catch(() => null);
-  if (!lead?.owner_user_id || !Number(lead.active)) return false;
+  if (!lead?.owner_user_id) return false;
+  const others = [lead.sales2_user_id, lead.sales3_user_id].filter(Boolean).map(Number);
+  if (!Number(lead.active) && !others.length) return false;
   const has = await tqOne<RowDataPacket>(companyId,
-    "SELECT user_id FROM ro_assignments WHERE ro_id = ? AND position_key = 'sales' AND user_id IS NOT NULL", [roId]);
-  if (has) return false;
+    `SELECT a.user_id, r.sales2_user_id, r.sales3_user_id FROM ro_assignments a JOIN repair_orders r ON r.id = a.ro_id
+     WHERE a.ro_id = ? AND a.position_key = 'sales' AND a.user_id IS NOT NULL`, [roId]);
+  /* The same salesperson already on the file, with no split there: the lead's split still comes across. */
+  if (has && !(others.length && Number(has.user_id) === Number(lead.owner_user_id) && !has.sales2_user_id && !has.sales3_user_id)) return false;
+  if (has && await tqOne<RowDataPacket>(companyId, "SELECT id FROM commission_lines WHERE ro_id = ? AND kind = 'commission' AND paid_at IS NOT NULL LIMIT 1", [roId])) return false;
   await texec(companyId, `
     INSERT INTO ro_assignments (ro_id, position_key, user_id, display_name, assigned_by) VALUES (?, 'sales', ?, ?, ?)
     ON DUPLICATE KEY UPDATE user_id = VALUES(user_id), display_name = VALUES(display_name), assigned_by = VALUES(assigned_by), assigned_at = NOW()`,
@@ -128,8 +190,7 @@ export async function salesFromLead(companyId: number, leadId: number, roId: num
   await texec(companyId,
     `INSERT INTO ro_notes (ro_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
     [roId, `Salesperson set to ${lead.display_name ?? 'the lead owner'} from lead ${lead.lead_number}` +
-      (lead.sales2_user_id ? ', with the lead\u2019s split.' : '.'), actor.id, actor.name]);
-  const others = [lead.sales2_user_id, lead.sales3_user_id].filter(Boolean).map(Number);
-  await warnNoPlan(companyId, others, { roId, label: `lead ${lead.lead_number}` }, actor.id);
+      (others.length ? ', with the lead\u2019s split.' : '.'), actor.id, actor.name]);
+  await warnNoPlan(companyId, Number(lead.active) ? others : [Number(lead.owner_user_id), ...others], { roId, label: `lead ${lead.lead_number}` }, actor.id);
   return true;
 }

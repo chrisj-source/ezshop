@@ -23,6 +23,21 @@
   function shell(inner) {
     return '<div style="position:absolute;top:0;right:0;bottom:0;width:' + (L.full ? '100%' : '500px') + ';max-width:100%;background:var(--surf);border-left:1px solid var(--line);box-shadow:-10px 0 24px rgba(0,0,0,.35);display:flex;flex-direction:column;z-index:20">' + inner + '</div>';
   }
+  /* Salesperson 2 and their share. Picking somebody starts at half each; a third
+     person, added in List, keeps theirs. */
+  var SEL = 'background:var(--bg);border:1px solid var(--line);border-radius:4px;color:var(--text);font:400 12px var(--font);padding:5px 8px';
+  function people(list, sel, none) {
+    return '<option value="">' + none + '</option>' + list.map(function (s) { return '<option value="' + s.userId + '"' + (Number(sel) === s.userId ? ' selected' : '') + '>' + C.esc(s.name) + '</option>'; }).join('');
+  }
+  function firstShare(two, three) { return Math.max(0, Math.round((100 - Number(two || 0) - Number(three || 0)) * 100) / 100); }
+  function secondRow(l, can) {
+    var out = '<label for="lOwner2" style="color:var(--dim)">Salesperson 2</label><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0">' +
+      '<select id="lOwner2"' + (can && l.owner_user_id ? '' : ' disabled') + ' style="' + SEL + ';max-width:200px">' + people(C.staff || [], l.sales2_user_id, 'None') + '</select>' +
+      (l.sales2_user_id && l.sales2_pct != null ? '<input id="lPct2" type="number" min="1" max="99" step="0.01" aria-label="Salesperson 2 share, percent"' + (can ? '' : ' disabled') + ' value="' + Number(l.sales2_pct) + '" style="' + SEL + ';width:70px"><span style="color:var(--dim)">%. Salesperson 1 gets ' + firstShare(l.sales2_pct, l.sales3_pct) + '%</span>' : '') +
+      (!l.owner_user_id ? '<span style="font:400 11px var(--font);color:var(--dim)">Pick salesperson 1 first</span>' : '') + '</div>';
+    if (l.sales3_user_id) out += '<span style="color:var(--dim)">Salesperson 3</span><span>' + C.esc(l.sales3_name || '') + (l.sales3_pct != null ? ' ' + Number(l.sales3_pct) + '%' : '') + '</span>';
+    return out;
+  }
   function paint() {
     var d = L.d, l = d.lead, ln = C.laneOfSource(l.source), st = C.statusOf(l.pipe_status || (l.ro_id ? 'in_shop' : ln.statuses[0]));
     var name = [l.first_name, l.last_name].filter(Boolean).join(' ') || l.lead_number;
@@ -51,9 +66,9 @@
     var stOpts = ln.statuses.filter(function (k) { return (ln.off || []).indexOf(k) < 0; }).concat(C.meta.always || [], C.meta.parked || []);
     if (stOpts.indexOf(st.key) < 0) stOpts.unshift(st.key);
     var grid = '<div style="display:grid;grid-template-columns:84px minmax(0,1fr);gap:9px 12px;align-items:center;font:400 12px var(--font)">' +
-      '<span style="color:var(--dim)">Owner</span><div style="display:flex;align-items:center;gap:8px;min-width:0"><select id="lOwner" style="background:var(--bg);border:1px solid var(--line);border-radius:4px;color:var(--text);font:400 12px var(--font);padding:5px 8px;max-width:200px"><option value="">Unassigned</option>' +
+      '<label for="lOwner" style="color:var(--dim)">Salesperson 1</label><div style="display:flex;align-items:center;gap:8px;min-width:0"><select id="lOwner"' + (d.salesCanEdit ? '' : ' disabled') + ' style="background:var(--bg);border:1px solid var(--line);border-radius:4px;color:var(--text);font:400 12px var(--font);padding:5px 8px;max-width:200px"><option value="">Unassigned</option>' +
         (C.staff || []).map(function (s) { return '<option value="' + s.userId + '"' + (Number(l.owner_user_id) === s.userId ? ' selected' : '') + '>' + C.esc(s.name) + '</option>'; }).join('') + '</select>' +
-        (!l.owner_user_id ? '<span style="font:400 11px var(--font);color:var(--acc)">Hand it to a rep</span>' : '') + '</div>' +
+        (!l.owner_user_id ? '<span style="font:400 11px var(--font);color:var(--acc)">Hand it to a rep</span>' : '') + '</div>' + secondRow(l, d.salesCanEdit) +
       '<span style="color:var(--dim)">Status</span><select id="lSt"' + (l.ro_id ? ' disabled' : '') + ' style="justify-self:start;background:var(--bg);border:1px solid var(--line);border-radius:4px;color:var(--text);font:400 12px var(--font);padding:5px 8px">' +
         stOpts.map(function (k) { var s = C.statusOf(k); return '<option value="' + k + '"' + (k === st.key ? ' selected' : '') + '>' + C.esc(s.label) + '</option>'; }).join('') + '</select>' +
       '<span style="color:var(--dim)">Phone</span><span>' + (l.phone ? '<a href="tel:' + C.esc(l.phone) + '" style="color:var(--text)">' + C.esc(C.phone(l.phone)) + '</a>' : '—') + '</span>' +
@@ -150,11 +165,22 @@
     });
     var ow = el.querySelector('#lOwner');
     ow.addEventListener('change', function () {
-      var url = ow.value && (C.me.caps.salesManager || C.me.caps.admin) ? '/api/leads/' + l.id + '/handout' : '/api/leads/' + l.id;
+      var url = ow.value && !l.ro_id && (C.me.caps.salesManager || C.me.caps.admin) ? '/api/leads/' + l.id + '/handout' : '/api/leads/' + l.id;
       var p = url.indexOf('handout') > 0 ? C.api(url, { method: 'POST', body: JSON.stringify({ userId: Number(ow.value) }) })
         : C.api(url, { method: 'PATCH', body: JSON.stringify({ ownerUserId: ow.value ? Number(ow.value) : null }) });
-      p.then(function () { after('Owner changed.'); }).catch(C.fail);
+      p.then(function () { after('Salesperson 1 changed.'); }).catch(function (e) { C.fail(e); paint(); });
     });
+    var o2 = el.querySelector('#lOwner2'), p2 = el.querySelector('#lPct2');
+    var saveSplit = function () {
+      var who = o2.value ? Number(o2.value) : null, third = l.sales3_user_id ? Number(l.sales3_pct) : 0;
+      var pct = !who ? 0 : p2 ? Number(p2.value) : firstShare(0, third) / 2;
+      C.api('/api/leads/' + l.id, { method: 'PATCH', body: JSON.stringify({ split: {
+        ownerPct: firstShare(pct, third), sales2UserId: who, sales2Pct: who ? pct : null,
+        sales3UserId: l.sales3_user_id || null, sales3Pct: l.sales3_user_id ? third : null } }) })
+        .then(function () { after('Salespeople saved.' + (l.ro_id ? ' The file has them too.' : '')); }).catch(function (e) { C.fail(e); paint(); });
+    };
+    o2.addEventListener('change', saveSplit);
+    if (p2) p2.addEventListener('change', saveSplit);
     var st = el.querySelector('#lSt');
     if (st) st.addEventListener('change', function () {
       if (st.value === 'appointment_set') { st.value = L.d.lead.pipe_status || ''; return C.book(L.d); }
@@ -330,7 +356,7 @@
       var refs = rd.referrers;
       var render = function () {
         var keep = {}; var mm = document.getElementById('crmModal');
-        ['nName', 'nPhone', 'nEmail', 'nVeh', 'nVin', 'nNote', 'nCamp', 'nFee', 'nPayee', 'rName', 'rPhone', 'rEmail', 'rCompany', 'rKind', 'nRep'].forEach(function (k) { var e = mm.querySelector('#' + k); if (e) keep[k] = e.value; });
+        ['nName', 'nPhone', 'nEmail', 'nVeh', 'nVin', 'nNote', 'nCamp', 'nFee', 'nPayee', 'rName', 'rPhone', 'rEmail', 'rCompany', 'rKind', 'nRep', 'nRep2', 'nPct2'].forEach(function (k) { var e = mm.querySelector('#' + k); if (e) keep[k] = e.value; });
         var lane = C.laneOfSource(N.src), f = refs.filter(function (r) { return String(r.id) === String(N.ref); })[0];
         var h = '<div style="display:flex;align-items:center"><span style="font:500 18px var(--font)">New lead</span><span data-close="1" style="margin-left:auto;color:var(--dim);cursor:pointer;font:500 14px var(--font)">×</span></div>' +
           C.seg(SRC, N.src, 'data-nsrc') +
@@ -339,7 +365,10 @@
           '<label style="' + FLD + '">Email<input id="nEmail" style="' + INP + '"></label><label style="' + FLD + '">Vehicle<input id="nVeh" placeholder="2021 Honda CR-V" style="' + INP + '"></label>' +
           '<label style="' + FLD + '">VIN, if you have it<input id="nVin" style="' + INP + ';text-transform:uppercase"></label>' +
           (N.src === 'website' ? '<label style="' + FLD + '">Campaign<input id="nCamp" placeholder="Google Ads · Hail, Plano" style="' + INP + '"></label>' : '') +
-          (N.src === 'sales app' ? '<label style="' + FLD + '">Written by<select id="nRep" style="' + INP + '">' + (C.staff || []).map(function (s) { return '<option value="' + s.userId + '"' + (s.userId === C.me.id ? ' selected' : '') + '>' + C.esc(s.name) + '</option>'; }).join('') + '</select></label>' : '') + '</div>';
+          '</div><div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 84px;gap:12px">' +
+          '<label style="' + FLD + '">Salesperson 1<select id="nRep" style="' + INP + '">' + people(C.staff || [], N.src === 'sales app' ? C.me.id : 0, 'Automatic') + '</select></label>' +
+          '<label style="' + FLD + '">Salesperson 2<select id="nRep2" style="' + INP + '">' + people(C.staff || [], 0, 'None') + '</select></label>' +
+          '<label style="' + FLD + '">Their share %<input id="nPct2" type="number" min="1" max="99" step="0.01" value="50" style="' + INP + '"></label></div>';
         if (N.src === 'referral') {
           h += '<div style="display:grid;grid-template-columns:minmax(0,2fr) 90px minmax(0,1fr);gap:12px">' +
             '<label style="' + FLD + '">Referrer<select id="nRef" style="' + INP + '"><option value="">Pick one…</option>' + refs.map(function (r) { return '<option value="' + r.id + '"' + (String(r.id) === String(N.ref) ? ' selected' : '') + '>' + C.esc(r.name + (r.company ? ' · ' + r.company : '') + ' · ' + C.kindLabel(r.kind)) + '</option>'; }).join('') + '<option value="new"' + (N.newRef ? ' selected' : '') + '>New referrer…</option></select></label>' +
@@ -353,12 +382,22 @@
             '<div id="rMatch" style="grid-column:1/-1"></div></div>';
         }
         h += '<label style="' + FLD + '">Note<textarea id="nNote" rows="2" maxlength="2000" style="' + INP + ';resize:vertical"></textarea></label><div id="nPhotos"></div>' +
-          '<div style="display:flex;align-items:center;gap:12px;padding-top:4px;border-top:1px solid var(--line)"><span style="font:400 11.5px var(--font);color:var(--muted);padding-top:12px">Goes to ' + C.esc(N.src === 'sales app' ? 'the rep who wrote it' : (lane.route || 'sales managers, round robin').toLowerCase()) + '</span>' +
+          '<div style="display:flex;align-items:center;gap:12px;padding-top:4px;border-top:1px solid var(--line)"><span id="nGoes" style="font:400 11.5px var(--font);color:var(--muted);padding-top:12px">Goes to ' + C.esc(N.src === 'sales app' ? 'the rep who wrote it' : (lane.route || 'sales managers, round robin').toLowerCase()) + '</span>' +
           '<span id="nGo" style="margin-left:auto;margin-top:12px;font:500 11.5px var(--font);color:var(--bg);background:var(--acc);border-radius:4px;padding:8px 16px;cursor:pointer">Create lead</span></div>';
         var m = modal('620px', h);
         Object.keys(keep).forEach(function (k) { var e = m.querySelector('#' + k); if (e) e.value = keep[k]; });
         pics.mount(m.querySelector('#nPhotos'));
-        C.each(m, '[data-nsrc]', function (b) { b.addEventListener('click', function () { N.src = b.dataset.nsrc; render(); }); });
+        var goes = m.querySelector('#nGoes').textContent, r1 = m.querySelector('#nRep'), r2 = m.querySelector('#nRep2');
+        var seeReps = function () {
+          var picked = [r1, r2].filter(function (s) { return s.value; }).map(function (s) { return s.options[s.selectedIndex].textContent; });
+          m.querySelector('#nGoes').textContent = r1.value ? 'Goes to ' + picked.join(' and ') : goes;
+          m.querySelector('#nPct2').parentNode.style.visibility = r2.value ? 'visible' : 'hidden';
+        };
+        r1.addEventListener('change', seeReps); r2.addEventListener('change', seeReps); seeReps();
+        C.each(m, '[data-nsrc]', function (b) { b.addEventListener('click', function () {
+          if ((b.dataset.nsrc === 'sales app') !== (N.src === 'sales app') && (!r1.value || Number(r1.value) === C.me.id)) r1.value = b.dataset.nsrc === 'sales app' ? String(C.me.id) : '';
+          N.src = b.dataset.nsrc; render();
+        }); });
         var rs = m.querySelector('#nRef'); if (rs) rs.addEventListener('change', function () { N.newRef = rs.value === 'new'; N.ref = N.newRef ? '' : rs.value; render(); });
         var rk = m.querySelector('#rKind'); if (rk) rk.addEventListener('change', render);
         var check = function () {
@@ -383,7 +422,12 @@
             vehicleText: [m.querySelector('#nVeh').value.trim(), m.querySelector('#nVin').value.trim().toUpperCase()].filter(Boolean).join(' · ') || undefined,
             damageNote: m.querySelector('#nNote').value.trim() || undefined, source: N.src,
             campaign: m.querySelector('#nCamp') ? m.querySelector('#nCamp').value.trim() || undefined : undefined };
-          if (N.src === 'sales app' && m.querySelector('#nRep')) body.ownerUserId = Number(m.querySelector('#nRep').value);
+          if (r1.value) body.ownerUserId = Number(r1.value);
+          if (r2.value) {
+            if (!r1.value) return C.toast('Pick salesperson 1 too.');
+            var share = Number(m.querySelector('#nPct2').value);
+            body.split = { ownerPct: firstShare(share), sales2UserId: Number(r2.value), sales2Pct: share };
+          }
           if (N.src === 'referral') {
             var noFee = m.querySelector('#nNoFee').checked, fee = m.querySelector('#nFee').value;
             body.referral = { noFee: noFee, feeCents: noFee || fee === '' ? undefined : Math.round(Number(fee) * 100), payee: m.querySelector('#nPayee') ? m.querySelector('#nPayee').value.trim() || undefined : undefined };

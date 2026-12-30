@@ -8,7 +8,7 @@ import { notify } from '../notify';
 import { fireTrigger, correctTrigger, isPreApproval, reconcile, paidCommission, decideReview, shopFeePct } from '../lib/pay';
 import { SCHEDULED_SLOT } from '../lib/coming';
 import { approveWaiting, denyWaiting, isWaiting } from '../lib/approval';
-import { payPlanEditors, roSplits, splitError, splitColumns, warnNoPlan } from '../lib/splits';
+import { payPlanEditors, roSplits, splitError, splitColumns, tellAdded, warnNoPlan } from '../lib/splits';
 import { referralFor } from '../lib/referrals';
 
 import { audit, auditIn } from '../lib/audit';
@@ -736,7 +736,7 @@ export async function registerRepairOrders(app: FastifyInstance): Promise<void> 
     const s1 = await tqOne<RowDataPacket & { user_id: number }>(cid, "SELECT user_id FROM ro_assignments WHERE ro_id = ? AND position_key = 'sales'", [id]);
     const err = splitError(s1?.user_id ? Number(s1.user_id) : null, b);
     if (err) return reply.code(400).send({ error: err });
-    const cols = splitColumns('sales_pct', b);
+    const cols = splitColumns('sales_pct', b), was = (await roSplits(cid, id)).map(s => s.userId);
     await texec(cid, `UPDATE repair_orders SET ${cols.map(([c]) => c + ' = ?').join(', ')} WHERE id = ?`, [...cols.map(([, v]) => v), id]);
     const ids = [b.sales2UserId, b.sales3UserId].filter(Boolean).map(Number);
     const names = ids.length ? await tq<RowDataPacket[]>(cid, 'SELECT display_name FROM staff WHERE user_id IN (?)', [ids]).catch(() => []) : [];
@@ -744,6 +744,7 @@ export async function registerRepairOrders(app: FastifyInstance): Promise<void> 
       [id, ids.length ? `Sales split set: ${names.map(n => n.display_name).join(', ')} share the sale.` : 'Sales split removed.', ctx.user.id, ctx.user.name]);
     const ro = await tqOne<RowDataPacket & { ro_number: string }>(cid, 'SELECT ro_number FROM repair_orders WHERE id = ?', [id]);
     await warnNoPlan(cid, [...(s1?.user_id ? [Number(s1.user_id)] : []), ...ids], { roId: id, label: `RO ${ro?.ro_number ?? id}` }, ctx.user.id);
+    await tellAdded(cid, ids.filter(u => !was.includes(u)), { roId: id, label: `RO ${ro?.ro_number ?? id}` }, ctx.user);
     await audit(cid, actorFrom(req), { entity: 'ro', entityId: id, roId: id, action: 'sales_split', area: 'Money',
       label: `Sales split — RO ${ro?.ro_number ?? id}`, changes: [{ field: 'Split', from: null, to: ids.length ? `${ids.length + 1} people` : 'none' }] });
     await reconcile(cid, id, `sales split changed by ${ctx.user.name}`).catch(e => req.log.error(e));

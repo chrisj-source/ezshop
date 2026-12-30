@@ -406,7 +406,11 @@ export async function registerLeadOps(app: FastifyInstance): Promise<void> {
     const cid = ctx.company!.id, id = Number((req.params as { id: string }).id);
     const uid = Number((req.body as { userId?: number })?.userId);
     if (!uid) return reply.code(400).send({ error: 'Pick the rep.' });
-    const lead = await tqOne<RowDataPacket>(cid, 'SELECT lead_number FROM leads WHERE id = ?', [id]);
+    const lead = await tqOne<RowDataPacket>(cid, 'SELECT lead_number, ro_id, sales2_user_id, sales3_user_id FROM leads WHERE id = ?', [id]);
+    if (lead?.ro_id) return reply.code(409).send({ error: 'This lead has a file. Change the salesperson on the lead or on the board.' });
+    if (lead && [lead.sales2_user_id, lead.sales3_user_id].some(u => Number(u) === uid)) {
+      return reply.code(400).send({ error: 'That person is already a salesperson on this lead. Take them off as the second one first.' });
+    }
     const s = await tqOne<RowDataPacket>(cid, 'SELECT display_name FROM staff WHERE user_id = ?', [uid]);
     if (!lead || !s) return reply.code(404).send({ error: 'Not found' });
     await texec(cid, 'UPDATE leads SET owner_user_id = ?, esc_step = 0 WHERE id = ?', [uid, id]);

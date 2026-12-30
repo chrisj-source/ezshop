@@ -95,10 +95,12 @@
 
   /* ------------------------------------------------------------ pipeline (1c) */
   var PIPE = null, P = { scope: 'all', q: '', closed: false, park: false };
+  C.salesNames = function (l) { return [l.owner_name, l.sales2_name, l.sales3_name].filter(Boolean).join(' + '); };
+  function onLead(l, me) { return [l.owner_user_id, l.sales2_user_id, l.sales3_user_id].some(function (u) { return Number(u) === me; }); }
   function base() { return PIPE ? PIPE.leads.filter(function (l) { return P.park ? l.parked : (!l.parked && (P.closed || !l.closed)); }) : []; }
   function pipeToolbar() {
     var b = base(), me = C.me.id;
-    var n = { all: b.length, mine: b.filter(function (l) { return Number(l.owner_user_id) === me; }).length, un: b.filter(function (l) { return !l.owner_user_id; }).length, esc: b.filter(function (l) { return l.step >= 2; }).length };
+    var n = { all: b.length, mine: b.filter(function (l) { return onLead(l, me); }).length, un: b.filter(function (l) { return !l.owner_user_id; }).length, esc: b.filter(function (l) { return l.step >= 2; }).length };
     return C.seg([['all', 'All ' + n.all], ['mine', 'Mine ' + n.mine], ['un', 'Unassigned ' + n.un], ['esc', 'Escalated ' + n.esc]], P.scope, 'data-scope') +
       '<input id="pq" value="' + C.esc(P.q) + '" placeholder="Find a name, vehicle, phone or RO…" style="width:240px;background:transparent;border:1px solid var(--line);border-radius:4px;color:var(--text);font:400 11.5px var(--font);padding:6px 10px">' +
       C.toggle('pClosed', P.closed, 'Show closed') + C.toggle('pPark', P.park, 'Parked') +
@@ -121,7 +123,7 @@
     if (!PIPE) return;
     var q = P.q.trim().toLowerCase(), me = C.me.id;
     var rows = base().filter(function (l) {
-      if (P.scope === 'mine' && Number(l.owner_user_id) !== me) return false;
+      if (P.scope === 'mine' && !onLead(l, me)) return false;
       if (P.scope === 'un' && l.owner_user_id) return false;
       if (P.scope === 'esc' && l.step < 2) return false;
       if (q && [l.lead_number, l.name, l.phone, l.vehicle_text, l.ro_number].join(' ').toLowerCase().indexOf(q) < 0) return false;
@@ -146,7 +148,7 @@
           var on = C.sel === l.id, bar = on ? 'var(--acc)' : l.step >= 2 ? C.stepColor(l.step) : 'transparent';
           return '<div data-lead="' + l.id + '" style="display:flex;align-items:center;gap:9px;padding:8px 12px 8px 9px;border-bottom:1px solid var(--whisper);border-left:3px solid ' + bar + ';cursor:pointer;background:' + (on ? 'var(--surf)' : 'transparent') + ';opacity:' + (l.closed ? '.55' : '1') + '">' +
             C.code(s) + '<div style="display:flex;flex-direction:column;gap:2px;min-width:0;flex:1"><span style="font:500 12.5px var(--font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + C.esc(l.name || l.lead_number) + '</span>' +
-            '<span style="font:400 10.5px var(--font);color:' + (l.owner_user_id ? 'var(--dim)' : 'var(--acc)') + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + C.esc(l.owner_name || 'Unassigned') + '</span></div>' +
+            '<span style="font:400 10.5px var(--font);color:' + (l.owner_user_id ? 'var(--dim)' : 'var(--acc)') + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + C.esc(C.salesNames(l) || 'Unassigned') + '</span></div>' +
             '<span style="font:500 11px var(--font);color:' + fc + ';white-space:nowrap;align-self:flex-end;padding-bottom:1px">' + C.esc(flag) + '</span></div>';
         }).join('') : '<div style="padding:14px 12px;font:400 11.5px var(--font);color:var(--dim)">Nothing here.</div>') + '</div></div>';
     }).join('') + '</div>';

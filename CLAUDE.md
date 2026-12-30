@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.44**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.45**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -408,6 +408,19 @@ Built 21 Dec 2026, a0.8.17, after a security audit.
   The drop fee and the total-loss amount are not commissions and still pay.
 - **Body, R&I, PDR, paint and detail tech labor can come out**, read from `ro_labour` rows that are
   flagged. Anything that writes labor has to call `reconcile` afterwards.
+
+## Two salespeople
+
+Built 30 Dec 2026, a0.8.45 (`lib/splits.ts`). Salesperson 1 is `leads.owner_user_id` and the file's `sales`
+assignment. 2 and 3 and the shares are columns beside them.
+
+- **Once a lead has a file, the file's salespeople are the true ones.** Leads show them through `leadSales`; a
+  change made on the lead is written to the file by `salesToFile`, then `reconcile`. Never copy the board's back.
+- **Changing them on a lead with a file needs what the board needs**: assign people and see commission, and nothing paid.
+- **A lead with two goes onto the file even if salesperson 1 has no pay plan.** The owner and accounting are told.
+  A lead with one and no pay plan leaves the file blank, as before.
+- **The board carries them as `assigned.sales2` and `sales3`**, for the filter and the initials. They do not give a
+  technician access to the car.
 
 ## Shop fee
 

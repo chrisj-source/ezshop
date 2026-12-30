@@ -1,3 +1,16 @@
+# a0.8.45 — two salespeople on a lead, tied to the board — 30 Dec 2026
+
+- The Leads screen has Salesperson 1 and Salesperson 2 on the new lead form and on the lead, with a share that starts
+  at half each. Before, only the old List view could add a second one.
+- Both names show in the pipeline and the List, and Mine includes leads where the person is the second one. They
+  can see that customer's contact details, as the first one can, and are told in the inbox.
+- Opening an RO carries both to the file, also when salesperson 1 has no sales pay plan. Changing them on the lead or
+  on the board changes both places, until the commission is paid.
+- The board shows both sets of initials under Desk, and its person filter has a Sales group.
+- Hand out refuses somebody who is already the second salesperson, and a lead that has a file.
+
+No migration.
+
 # a0.8.44 — replies in the car's conversation — 30 Dec 2026
 
 - A customer with two open cars had replies filed on the one whose status changed last. They now go on the car we last texted
