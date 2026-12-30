@@ -216,9 +216,12 @@ export interface ContactState {
  * Both have to pass; they are different facts and a person can be in one state
  * and not the other.
  */
+/** A car with no file yet: the lead it is on, or the appointment. */
+export interface ConsentScope { leadId?: number | null; appointmentIds?: number[] }
+
 export async function mayContact(
   companyId: number, channel: Channel, destination: string,
-  purpose: 'marketing' | 'transactional', roId?: number | null
+  purpose: 'marketing' | 'transactional', roId?: number | null, scope?: ConsentScope | null
 ): Promise<ContactState> {
   const dest = normalise(channel, destination);
   if (!dest) {
@@ -226,7 +229,7 @@ export async function mayContact(
   }
 
   const rows = await tq<RowDataPacket[]>(companyId, `
-    SELECT kind, granted, ro_id, lead_id, revoked_at, revoked_reason, created_at
+    SELECT kind, granted, ro_id, lead_id, appointment_id, revoked_at, revoked_reason, created_at
       FROM consents
      WHERE channel = ? AND destination = ?
      ORDER BY created_at DESC`, [channel, dest]).catch(() => [] as RowDataPacket[]);
@@ -261,7 +264,10 @@ export async function mayContact(
   const trans = live.find(r =>
     r.kind === 'transactional' && Number(r.granted) === 1 &&
     /* Given on a lead that is not on a file yet: it covers no file. */
-    (!roId || (r.ro_id ? Number(r.ro_id) === Number(roId) : !r.lead_id)));
+    (roId ? (r.ro_id ? Number(r.ro_id) === Number(roId) : !r.lead_id)
+      /* No file yet: only what was given on this lead or this appointment, never on another car. */
+      : !scope || (!r.ro_id && ((!!scope.leadId && Number(r.lead_id) === Number(scope.leadId)) ||
+        (!!r.appointment_id && (scope.appointmentIds ?? []).includes(Number(r.appointment_id)))))));
 
   if (!trans) {
     return {

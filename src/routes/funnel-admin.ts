@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import { tellSoon, toldByWeb } from '../lib/confirm';
 import { RowDataPacket } from 'mysql2/promise';
 import { mexec } from '../db/master';
 import { tq, tqOne, texec, withTenantTx } from '../db/tenant';
@@ -626,13 +627,14 @@ export async function registerFunnelAdmin(app: FastifyInstance): Promise<void> {
          moment it was booked and a second email saying so is noise. */
       if (r.purpose === 'drop' && !Number(r.suppressed) && r.email) {
         const settings = await funnelSettings(cid);
+        const booked = r.appointment_id ? Number(r.appointment_id) : null;
         void sendCustomerLetter(cid, {
           eventKey: 'drop_confirmed', to: String(r.email), name: String(r.customer_name),
           vehicle: String(r.vehicle_text ?? ''),
           date: isoDay(r.starts_at as Date), time: wallTime(r.starts_at as Date),
           shopName: ctx.company!.name, replyTo: settings.replyTo
-        }).catch(() => undefined);
-      }
+        }).then(ok => ok && booked ? toldByWeb(cid, booked) : undefined).catch(() => undefined).then(() => tellSoon(cid, booked));
+      } else if (r.appointment_id) tellSoon(cid, Number(r.appointment_id));
 
       await clearMark(cid, r);
       return { ok: true, state: 'confirmed' };

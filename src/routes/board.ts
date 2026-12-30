@@ -1,9 +1,10 @@
+import { confirmations, nextBy } from '../lib/confirm';
 import { comingIn, SCHEDULED_SLOT } from '../lib/coming';
 import { FastifyInstance } from 'fastify';
 import { RowDataPacket } from 'mysql2/promise';
 import { tq } from '../db/tenant';
 import { requireCompany, requireFeature } from '../middleware/context';
-import { scrubCustomer, scrubMoney } from '../permissions';
+import { mayBook, scrubCustomer, scrubMoney } from '../permissions';
 import { openMentionCounts } from '../lib/mentions';
 import { stagesFor } from '../lib/extinvoices';
 
@@ -216,6 +217,9 @@ export async function registerBoard(app: FastifyInstance): Promise<void> {
       for (const n of notes) lastNote.set(Number(n.ro_id), { at: n.created_at, by: n.user_name });
     }
 
+    /* The next appointment on each car, and whether the customer has confirmed it. */
+    const booked = ctx.features.has('sched') ? nextBy(await confirmations(ctx.company!.id, ctx.company!.timezone), 'roId') : new Map();
+
     const now = Date.now();
     const files = rows.map(r => {
       const note = lastNote.get(Number(r.id));
@@ -319,6 +323,7 @@ export async function registerBoard(app: FastifyInstance): Promise<void> {
         supplementsOpen: r.supp_open,
         dropAt: drops.get(Number(r.id)) ?? null,
         textsNew: texted.get(Number(r.id)) ?? 0,
+        appt: booked.has(Number(r.id)) ? { ...booked.get(Number(r.id)), phone: ctx.caps.viewCustomerContact ? booked.get(Number(r.id)).phone : null, may: mayBook(ctx.caps) } : null,
         amount_cents: r.amount_cents,
         laborHours: Number(r.labor_hours),
         assigned: byRo.get(r.id) ?? {},
@@ -350,7 +355,11 @@ export async function registerBoard(app: FastifyInstance): Promise<void> {
     if (!ctx) return;
     if (!requireFeature(ctx, 'board', reply)) return;
     if (!ctx.features.has('sched') || !ctx.caps.seesAllRepairOrders) return { items: [] };
-    const items = await comingIn(ctx.company!.id, ctx.company!.timezone);
+    const said = await confirmations(ctx.company!.id, ctx.company!.timezone);
+    const items = (await comingIn(ctx.company!.id, ctx.company!.timezone)).map(i => {
+      const c = said.find(s => s.id === i.id);
+      return { ...i, confirm: c ? { state: c.state, label: c.label, note: c.note, flagged: c.flagged } : null };
+    });
     return { items: ctx.caps.viewCustomerContact ? items : items.map(i => ({ ...i, phone: null })) };
   });
 

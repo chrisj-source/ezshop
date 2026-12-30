@@ -3,6 +3,11 @@ import { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { tq, texec, tqOne, withTenantTx } from '../db/tenant';
 import { requireCompany, requireFeature } from '../middleware/context';
 import { pushAppointment } from './gcal';
+import { confirmations, tellSoon } from '../lib/confirm';
+import { consentText } from '../lib/consent';
+import { refuseEmail } from '../lib/suppression';
+import { smsReady } from '../lib/sms';
+import { agreedProblem, recordAgreed } from './appt-texts';
 import { mayBook } from '../permissions';
 import { atShopWallClock, closedReason, nextOpen, shopCalendar } from '../lib/shophours';
 import { wallClock } from '../lib/shoptime';
@@ -115,7 +120,10 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
       canEditTimeOff: isOwnerHere(ctx),
       raisesLead: RAISES_LEAD,
       canLead: ctx.caps.viewLeads,
-      canConvert: ctx.caps.editRepairOrders
+      canConvert: ctx.caps.editRepairOrders,
+      /* The box that says the customer agreed to texts, with the wording they agreed to. */
+      texting: ctx.features.has('sms') && await smsReady(ctx.company!.id),
+      consentWording: (await consentText(ctx.company!.id))?.body ?? null
     };
   });
 
@@ -168,9 +176,15 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
       [from, days, from]
     );
 
+    const said = await confirmations(ctx.company!.id, ctx.company!.timezone);
+    for (const a of rows) {
+      (a as Record<string, unknown>).confirm = said.find(s => s.id === Number(a.id)) ??
+        (a.confirm_state === 'confirmed' ? { state: 'confirmed', label: 'Confirmed', note: a.confirm_by, flagged: false } : null);
+    }
+
     /* Everybody sees the week. The phone number goes to those who book or call. */
     return { from, days, capacity: cap, used, timeOff, canBook: mayBook(ctx.caps),
-      appointments: mayBook(ctx.caps) ? rows : rows.map(r => ({ ...r, phone: null })) };
+      appointments: mayBook(ctx.caps) ? rows : rows.map(r => ({ ...r, phone: null, email: null, confirm: r.confirm ? { ...r.confirm, phone: null } : null })) };
   });
 
   /** Days with room, so a rep on the road knows what to promise. */
@@ -246,7 +260,9 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
     const b = req.body as {
       kind: Kind; startsAt: string; durationMin?: number;
       roId?: number | null; leadId?: number | null;
-      customerName: string; vehicleText?: string; phone?: string; note?: string;
+      customerName: string; vehicleText?: string; phone?: string; email?: string; note?: string;
+      /* The customer agreed to texts. */
+      textsOk?: boolean;
       assignedUserId?: number | null;
       override?: boolean;
       /* Transport company on a pickup or return; the vendor on a sublet. */
@@ -265,6 +281,13 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
 
     const when = wallClock(b.startsAt);
     if (!when) return reply.code(400).send({ error: 'That date is not valid.' });
+
+    const email = String(b.email ?? '').trim();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return reply.code(400).send({ error: 'That email address is not valid.', field: 'email' });
+    const refused = await refuseEmail(cid, email || undefined, 'schedule');
+    if (refused) return reply.code(409).send({ error: refused, field: 'email' });
+    const noTexts = b.textsOk ? await agreedProblem(cid, b.phone) : null;
+    if (noTexts) return reply.code(400).send({ error: noTexts, field: 'textsOk' });
 
     const day = when.slice(0, 10);
     const assignedUserId = b.assignedUserId ?? null;
@@ -291,11 +314,11 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
     const result = await withTenantTx(cid, async (c) => {
       const [r] = await c.query<ResultSetHeader>(`
         INSERT INTO appointments
-          (kind, starts_at, duration_min, ro_id, lead_id, customer_name, vehicle_text, phone, note,
+          (kind, starts_at, duration_min, ro_id, lead_id, customer_name, vehicle_text, phone, email, note,
            created_by, assigned_user_id, override_note, carrier, due_back)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [b.kind, when, b.durationMin ?? 30, b.roId ?? null, leadId,
-         b.customerName.trim(), b.vehicleText ?? null, b.phone ?? null, b.note ?? null,
+         b.customerName.trim(), b.vehicleText ?? null, b.phone ?? null, email || null, b.note ?? null,
          ctx.user.id, assignedUserId, overrideNote,
          /* Who is carrying the car: a transport company on a pickup, the vendor
             on a sublet. Free text — a sublet vendor is usually a shop down the
@@ -313,6 +336,8 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
           note: b.note ?? null, ...intake, why: `Lead created from the schedule. ${booked}`, userId: ctx.user.id, userName: ctx.user.name });
       }
 
+      if (leadId && email) await c.query("UPDATE leads SET email = ? WHERE id = ? AND COALESCE(email, '') = ''", [email, leadId]);
+
       if (b.roId) {
         await c.query(
           `INSERT INTO ro_notes (ro_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
@@ -325,6 +350,8 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
     // Google is push only and best effort: a calendar that is down must not
     // stop a booking being taken at the counter.
     pushAppointment(cid, result.id, 'save').catch(() => {});
+    if (b.textsOk) await recordAgreed(cid, b.phone, { roId: b.roId, leadId: result.leadId, apptId: result.id }, ctx.user, req.ip, 'schedule');
+    tellSoon(cid, result.id);
 
     return { ok: true, overrode: overrideNote, ...result };
   });
@@ -456,9 +483,14 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
       vals.push(((existing.override_note ? existing.override_note + ' ' : '') + guardNote).slice(0, 255));
     }
 
+    /* A new time has not been confirmed by anybody. */
+    if (moveTo && moveTo !== storedWallClock(existing.starts_at)) {
+      sets.push('confirm_state = NULL', 'confirm_at = NULL', 'confirm_by = NULL', 'asked_for = NULL', 'asked_how = NULL', 'flagged_for = NULL');
+    }
     vals.push(id);
     await texec(ctx.company!.id, `UPDATE appointments SET ${sets.join(', ')} WHERE id = ?`, vals);
     pushAppointment(ctx.company!.id, id, 'save').catch(() => {});
+    tellSoon(ctx.company!.id, id);
     return { ok: true, overrode: guardNote };
   });
 
@@ -483,6 +515,7 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
     }
 
     pushAppointment(ctx.company!.id, id, 'cancel').catch(() => {});
+    tellSoon(ctx.company!.id, id);
     return { ok: true };
   });
 

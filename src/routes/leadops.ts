@@ -311,7 +311,8 @@ export async function registerLeadOps(app: FastifyInstance): Promise<void> {
       SELECT l.id, l.lead_number, TRIM(CONCAT_WS(' ', l.first_name, l.last_name)) AS name, l.vehicle_text, l.source,
              l.owner_user_id, l.state, l.pipe_status, l.pipe_status_at, l.first_reply_at, l.received_at, l.esc_step,
              l.estimate_written_at, COALESCE(l.last_followup_at, l.received_at) AS last_touch,
-             (SELECT MIN(a.starts_at) FROM appointments a WHERE a.lead_id = l.id AND a.cancelled_at IS NULL AND a.starts_at >= NOW()) AS next_appt
+             (SELECT MIN(a.starts_at) FROM appointments a WHERE a.lead_id = l.id AND a.cancelled_at IS NULL AND a.starts_at >= NOW()) AS next_appt,
+             (SELECT x.confirm_state FROM appointments x WHERE x.lead_id = l.id AND x.cancelled_at IS NULL AND x.starts_at >= NOW() ORDER BY x.starts_at, x.id LIMIT 1) AS next_confirm
       FROM leads l
       WHERE l.deleted_at IS NULL AND l.state NOT IN ('won','lost') AND l.ro_id IS NULL
         AND COALESCE(l.pipe_status,'') NOT IN ('not_repairing','${PARKED.join("','")}')`);
@@ -332,7 +333,7 @@ export async function registerLeadOps(app: FastifyInstance): Promise<void> {
       else if (l.estimate_written_at && !l.next_appt) add(l, 'chase_quote', touch + c.chase_quote_days * 24 * H);
       if (l.next_appt) {
         const at = new Date(l.next_appt).getTime();
-        if (at - now < 36 * H) add(l, 'confirm_appt', at - 24 * H, { at: new Date(at).toISOString() });
+        if (at - now < 36 * H && l.next_confirm !== 'confirmed') add(l, 'confirm_appt', at - 24 * H, { at: new Date(at).toISOString() });
       }
       if (['needs_reschedule', 'no_show', 'cancelled_appt'].includes(String(l.pipe_status))) {
         add(l, 'reschedule', new Date(l.pipe_status_at ?? l.received_at).getTime());

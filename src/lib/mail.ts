@@ -209,6 +209,9 @@ export const EMAIL_EVENTS: Array<{
   { key: 'sms.reply', label: 'A customer texts back',
     fires: 'a reply lands on a file',
     weight: 'some', defaultOn: true },
+  { key: 'appt.confirm', label: 'A customer has not confirmed an appointment',
+    fires: 'it is 8 hours away and not confirmed, or they ask for another time',
+    weight: 'some', defaultOn: true },
   { key: 'parts.late', label: 'A part is late',
     fires: 'an ETA passes with nothing received',
     weight: 'some', defaultOn: false },
@@ -315,7 +318,7 @@ export function letter(
   title: string, lines: string[],
   action?: { label: string; url: string },
   unsubscribeUrl?: string | null,
-  /** Why they got it, when neither standing footer is true. */
+  /** Why they got it, when the standing footer is not true. */
   why?: string
 ): { text: string; html: string } {
   const foot = unsubscribeUrl
@@ -328,7 +331,7 @@ export function letter(
     '', foot, '', '— Easy Shop'].join('\n');
 
   const footHtml = unsubscribeUrl
-    ? `You are getting this because your vehicle is with the shop named above.
+    ? `${why ? esc(why) : 'You are getting this because your vehicle is with the shop named above.'}
        <a href="${esc(unsubscribeUrl)}" style="color:#d9a441">Unsubscribe</a> and nothing
        further will be sent to this address.`
     : why ? esc(why)

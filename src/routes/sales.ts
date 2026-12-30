@@ -13,6 +13,7 @@ import { consentReady, consentText, normalise, recordConsent } from '../lib/cons
 import { isSuppressed } from '../lib/suppression';
 import { atShopWallClock, closedReason, dayWindow, shopCalendar } from '../lib/shophours';
 import { pushAppointment } from './gcal';
+import { tellSoon } from '../lib/confirm';
 import { audit } from '../lib/audit';
 import { actorFrom } from './audit';
 
@@ -363,6 +364,7 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
     const result = made;
 
     if (result.appointmentId) pushAppointment(cid, result.appointmentId, 'save').catch(() => {});
+    tellSoon(cid, result.appointmentId);
 
     if (result.textUpdates === 'on') {
       await audit(cid, actorFrom(req), {

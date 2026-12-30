@@ -9,7 +9,8 @@ import {
   statusCallback, verifyAccount
 } from '../lib/sms';
 import { checkInbound, missedReplies, setInbound } from '../lib/sms-check';
-import { fileFacts, fill, sentLength, SAMPLE, shopFacts, TOKENS } from '../lib/sms-status';
+import { fileFacts, fill, sentLength, SAMPLE, shopFacts, APPT_TOKENS, TOKENS } from '../lib/sms-status';
+import { ASK_LINE, consentGiven } from '../lib/confirm';
 import { consentText, mayContact, normalise, recordConsent } from '../lib/consent';
 import { suppressionState } from '../lib/suppression';
 import { mayTouch } from './ro';
@@ -224,6 +225,7 @@ export async function registerSms(app: FastifyInstance): Promise<void> {
       source: 'desk', wordingShown: w.body, boxesTicked: `confirmed by shop — ${ctx.user.name}, file drawer`,
       ip: req.ip, roId: id
     });
+    void consentGiven(cid, { roId: id }).catch(e => req.log.error(e));
     await audit(cid, actorFrom(req), {
       entity: 'consents', entityId: id, roId: id, action: 'consent_confirmed', area: 'Messages',
       label: 'Text updates confirmed by the shop — the customer agreed',
@@ -244,9 +246,9 @@ export async function registerSms(app: FastifyInstance): Promise<void> {
       'SELECT trigger_key, label, note, body, enabled FROM sms_templates ORDER BY sort_order').catch(() => []);
     return {
       on: ctx.features.has('sms') && await smsReady(cid),
-      tokens: TOKENS,
-      templates: rows.map(t => ({ ...t, enabled: Number(t.enabled) === 1,
-        length: sentLength(fill(String(t.body), sample)) })),
+      tokens: TOKENS, apptTokens: APPT_TOKENS, askLine: ASK_LINE,
+      templates: rows.map(t => ({ ...t, enabled: Number(t.enabled) === 1, appt: String(t.trigger_key).startsWith('appt_'),
+        length: sentLength(fill(String(t.body), sample) + (t.trigger_key === 'appt_confirm' ? ' ' + ASK_LINE : '')) })),
       routing: await replyRouting(cid)
     };
   });
@@ -264,6 +266,7 @@ export async function registerSms(app: FastifyInstance): Promise<void> {
       if (!t) return reply.code(400).send({ error: 'A message cannot be empty.' });
       if (t.length > 480) return reply.code(400).send({ error: 'Keep it under 480 characters.' });
       if (/reply\s+stop/i.test(t)) return reply.code(400).send({ error: 'Leave the STOP line off — it is added to every text automatically.' });
+      if (key.startsWith('appt_') && /reply\s+c\b/i.test(t)) return reply.code(400).send({ error: 'Leave off how to reply. "' + ASK_LINE + '" is added automatically.' });
       sets.push('body = ?'); vals.push(t);
     }
     if (b.enabled !== undefined) { sets.push('enabled = ?'); vals.push(b.enabled ? 1 : 0); }

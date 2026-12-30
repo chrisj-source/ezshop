@@ -5,10 +5,19 @@ import { requireCompany } from '../middleware/context';
 import { LANES, PARKED, CLOSED, STATUS, laneOf, laneStatuses, meta, syncPipe } from '../lib/pipeline';
 import { leadSales, onLead } from '../lib/splits';
 import { routeUnowned, laneCfgs } from '../lib/leadops';
+import { confirmations, nextBy } from '../lib/confirm';
+import { consentText } from '../lib/consent';
+import { smsReady } from '../lib/sms';
 
 export async function registerPipeline(app: FastifyInstance): Promise<void> {
 
-  app.get('/api/pipeline/meta', async () => meta());
+  app.get('/api/pipeline/meta', async (req, reply) => {
+    const ctx = requireCompany(req, reply);
+    if (!ctx) return;
+    /* The wording behind the box that says the customer agreed to texts. */
+    const texting = ctx.features.has('sms') && await smsReady(ctx.company!.id);
+    return { ...meta(), consentWording: texting ? (await consentText(ctx.company!.id))?.body ?? null : null };
+  });
 
   /**
    * Every lead, by lane, oldest first — the 1c columns. Each lane carries its
@@ -39,6 +48,7 @@ export async function registerPipeline(app: FastifyInstance): Promise<void> {
         AND (l.state NOT IN ('won','lost') OR COALESCE(l.settled_at, l.received_at) >= DATE_SUB(NOW(), INTERVAL 30 DAY))
       ORDER BY l.received_at ASC
       LIMIT 2000`);
+    const next = ctx.features.has('sched') ? nextBy(await confirmations(cid, ctx.company!.timezone), 'leadId') : new Map();
     const own = !ctx.caps.salesManager && !ctx.caps.admin && ctx.caps.ownWorkOnly;
     /* On the lead or on its file: either one makes it theirs. */
     const mine = new Set(rows.filter(r => onLead(r, ctx.user.id)).map(r => r.id));
@@ -52,7 +62,8 @@ export async function registerPipeline(app: FastifyInstance): Promise<void> {
       const q = Number(r.quiet_min) || 0;
       const ladder = [c.step1_hours, c.step2_hours, c.step3_hours].map(h => Math.round(h * 60));
       const step = stopped ? 0 : q >= ladder[2] ? 3 : q >= ladder[1] ? 2 : q >= ladder[0] ? 1 : 0;
-      return { ...r, lane: lane.key, status: st, parked: PARKED.includes(st), closed: CLOSED.includes(st) || r.state === 'won' || r.state === 'lost',
+      const a = next.get(Number(r.id));
+      return { ...r, confirm: a ? { state: a.state, label: a.label, flagged: a.flagged } : null, lane: lane.key, status: st, parked: PARKED.includes(st), closed: CLOSED.includes(st) || r.state === 'won' || r.state === 'lost',
         step, overMin: step ? q - ladder[step - 1] : 0, overdue: step > 0 };
     });
     const routeLabel = (c: typeof cfgs[string]) => c.route_mode === 'writer' ? 'The rep who wrote it'

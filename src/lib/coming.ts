@@ -13,6 +13,17 @@ export const SCHEDULED_SLOT = 'intake.scheduled';
 
 const TEN = (col: string) => `RIGHT(REGEXP_REPLACE(COALESCE(${col}, ''), '[^0-9]', ''), 10)`;
 
+/** When a file was last opened for each of these phone numbers. */
+export async function openedFor(cid: number, tens: string[]): Promise<Map<string, number>> {
+  const phones = [...new Set(tens.filter(p => p.length === 10))];
+  const here = phones.length ? await tq<RowDataPacket[]>(cid, `
+    SELECT ${TEN('c.phone')} AS ten, MAX(r.opened_at) AS opened
+      FROM repair_orders r JOIN clients c ON c.id = r.client_id
+     WHERE r.voided_at IS NULL AND c.kind = 'retail' AND r.opened_at > DATE_SUB(NOW(), INTERVAL 120 DAY) AND ${TEN('c.phone')} IN (?)
+     GROUP BY ten`, [phones]) : [];
+  return new Map(here.map(h => [String(h.ten), new Date(h.opened as Date).getTime()]));
+}
+
 export async function comingIn(cid: number, tz: string) {
   const rows = await tq<RowDataPacket[]>(cid, `
     SELECT a.id, DATE_FORMAT(a.starts_at, '%Y-%m-%d %H:%i') AS at, a.customer_name, a.vehicle_text, a.phone,
@@ -25,13 +36,7 @@ export async function comingIn(cid: number, tz: string) {
        AND (l.id IS NULL OR (l.ro_id IS NULL AND l.deleted_at IS NULL AND l.state <> 'lost'))
      ORDER BY a.starts_at, a.id LIMIT 200`);
 
-  const phones = [...new Set(rows.map(r => String(r.ten)).filter(p => p.length === 10))];
-  const here = phones.length ? await tq<RowDataPacket[]>(cid, `
-    SELECT ${TEN('c.phone')} AS ten, MAX(r.opened_at) AS opened
-      FROM repair_orders r JOIN clients c ON c.id = r.client_id
-     WHERE r.voided_at IS NULL AND c.kind = 'retail' AND r.opened_at > DATE_SUB(NOW(), INTERVAL 120 DAY) AND ${TEN('c.phone')} IN (?)
-     GROUP BY ten`, [phones]) : [];
-  const opened = new Map(here.map(h => [String(h.ten), new Date(h.opened as Date).getTime()]));
+  const opened = await openedFor(cid, rows.map(r => String(r.ten)));
 
   const now = Date.now();
   return rows.filter(r => !((opened.get(String(r.ten)) ?? 0) > new Date(r.created_at as Date).getTime())).map(r => {

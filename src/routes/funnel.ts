@@ -1,4 +1,5 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { tellSoon, toldByWeb } from '../lib/confirm';
 import { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { mq, mqOne } from '../db/master';
 import { tqOne, texec, withTenantTx } from '../db/tenant';
@@ -650,6 +651,11 @@ export async function registerFunnelPublic(app: FastifyInstance): Promise<void> 
         to: email, name, vehicle, date, time,
         shopName: String(company?.name ?? ''), replyTo: settings.replyTo
       });
+    }
+    /* An estimate is booked now. A drop-off is not, until the shop accepts it. */
+    if (purpose === 'estimate') {
+      if (emailed) await toldByWeb(g.companyId, written.apptId);
+      tellSoon(g.companyId, written.apptId);
     }
 
     return {

@@ -73,7 +73,7 @@
     font:400 10.5px var(--font); color:var(--muted); white-space:nowrap;
     overflow:hidden; text-overflow:ellipsis; margin-top:2px;
   }
-  .aprow { display:flex; align-items:center; gap:6px; margin-top:5px; }
+  .aprow { flex-wrap:wrap; display:flex; align-items:center; gap:6px; margin-top:5px; }
   .apro {
     white-space:nowrap; font:400 9.5px var(--font); font-variant-numeric:tabular-nums;
     border-radius:3px; padding:1px 5px;
@@ -199,7 +199,8 @@
   <div class="dbody" id="dBody"></div>
 </aside>
 
-<script src="/shell.js?v=15"></script>
+<script src="/shell.js?v=16"></script>
+<script src="/appt.js?v=1"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc;
@@ -214,13 +215,14 @@
      the name away — and picking it first threw it away when you changed your
      mind. The values are held here and put back after each redraw. */
   var BOOK_DRAFT = {};
-  var DRAFT_FIELDS = ['bName', 'bPhone', 'bVehicle', 'bTime', 'bWho', 'bNote', 'bSrc', 'bRep', 'bRef', 'bRKind', 'bRName', 'bRPhone'];
+  var DRAFT_FIELDS = ['bName', 'bPhone', 'bVehicle', 'bTime', 'bWho', 'bNote', 'bEmail', 'bSrc', 'bRep', 'bRef', 'bRKind', 'bRName', 'bRPhone'];
 
   function stashDraft() {
     DRAFT_FIELDS.forEach(function (id) {
       var el = $(id);
       if (el) BOOK_DRAFT[id] = el.value;
     });
+    if ($('bTexts')) BOOK_DRAFT.texts = $('bTexts').checked;
   }
 
   function restoreDraft() {
@@ -228,6 +230,7 @@
       var el = $(id);
       if (el && BOOK_DRAFT[id]) el.value = BOOK_DRAFT[id];
     });
+    if ($('bTexts')) $('bTexts').checked = !!BOOK_DRAFT.texts;
   }
 
   var TONE = {
@@ -422,7 +425,7 @@
         mine.map(function (a) {
           var isPast = wall(a.starts_at).getTime() < now;
           return '<div class="appt' + (isPast ? ' past' : '') + '" data-appt="' + a.id + '" ' +
-            'style="border-left:2px solid ' + TONE[a.kind] + '">' +
+            'style="border-left:2px solid ' + TONE[a.kind] + (a.confirm && a.confirm.flagged ? ';box-shadow:inset 0 0 0 1px var(--stopped)' : '') + '">' +
             '<div style="display:flex;align-items:baseline;gap:7px">' +
             '<div class="apptime">' + timeOf(a.starts_at) + '</div>' +
             '<div class="apptype" style="color:' + TONE[a.kind] + '">' + esc(kindLabel(a.kind)) + '</div>' +
@@ -447,7 +450,7 @@
             (a.ro_number ? 'var(--muted)' : 'var(--dim)') + ';border:1px ' +
             (a.ro_number ? 'solid' : 'dashed') + ' var(--line)">' +
             (a.ro_number ? 'RO ' + esc(a.ro_number) : a.lead_number ? 'Lead ' + esc(a.lead_number) : 'No RO yet') + '</div>' +
-            '<div class="aprem">' + (a.remind_1d || a.remind_12h ? 'texts on' : 'no texts') + '</div>' +
+            '<div class="aprem">' + Appt.chip(a.confirm) + '</div>' +
             '</div></div>';
         }).join('') +
         (mine.length ? '' : '<div class="daynone">' +
@@ -468,7 +471,7 @@
     Array.prototype.forEach.call($('week').querySelectorAll('[data-cancel]'), function (b) {
       b.addEventListener('click', function (e) {
         e.stopPropagation();
-        if (!confirm('Cancel this appointment?')) return;
+        if (!confirm('Cancel this appointment? If the customer was told about it, they are told it is cancelled.')) return;
         b.disabled = true;
         api('/api/schedule/' + b.dataset.cancel, { method: 'DELETE' })
           .then(load)
@@ -619,6 +622,7 @@
     h.push('<div class="grid2">' +
       '<div><label class="fl">Name</label><input type="text" id="bName" style="width:100%"></div>' +
       '<div><label class="fl">Phone</label><input id="bPhone" type="tel" style="width:100%"></div>' +
+      '<div><label class="fl" for="bEmail">Email</label><input id="bEmail" type="email" style="width:100%"></div>' +
       '<div><label class="fl">Vehicle</label><input type="text" id="bVehicle" placeholder="2020 Silverado" style="width:100%"></div>' +
       '<div><label class="fl">Time</label><input id="bTime" type="time" value="09:00" style="width:100%"></div>' +
       '<div><label class="fl">Who is it for</label><select id="bWho" style="width:100%">' +
@@ -629,6 +633,7 @@
       '</div>' +
       '<div style="margin-top:12px"><label class="fl">Note</label>' +
       '<textarea id="bNote" maxlength="2000" placeholder="Hail damage, wants an estimate"></textarea></div>' +
+      '<div style="margin-top:12px">' + Appt.agree('bTexts', META.texting ? META.consentWording : null) + '</div>' +
       '<div id="bMatch" style="margin-top:12px"></div>' +
       '<div id="bLead" style="margin-top:12px"' + (raises(BOOK_KIND) && !BOOK_LINK ? '' : ' hidden') + '>' +
       leadFields(function () { renderBooking(); }) + '</div>');
@@ -796,6 +801,8 @@
         startsAt: PICKED + 'T' + ($('bTime').value || '09:00'),
         customerName: name,
         phone: $('bPhone').value.trim() || undefined,
+        email: $('bEmail').value.trim() || undefined,
+        textsOk: !!($('bTexts') && $('bTexts').checked) || undefined,
         vehicleText: $('bVehicle').value.trim() || undefined,
         note: $('bNote').value.trim() || undefined,
         assignedUserId: $('bWho') && $('bWho').value ? Number($('bWho').value) : undefined,
@@ -845,19 +852,23 @@
     [['Phone', a.phone], ['Vehicle', a.vehicle_text || a.ro_vehicle],
      ['For', who ? who.display_name : null], ['Booked over', a.override_note],
      ['Repair order', a.ro_number], ['Lead', a.lead_number], ['Sales rep', a.lead_owner],
-     ['Status', a.status_label], ['Reminders', a.remind_1d || a.remind_12h ? 'on' : 'off']
+     ['Status', a.status_label], ['Email', a.email]
     ].concat(DATA.canBook === false ? [['Note', a.note]] : []).forEach(function (p) {
       h.push('<div><div class="f-l">' + esc(p[0]) + '</div><div class="f-v">' +
         esc(p[1] || '—') + '</div></div>');
     });
     h.push('</div>');
 
+    if (a.confirm) h.push('<div class="sec">Confirmation</div><div id="aConfirm"></div>');
     if (a.ro_id) h.push('<div class="row" style="margin-top:16px">' +
       '<a class="btn btn-ghost" href="/board.html?ro=' + a.ro_id + '">Open the file</a></div>');
     if (a.lead_id && !a.lead_deleted_at && META.canLead) h.push('<div class="row" style="margin-top:9px">' +
       '<a class="btn btn-ghost" href="/crm.html?lead=' + a.lead_id + '">Open the lead</a></div>');
 
-    if (DATA.canBook === false) { $('dBody').innerHTML = h.join(''); return; }
+    var reopen = function () { return load().then(function () { openAppt(id); }); };
+    if (DATA.canBook === false) { $('dBody').innerHTML = h.join(''); Appt.box($('aConfirm'), a.confirm, null, false); return; }
+
+    h.push('<div class="sec">Texts with the customer</div><div id="aTexts"></div>');
 
     h.push('<div class="sec">Note</div><textarea id="aNote" aria-label="Note" maxlength="2000" placeholder="Add a note" style="width:100%"></textarea>' +
       '<div class="row" style="margin-top:9px"><button class="btn btn-ghost" id="aNoteSave">Save note</button><span class="msg" id="aNoteMsg" role="status" style="margin:0"></span></div>');
@@ -887,6 +898,8 @@
       '<div class="msg" id="aMsg"></div>');
 
     $('dBody').innerHTML = h.join('');
+    Appt.box($('aConfirm'), a.confirm, (a.confirm && a.confirm.phone) || a.phone, true, reopen);
+    Appt.thread($('aTexts'), 'schedule', id);
 
     if ($('aLeadNotes')) api('/api/leads/' + a.lead_id).then(function (d) {
       var box = $('aLeadNotes'); if (!box) return;
@@ -943,7 +956,7 @@
     }
 
     $('cancelAppt').addEventListener('click', function () {
-      if (!confirm('Cancel this appointment?')) return;
+      if (!confirm('Cancel this appointment? If the customer was told about it, they are told it is cancelled.')) return;
       var btn = $('cancelAppt');
       btn.disabled = true;
       api('/api/schedule/' + id, { method: 'DELETE' })

@@ -105,7 +105,9 @@ function plans(from: string, to: string, src: number, dst: number): Plan[] {
     { table: 'referral_payouts', id: true, refs: { lead_id: 'leads', referrer_id: 'referrers', ro_id: 'repair_orders' }, parent: 'lead_id' },
 
     /* ---- schedule and website requests. The Google event stays the source's. */
-    { table: 'appointments', id: true, refs: { ro_id: 'repair_orders', lead_id: 'leads' }, set: { gcal_event_id: 'NULL' } },
+    { table: 'appointments', id: true, refs: { ro_id: 'repair_orders', lead_id: 'leads' },
+      /* Off in a copy, or both shops would ask the customer. A move switches it back on, in transfer.ts. */
+      set: { gcal_event_id: 'NULL', remind_1d: '0' } },
     { table: 'employee_time_off', id: true, match: `SELECT MIN(t.id) FROM ${to}.employee_time_off t
         WHERE t.user_id = s.user_id AND t.starts_on = s.starts_on AND t.ends_on = s.ends_on AND t.start_time <=> s.start_time
           AND (t.cancelled_at IS NULL) = (s.cancelled_at IS NULL)` },

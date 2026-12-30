@@ -79,10 +79,10 @@
     var extra = '';
     if (appt) extra += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:6px;font:400 12px var(--font)"><span style="' + LAB + '">' + ({ drop: 'Drop-off', estimate: 'Eval', pickup: 'Pick up' }[appt.kind] || C.esc(appt.kind)) + '</span><span>' + C.esc(C.when(C.wall(appt.starts_at))) + '</span>' +
       '<span data-cancel="' + appt.id + '" style="margin-left:auto;font:500 11px var(--font);color:var(--stopped);cursor:pointer">Cancel appointment</span>' +
-      (appt.note ? '<span style="flex-basis:100%;color:var(--muted);overflow-wrap:anywhere">' + C.esc(appt.note) + '</span>' : '') + '</div>';
+      (appt.note ? '<span style="flex-basis:100%;color:var(--muted);overflow-wrap:anywhere">' + C.esc(appt.note) + '</span>' : '') + '</div><div id="lConfirm"></div>';
     if (cb) extra += '<div style="font:400 12px var(--font);color:' + (new Date(cb.due_at) < new Date() ? 'var(--stopped)' : 'var(--acc)') + '">Callback ' + C.esc(C.when(new Date(cb.due_at))) + (cb.note ? ' · ' + C.esc(cb.note) : '') + '</div>';
     if (lost) extra += '<div style="font:400 12px var(--font);color:var(--stopped)">Lost: ' + C.esc(l.lost_reason || '—') + '</div>';
-    extra += '<div id="lWork"></div><div id="lPhotos"></div><div id="tfLead"></div>';
+    extra += '<div><div style="' + LAB + ';margin-bottom:8px">Texts with the customer</div><div id="lTexts"></div></div><div id="lWork"></div><div id="lPhotos"></div><div id="tfLead"></div>';
     var lad = ln.ladderMin || [60, 240, 1440], q = Number(l.quiet_hours || 0) * 60, stopped = !!appt || !!l.ro_id || lost || (C.meta.closed || []).indexOf(st.key) >= 0;
     var step = stopped ? 0 : q >= lad[2] ? 3 : q >= lad[1] ? 2 : q >= lad[0] ? 1 : 0;
     var who = [d.ownerName || 'Lead owner', ln.step2Who || 'Sales managers', 'Owner'];
@@ -127,6 +127,9 @@
   function after(msg) { if (msg) C.toast(msg); draw(); C.refresh(); }
   function wire() {
     var el = host(), l = L.d.lead;
+    var booked = (L.d.appointments || []).filter(function (a) { return !a.cancelled_at && C.wall(a.starts_at) >= new Date(); })[0];
+    if (booked) Appt.box(el.querySelector('#lConfirm'), booked.confirm, booked.confirm && booked.confirm.phone, true, function () { after(); });
+    Appt.thread(el.querySelector('#lTexts'), 'leads', L.id);
     WorkOrder.panel(el.querySelector('#lWork'), { lead: L.id, from: 'crm' });
     LeadPhotos.panel(el.querySelector('#lPhotos'), L.id, !!C.me.caps.manageLeads && !l.moved_to_company_id && !l.deleted_at, after);
     Transfer.button(el.querySelector('#tfLead'), { leadId: L.id }, function (mode) { if (mode === 'move') C.closeLead(); C.refresh(); });
@@ -189,7 +192,7 @@
     });
     C.each(el, '[data-cancel]', function (b) {
       b.addEventListener('click', function () {
-        if (!window.confirm('Cancel this appointment?')) return;
+        if (!window.confirm('Cancel this appointment? If the customer was told about it, they are told it is cancelled.')) return;
         C.api('/api/schedule/' + b.dataset.cancel, { method: 'DELETE' }).then(function () { after('Appointment cancelled. The day has the space back.'); }).catch(C.fail);
       });
     });
@@ -265,7 +268,9 @@
     var now = new Date(), week = 0, turn = 0, who = l.owner_user_id ? String(l.owner_user_id) : '', note = (cur && cur.note) || '';
     var startOf = function (w) { return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7 * w); };
     var fetchWeek = function (w) { return C.api('/api/schedule?from=' + iso(startOf(w)) + '&days=7'); };
-    Promise.all([fetchWeek(0), C.api('/api/config/hours')]).then(function (x) {
+    var texts = false, wording = null;
+    Promise.all([fetchWeek(0), C.api('/api/config/hours'), C.api('/api/leads/' + l.id + '/sms').catch(function () { return {}; })]).then(function (x) {
+      if (x[2].on && x[2].canConfirm) wording = x[2].consentWording;
       var s = x[0], hours = (x[1] && x[1].hours) || [];
       var dayHours = function (day) {
         var r = hours.filter(function (h) { return Number(h.dow) === day.getDay(); })[0];
@@ -316,7 +321,7 @@
             return '<div style="display:flex;flex-direction:column;gap:4px;min-width:0"><div style="padding:6px 4px;text-align:center;display:flex;flex-direction:column;gap:2px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--surf)"><span style="font:500 12px var(--font)">' + day.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' }) + '</span>' +
               '<span style="font:400 10.5px var(--font);color:' + (full ? 'var(--stopped)' : 'var(--dim)') + '">' + (cap ? (full ? 'Full' : (cap - used) + ' left') : used + ' booked') + '</span></div>' + slots.join('') + '</div>';
           }).join('') + '</div>' +
-          '<label style="' + FLD + '">Note for this appointment<textarea id="bNote" rows="2" maxlength="2000" placeholder="Hail damage, wants an estimate" style="' + INP + ';resize:vertical">' + C.esc(note) + '</textarea></label>' +
+          '<label style="' + FLD + '">Note for this appointment<textarea id="bNote" rows="2" maxlength="2000" placeholder="Hail damage, wants an estimate" style="' + INP + ';resize:vertical">' + C.esc(note) + '</textarea></label>' + Appt.agree('bTexts', wording) +
           '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font:400 11px var(--font);color:var(--dim)">' + (cap ? 'Day limit ' + cap + ' ' + ({ drop: 'drop-offs', estimate: 'evals', pickup: 'pick ups' })[KIND] + ', shared with the schedule and the web booking form.' : 'Open hours only, from Shop hours.') + '</span>' +
           '<select id="bWho" style="' + INP + ';font-size:11.5px;padding:5px 8px"><option value="">Assigned to…</option>' + (C.staff || []).map(function (p) { return '<option value="' + p.userId + '"' + (who === String(p.userId) ? ' selected' : '') + '>' + C.esc(p.name) + '</option>'; }).join('') + '</select>' +
           '<span style="margin-left:auto;font:500 12px var(--font)">' + (pick ? LABEL[KIND] + ' ' + C.esc(C.when(pick)) : 'Pick a slot') + '</span>' +
@@ -324,6 +329,7 @@
         var g0 = document.getElementById('bGrid'), sx = g0 ? g0.scrollLeft : 0, sy = g0 ? g0.scrollTop : 0;
         var m = modal('1060px', h), g1 = m.querySelector('#bGrid'); g1.scrollLeft = sx; g1.scrollTop = sy;
         C.each(m, '[data-week]', function (b) { b.addEventListener('click', function () { goWeek(Number(b.dataset.week)); }); });
+        var tx = m.querySelector('#bTexts'); if (tx) { tx.checked = texts; tx.addEventListener('change', function () { texts = tx.checked; }); }
         m.querySelector('#bNote').addEventListener('input', function (e) { note = e.target.value; });
         m.querySelector('#bWho').addEventListener('change', function (e) { who = e.target.value; });
         C.each(m, '[data-kind]', function (b) { b.addEventListener('click', function () { if (KIND !== b.dataset.kind) { KIND = b.dataset.kind; pick = null; render(); } }); });
@@ -333,7 +339,7 @@
       var go = function (ov, m) {
         var p = function (n) { return String(n).padStart(2, '0'); };
         var body = { startsAt: iso(pick) + ' ' + p(pick.getHours()) + ':' + p(pick.getMinutes()) + ':00', kind: KIND, durationMin: KIND === 'estimate' ? 45 : 30, override: ov,
-          assignedUserId: who ? Number(who) : undefined, replaces: cur ? cur.id : undefined, note: note.trim() || undefined };
+          assignedUserId: who ? Number(who) : undefined, replaces: cur ? cur.id : undefined, textsOk: texts || undefined, note: note.trim() || undefined };
         C.api('/api/leads/' + l.id + '/appointment', { method: 'POST', body: JSON.stringify(body) })
           .then(function () { C.closeModal(); after(LABEL[KIND] + (cur ? ' moved to ' : ' booked for ') + C.when(pick) + '.'); })
           .catch(function (e) {
@@ -350,7 +356,7 @@
      referral, and where it goes. Matching on phone/email against referrers and
      clients happens when a new referrer is typed. */
   C.newLead = function () {
-    var N = { src: 'phone', ref: '', newRef: false }, pics = LeadPhotos.picker(), busy = false;
+    var N = { src: 'phone', ref: '', newRef: false, texts: false }, pics = LeadPhotos.picker(), busy = false;
     var SRC = [['website', 'Internet'], ['walk-in', 'Walk-in'], ['phone', 'Phone'], ['referral', 'Referral'], ['sales app', 'Field sales']];
     C.api('/api/referrers').then(function (rd) {
       var refs = rd.referrers;
@@ -381,11 +387,12 @@
             '<label style="' + FLD + '">Their email<input id="rEmail" style="' + INP + '"></label><label style="' + FLD + ';grid-column:1/-1">Company / agency<input id="rCompany" style="' + INP + '"></label>' +
             '<div id="rMatch" style="grid-column:1/-1"></div></div>';
         }
-        h += '<label style="' + FLD + '">Note<textarea id="nNote" rows="2" maxlength="2000" style="' + INP + ';resize:vertical"></textarea></label><div id="nPhotos"></div>' +
+        h += '<label style="' + FLD + '">Note<textarea id="nNote" rows="2" maxlength="2000" style="' + INP + ';resize:vertical"></textarea></label>' + Appt.agree('nTexts', C.meta.consentWording) + '<div id="nPhotos"></div>' +
           '<div style="display:flex;align-items:center;gap:12px;padding-top:4px;border-top:1px solid var(--line)"><span id="nGoes" style="font:400 11.5px var(--font);color:var(--muted);padding-top:12px">Goes to ' + C.esc(N.src === 'sales app' ? 'the rep who wrote it' : (lane.route || 'sales managers, round robin').toLowerCase()) + '</span>' +
           '<span id="nGo" style="margin-left:auto;margin-top:12px;font:500 11.5px var(--font);color:var(--bg);background:var(--acc);border-radius:4px;padding:8px 16px;cursor:pointer">Create lead</span></div>';
         var m = modal('620px', h);
         Object.keys(keep).forEach(function (k) { var e = m.querySelector('#' + k); if (e) e.value = keep[k]; });
+        var tx = m.querySelector('#nTexts'); if (tx) { tx.checked = N.texts; tx.addEventListener('change', function () { N.texts = tx.checked; }); }
         pics.mount(m.querySelector('#nPhotos'));
         var goes = m.querySelector('#nGoes').textContent, r1 = m.querySelector('#nRep'), r2 = m.querySelector('#nRep2');
         var seeReps = function () {
@@ -422,6 +429,7 @@
             vehicleText: [m.querySelector('#nVeh').value.trim(), m.querySelector('#nVin').value.trim().toUpperCase()].filter(Boolean).join(' · ') || undefined,
             damageNote: m.querySelector('#nNote').value.trim() || undefined, source: N.src,
             campaign: m.querySelector('#nCamp') ? m.querySelector('#nCamp').value.trim() || undefined : undefined };
+          if (N.texts) body.textsOk = true;
           if (r1.value) body.ownerUserId = Number(r1.value);
           if (r2.value) {
             if (!r1.value) return C.toast('Pick salesperson 1 too.');

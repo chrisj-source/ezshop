@@ -301,6 +301,7 @@ async function settle(c: Connection, a: Shop, b: Shop, id: number, sel: Selectio
   await c.query(`UPDATE ${b.db}.sms_messages t ${mapped('sms_messages')} AND m.new_id = t.id AND m.is_new = 0
     JOIN ${a.db}.sms_messages s ON s.id = m.old_id JOIN ${b.db}.shop_import_map r ON r.source_company_id = ${a.id} AND r.table_name = 'repair_orders' AND r.old_id = s.ro_id
     SET t.ro_id = r.new_id`);
+  if (move) await c.query(`UPDATE ${b.db}.appointments t ${mapped('appointments')} AND m.new_id = t.id JOIN ${a.db}.appointments s ON s.id = m.old_id SET t.remind_1d = s.remind_1d`);
   /* A customer switched off here, by an earlier move or by hand, is wanted again. */
   await c.query(`UPDATE ${b.db}.clients t ${mapped('clients')} AND m.new_id = t.id SET t.active = 1`);
   /* The customer already had this record at the target when they were sent earlier. */
@@ -320,7 +321,7 @@ async function lockSource(c: Connection, a: Shop, b: Shop, id: number, sel: Sele
   await c.query(`DELETE FROM ${db}.commission_reviews WHERE decided_at IS NULL AND ro_id IN (${R})`);
   await c.query(`UPDATE ${db}.parts_lines SET return_cleared_at = NOW() WHERE return_flagged_at IS NOT NULL AND return_cleared_at IS NULL AND ro_id IN (${R})`);
   await c.query(`UPDATE ${db}.ro_mentions SET cleared_at = NOW() WHERE cleared_at IS NULL AND ro_id IN (${R})`);
-  await c.query(`UPDATE ${db}.appointments SET cancelled_at = NOW() WHERE cancelled_at IS NULL AND starts_at >= NOW() AND (ro_id IN (${R}) OR lead_id IN (${L}))`);
+  await c.query(`UPDATE ${db}.appointments SET cancelled_at = NOW(), cancel_told = 1 WHERE cancelled_at IS NULL AND starts_at >= NOW() AND (ro_id IN (${R}) OR lead_id IN (${L}))`);
   /* A held website booking is answered from the other shop now. */
   await c.query(`UPDATE ${db}.funnel_requests SET state = 'lapsed', answered_at = NOW(), answered_by = ?, answered_name = ? WHERE state = 'held' AND (ro_id IN (${R}) OR lead_id IN (${L}))`, [actor.id, actor.name]);
 

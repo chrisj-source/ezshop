@@ -751,7 +751,8 @@
 <div id="coPrint" aria-hidden="true"></div>
 
 <script src="/photos.js?v=6"></script>
-<script src="/shell.js?v=15"></script>
+<script src="/shell.js?v=16"></script>
+<script src="/appt.js?v=1"></script>
 <script src="/tags.js?v=1"></script>
 <script src="/transfer.js?v=2"></script>
 <script src="/work-order.js?v=2"></script>
@@ -1610,6 +1611,8 @@
       'title="' + esc(f.holdReason || 'On hold') + '">Hold</span>';
     if (f.textsNew) out += '<span class="flag" style="color:var(--acc);border:1px solid var(--acc)" ' +
       'title="' + f.textsNew + ' new text' + (f.textsNew === 1 ? '' : 's') + ' from the customer">Text</span>';
+    if (f.appt && f.appt.flagged) out += '<span class="flag" style="color:var(--stopped);border:1px solid var(--stopped)" ' +
+      'title="' + esc(f.appt.kind + ' ' + dropLabel(f.appt.at)) + '">' + esc(f.appt.label) + '</span>';
     if (f.partsWaiting) out += '<span class="flag" style="color:var(--blocked);border:1px solid var(--blocked)" ' +
       'title="' + f.partsWaiting + ' gating part' + (f.partsWaiting === 1 ? '' : 's') + ' outstanding">Parts</span>';
     if (f.supplementsOpen) out += '<span class="flag" style="color:var(--move);border:1px solid var(--move)" ' +
@@ -2158,7 +2161,8 @@
           '<span class="comewhen"' + (c.late ? ' style="color:var(--stopped)" title="The drop-off time has passed"' : '') + '>' + esc(dropLabel(c.at)) + '</span>' +
           '<span class="comewho">' + esc(c.customer) + '</span>' +
           '<span class="comeveh">' + esc(c.vehicle || 'No vehicle given') + '</span>' +
-          '<span class="sub">' + esc([c.leadNumber ? 'Lead ' + c.leadNumber : null, c.phone, c.rep].filter(Boolean).join(' \u00b7 ')) + '</span></a>';
+          '<span class="sub">' + esc([c.leadNumber ? 'Lead ' + c.leadNumber : null, c.phone, c.rep].filter(Boolean).join(' \u00b7 ')) + ' ' + Appt.chip(c.confirm) + '</span></a>' +
+          (c.confirm && c.confirm.flagged && c.phone ? '<div style="padding:0 16px 10px">' + Appt.callLink(c.phone) + '</div>' : '');
       }).join('') +
       (list.length > few && !q ? '<button class="btn btn-ghost" id="comeAll" style="margin:8px 16px">' + (COMING_ALL ? 'Show fewer' : 'Show all ' + list.length) + '</button>' : '');
     if ($('comeAll')) $('comeAll').addEventListener('click', function () { COMING_ALL = !COMING_ALL; renderComing(); });
@@ -3441,6 +3445,9 @@
     /* ---- right column: what you do to the file ---- */
     var R = [];
 
+    var ap = ((FILES || []).filter(function (x) { return x.id === OPEN; })[0] || {}).appt;
+    if (ap) R.push('<div class="sec">Appointment</div><div class="sub" style="text-transform:none;letter-spacing:0;margin-bottom:8px"><a href="/schedule.html?day=' + ap.at.slice(0, 10) + '&appt=' + ap.id + '" style="color:var(--acc)">' +
+      esc(ap.kind.charAt(0).toUpperCase() + ap.kind.slice(1) + ', ' + dropLabel(ap.at)) + '</a></div><div id="apConfirm"></div>');
     R.push('<div class="sec">Update this RO</div>');
     R.push('<div class="stack"><select id="newStatus" style="width:100%">' +
       '<option value="">Select a new status…</option>' + statusOptions(null, canEnd(d)) + '</select>' +
@@ -4465,6 +4472,7 @@
         if (el) el.innerHTML = '<div class="sub">' + esc(e.message) + '</div>';
       });
     }
+    paintAppt(id);
     if (ME.caps.viewCustomerContact) loadSms(id);
     if (ME.caps.viewBills) loadBills(id);
     if (ME.features.indexOf('extinv') >= 0) loadInvoices(id);
@@ -4569,6 +4577,7 @@
     approved: 'Approved', parts_ordered: 'Parts Ordered', parts_backordered: 'Parts Backordered',
     lane_pdr: 'PDR', lane_body: 'Body', lane_paint: 'Paint', lane_reassembly: 'Reassembly',
     sublet: 'At Sublet', lane_buff: 'Buff', detail: 'Final Detail', final_qc: 'Final QC',
+    appt_booked: 'Appointment booked', appt_confirm: 'Asked to confirm', appt_moved: 'Appointment moved', appt_cancelled: 'Appointment cancelled',
     payment: 'Payment verification', contacted: 'Customer Contacted', ready: 'Vehicle Ready', picked: 'Picked Up'
   };
 
@@ -4604,6 +4613,14 @@
     }).catch(function (e) {
       var el = $('smsSec');
       if (el) el.innerHTML = '<div class="sub">' + esc(e.message) + '</div>';
+    });
+  }
+
+  /* The next appointment on the car, and whether the customer has confirmed it. */
+  function paintAppt(id) {
+    var f = (FILES || []).filter(function (x) { return x.id === id; })[0], a = f && f.appt;
+    if (a && $('apConfirm')) Appt.box($('apConfirm'), a, a.phone, a.may, function () {
+      load().then(function () { if (OPEN === id) paintAppt(id); }).catch(function () {});
     });
   }
 

@@ -21,6 +21,8 @@ import { registerDocuments } from './routes/documents';
 import { registerParts } from './routes/parts';
 import { registerAdmin } from './routes/admin';
 import { registerCheckin } from './routes/checkin';
+import { registerApptTexts } from './routes/appt-texts';
+import { startAppointments } from './lib/confirm';
 import { registerClients } from './routes/clients';
 import { registerEms } from './routes/ems';
 import { registerLeads } from './routes/leads';
@@ -137,6 +139,7 @@ async function main(): Promise<void> {
   /* Each shop's Twilio account (platform admin), and Twilio's two webhooks —
      public, authorised by the signature against that shop's own token. */
   await registerSms(app);
+  await registerApptTexts(app);
   await registerTexts(app);
   /* Locations: a parent shop and the shops under it, plus per-shop tax. */
   await registerLocations(app);
@@ -261,6 +264,9 @@ async function main(): Promise<void> {
   /* Website requests holding a slot nobody answered, and holds the shop's own
      hours no longer cover. Quarter-hourly. */
   startFunnelHolds();
+
+  /* Appointments: what the customer is told, asking them to confirm, and flagging the ones who have not. */
+  startAppointments();
 
   /* Generated / sent / paid from each switched-on shop's invoicing database. Hourly. */
   startInvoiceSync(app.log);

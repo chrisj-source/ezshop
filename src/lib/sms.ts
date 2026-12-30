@@ -6,7 +6,8 @@ import { texec, tq, tqOne } from '../db/tenant';
 import { notify } from '../notify';
 import { companyFeatures } from '../middleware/context';
 import { seal, unseal } from './secretbox';
-import { mayContact, normalise } from './consent';
+import { customerAnswered, sendFailed } from './confirm';
+import { ConsentScope, mayContact, normalise } from './consent';
 import { suppressionState, noteSuppressionHit, suppress, release } from './suppression';
 
 /**
@@ -165,6 +166,8 @@ export interface SendResult { ok: boolean; id: number | null; state: string; rea
 export async function sendSms(companyId: number, to: string, body: string, opts: {
   purpose: 'transactional' | 'marketing' | 'test' | 'staff' | 'requested'; roId?: number | null; sentBy?: number | null;
   sentByName?: string | null; triggerKey?: string | null;
+  /** No file yet: whose consent covers it. */
+  scope?: ConsentScope | null;
 }): Promise<SendResult> {
   const dest = normalise('sms', to);
   const text = `${body.trim()}\n${STOP_LINE}`;
@@ -197,7 +200,7 @@ export async function sendSms(companyId: number, to: string, body: string, opts:
      consent on record for the number, so a customer who never had texts on is
      never asked. STOP above still wins. */
   if (opts.purpose !== 'test' && opts.purpose !== 'staff' && opts.purpose !== 'requested') {
-    const c = await mayContact(companyId, 'sms', dest, opts.purpose, opts.roId ?? null);
+    const c = await mayContact(companyId, 'sms', dest, opts.purpose, opts.roId ?? null, opts.scope);
     if (!c.allowed) return refuse(c.reason ?? 'No consent on record for this number.');
   }
 
@@ -265,7 +268,7 @@ export async function receiveSms(at: number, from: string, body: string, sid: st
     for (const s of shops) await suppress(s, 'sms', dest, { reason: 'stop', source: 'reply' });
   } else if (START_WORDS.has(word)) {
     for (const s of shops) await release(s, 'sms', dest, null);
-  }
+  } else if (await customerAnswered(companyId, dest, body, ins.insertId).catch(() => false)) return;
   await notifyReply(companyId, roId, dest, body).catch(() => undefined);
 }
 
@@ -330,7 +333,7 @@ export async function groupShops(companyId: number): Promise<number[]> {
  */
 export async function homeForReply(shops: number[], group: number[], dest: string, before: Date | null = null): Promise<number> {
   const at = await shopForReply(shops, dest, before);
-  if (!dest || group.length === shops.length || await openFileFor(at, dest) || (await leadForNumber(at, dest))?.open
+  if (!dest || group.length === shops.length || await openFileFor(at, dest) || await lastWasNoFile(at, dest, before) || (await leadForNumber(at, dest))?.open
     || await lastTextedFile(at, dest, before)) return at;
   for (const shop of group) {
     if (shops.includes(shop) || !(await companyFeatures(shop)).includes('sms')) continue;
@@ -346,6 +349,15 @@ export async function lastTextedFile(companyId: number, dest: string, before: Da
      WHERE m.destination = ? AND m.direction = 'out' AND m.state NOT IN ('refused','failed')${before ? ' AND m.created_at <= ?' : ''}
      ORDER BY m.created_at DESC, m.id DESC LIMIT 1`, before ? [dest, before] : [dest]).catch(() => null);
   return r ? Number(r.ro_id) : null;
+}
+
+/** Our last text to this customer was about a car with no file yet. */
+async function lastWasNoFile(companyId: number, dest: string, before: Date | null = null): Promise<boolean> {
+  const r = await tqOne<RowDataPacket & { ro_id: number | null }>(companyId, `
+    SELECT ro_id FROM sms_messages WHERE destination = ? AND direction = 'out' AND purpose = 'transactional'
+       AND state NOT IN ('refused','failed')${before ? ' AND created_at <= ?' : ''} ORDER BY created_at DESC, id DESC LIMIT 1`,
+    before ? [dest, before] : [dest]).catch(() => null);
+  return !!r && !r.ro_id;
 }
 
 export const openFileFor = (companyId: number, dest: string) => customerFile(companyId, dest, true);
@@ -372,6 +384,11 @@ export async function leadForNumber(companyId: number, dest: string): Promise<{ 
  */
 export async function fileForNumber(companyId: number, dest: string, before: Date | null = null): Promise<number | null> {
   if (!dest) return null;
+  /* Our last text to them was about a lead or an appointment with no file: that is what this answers. */
+  if (await lastWasNoFile(companyId, dest, before)) {
+    const about = await leadForNumber(companyId, dest);
+    return about?.open && !about.roId ? null : openFileFor(companyId, dest);
+  }
   const last = await lastTextedFile(companyId, dest, before);
   if (last && await tqOne<RowDataPacket>(companyId, 'SELECT id FROM repair_orders WHERE id = ? AND closed_at IS NULL', [last])) return last;
   const open = await openFileFor(companyId, dest);
@@ -383,7 +400,7 @@ export async function fileForNumber(companyId: number, dest: string, before: Dat
 }
 
 /** People holding any of these roles at this shop. */
-async function holders(companyId: number, roles: string[]): Promise<number[]> {
+export async function holders(companyId: number, roles: string[]): Promise<number[]> {
   if (!roles.length) return [];
   const viaRoles = await mq<Array<RowDataPacket & { user_id: number }>>(`
     SELECT DISTINCT mr.user_id FROM membership_roles mr
@@ -412,11 +429,17 @@ export async function replyRouting(companyId: number): Promise<Array<{ target: s
   return rows.map(r => ({ target: r.target, enabled: Number(r.enabled) === 1 }));
 }
 
+/** The salespeople on a lead. */
+export async function leadPeople(companyId: number, leadId: number | null): Promise<number[]> {
+  const l = leadId ? await tqOne<RowDataPacket>(companyId, 'SELECT owner_user_id, sales2_user_id, sales3_user_id FROM leads WHERE id = ?', [leadId]).catch(() => null) : null;
+  return l ? [l.owner_user_id, l.sales2_user_id, l.sales3_user_id].filter(Boolean).map(Number) : [];
+}
+
 async function notifyReply(companyId: number, roId: number | null, dest: string, body: string): Promise<void> {
   const shown = dest.length === 10 ? `(${dest.slice(0, 3)}) ${dest.slice(3, 6)}-${dest.slice(6)}` : dest;
   if (!roId) {
-    const ids = await holders(companyId, ['front_office']);
     const lead = await leadForNumber(companyId, dest);
+    const ids = [...new Set([...await holders(companyId, ['front_office']), ...await leadPeople(companyId, lead?.id ?? null)])];
     await notify({ companyId, event: 'sms.reply', leadId: lead?.id ?? null,
       title: lead ? `Text from ${lead.name || shown} — lead ${lead.number}` : `Text from ${shown} — no file`,
       body: body.slice(0, 280), directUserIds: ids, onlyDirect: true,
@@ -442,4 +465,5 @@ export async function statusCallback(companyId: number, sid: string, status: str
   if (!cur) return;
   await texec(companyId, 'UPDATE sms_messages SET state = ?, reason = COALESCE(?, reason) WHERE id = ?',
     [state, error ? `Twilio error ${error}` : null, cur.id]);
+  if (state === 'failed') await sendFailed(companyId, Number(cur.id)).catch(() => undefined);
 }

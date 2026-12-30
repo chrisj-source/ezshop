@@ -195,7 +195,9 @@ window.Shell = (function () {
     if (bell) {
       /* Shown here if they may read texts here. The count shows it if only another location has them. */
       var texts = ME.features.indexOf('sms') >= 0 && ME.caps.viewCustomerContact;
-      bell.innerHTML = '<button class="bellbtn" id="textsBtn"' + (texts ? '' : ' hidden style="display:none"') + ' aria-label="Texts from customers" aria-expanded="false">' +
+      bell.innerHTML = '<button class="bellbtn" id="confirmBtn" hidden style="display:none" aria-label="Appointments to confirm" aria-expanded="false">' +
+          '<span class="bellglyph">Confirm</span><span class="badge" id="confirmBadge" style="background:var(--stopped)">0</span></button>' +
+        '<button class="bellbtn" id="textsBtn"' + (texts ? '' : ' hidden style="display:none"') + ' aria-label="Texts from customers" aria-expanded="false">' +
           '<span class="bellglyph">Texts</span><span class="badge" id="textsBadge" hidden>0</span></button>' +
         '<button class="bellbtn" id="bellBtn" aria-label="Notifications">' +
         '<span class="bellglyph">Inbox</span><span class="badge" id="bellBadge" hidden>0</span></button>' +
@@ -209,13 +211,16 @@ window.Shell = (function () {
         'text-decoration:none">See all messages</a></div></div>' +
         '<div class="inbox" id="texts" hidden><div class="inboxhead"><div class="inboxtitle">Texts from customers</div>' +
           '<button class="markall" id="textsAll">Show all</button></div>' +
-          '<div class="inboxlist" id="textsList"></div></div>';
+          '<div class="inboxlist" id="textsList"></div></div>' +
+        '<div class="inbox" id="confirms" hidden><div class="inboxhead"><div class="inboxtitle">Appointments to confirm</div></div>' +
+          '<div class="inboxlist" id="confirmList"></div></div>';
       mountTexts();
+      mountConfirms();
 
       document.getElementById('bellBtn').addEventListener('click', function (e) {
         e.stopPropagation();
         var box = document.getElementById('inbox');
-        shutTexts();
+        shutTexts(); shutConfirms();
         if (box.hidden) { box.hidden = false; loadInbox(); }
         else box.hidden = true;
       });
@@ -441,6 +446,7 @@ window.Shell = (function () {
     btn.addEventListener('click', function (e) {
       e.stopPropagation();
       document.getElementById('inbox').hidden = true;
+      shutConfirms();
       if (!box.hidden) return shutTexts();
       box.hidden = false;
       btn.setAttribute('aria-expanded', 'true');
@@ -453,6 +459,53 @@ window.Shell = (function () {
       TEXTS_ALL = !TEXTS_ALL;
       loadTexts();
     });
+  }
+
+  /* ---------------------------------------- appointments nobody has confirmed */
+  function shutConfirms() {
+    var box = document.getElementById('confirms');
+    if (!box || box.hidden) return;
+    box.hidden = true;
+    document.getElementById('confirmBtn').setAttribute('aria-expanded', 'false');
+  }
+
+  function mountConfirms() {
+    var btn = document.getElementById('confirmBtn'), box = document.getElementById('confirms');
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      document.getElementById('inbox').hidden = true;
+      shutTexts();
+      if (!box.hidden) return shutConfirms();
+      box.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+      loadConfirms();
+    });
+    document.addEventListener('click', function (e) { if (!box.contains(e.target)) shutConfirms(); });
+  }
+
+  function loadConfirms() {
+    var list = document.getElementById('confirmList');
+    return api('/api/appointments/unconfirmed').then(function (d) {
+      if (!d.items.length) { list.innerHTML = '<div class="inboxempty">Nothing to confirm.</div>'; return; }
+      list.innerHTML = d.items.map(function (a) {
+        var t = wall(a.at.replace(' ', 'T'));
+        return '<div class="inboxrow" style="cursor:default;grid-template-columns:1fr"><div class="inboxbody">' +
+          '<div class="inboxt"><a href="/schedule.html?day=' + a.at.slice(0, 10) + '&appt=' + a.id + '" style="color:inherit">' + esc(a.name) + '</a></div>' +
+          '<div class="inboxb">' + esc(a.kind.charAt(0).toUpperCase() + a.kind.slice(1) + ', ' + t.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) + ' at ' +
+            t.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + (a.vehicle ? '. ' + a.vehicle : '')) + '</div>' +
+          '<div class="inboxm" style="color:var(--stopped)">' + esc(a.label + (a.note ? '. ' + a.note : '')) + '</div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' +
+          (a.phone ? '<a class="btn btn-solid" style="text-decoration:none;display:inline-flex;align-items:center" href="tel:' + esc(String(a.phone).replace(/[^\d+]/g, '')) + '">Call ' + esc(phoneText(String(a.phone).replace(/\D/g, '').slice(-10))) + '</a>' : '') +
+          '<button class="btn btn-ghost" data-ok="' + a.id + '">Mark confirmed</button></div></div></div>';
+      }).join('');
+      Array.prototype.forEach.call(list.querySelectorAll('[data-ok]'), function (b) {
+        b.addEventListener('click', function (e) {
+          e.stopPropagation(); b.disabled = true;
+          api('/api/schedule/' + b.dataset.ok + '/confirm', { method: 'POST', body: JSON.stringify({ state: 'confirmed' }) })
+            .then(loadConfirms).then(refreshCount).catch(function (x) { b.disabled = false; b.textContent = x.message; });
+        });
+      });
+    }).catch(function (e) { list.innerHTML = '<div class="inboxempty">' + esc(e.message) + '</div>'; });
   }
 
   function phoneText(p) {
@@ -504,6 +557,11 @@ window.Shell = (function () {
       var t = document.getElementById('textsBadge'), tb = document.getElementById('textsBtn');
       if (tb && d.texts !== null) { tb.hidden = false; tb.style.display = ''; }
       if (t) { t.textContent = d.texts || 0; t.hidden = !d.texts; }
+      var cb = document.getElementById('confirmBtn');
+      if (cb) {
+        document.getElementById('confirmBadge').textContent = d.confirm || 0;
+        cb.hidden = !d.confirm; cb.style.display = d.confirm ? '' : 'none';
+      }
     }).catch(function () {});
   }
 

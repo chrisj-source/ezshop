@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.45**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.46**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -226,6 +226,8 @@ review link). Do not use it for anything the customer did not tap for.
   text it answers. If the location texted knows nothing of the customer, it goes to the location with their
   open file (`homeForReply`).
 - STOP and START are kept at every location on that number, and only those.
+- **A car with no file yet passes `scope`** (the lead, its appointments) to `sendSms` and `mayContact`. Without it, consent
+  given for one car would cover another.
 - **Phone numbers are ten digits** in `consents`, `suppressions` and
   `sms_messages`. Both `normalise()`s drop a leading 1.
 
@@ -323,6 +325,24 @@ A return or a sublet does not: that car is already here.
   and the referrer. Do not give either its own rules.
 - **A phone number with exactly one open lead joins it** instead of making a second one.
 - **Converting a lead puts its appointments on the new file.**
+
+## Appointment confirmations
+
+Built 30 Dec 2026, a0.8.46 (`lib/confirm.ts`, `routes/appt-texts.ts`, `web/appt.js`, tenant 066). Drop offs, pick ups,
+vehicle returns and estimates. The customer is told when one is booked, moved or cancelled, and asked to confirm 24 hours before.
+
+- **`tellCustomer` is the only thing that messages about an appointment**, and it can be called any number of times:
+  `told_for` and `asked_for` hold the time that was said. Anything new that books, moves or cancels calls `tellSoon`.
+- **Booking a new one to replace an old one calls `carryOver`** before the old is cancelled, so the customer hears one thing.
+- **Nothing is ever cancelled automatically.** Chris's decision: it is flagged and somebody calls.
+- **Flagged from 8 hours before**, or at once when they ask for another time. `confirmations` is the one list behind every screen.
+- **Emailed is not reached.** It still reads Call to confirm until they press Confirm or staff mark it.
+- **8 AM to 8 PM, shop time.** What falls due at night goes in the morning, from the sweep every five minutes.
+- **C and R count any time.** Yes, no and ok count only when our last text was about the appointment. The line that asks is
+  added by the code (`ASK_LINE`) and refused in the editor.
+- **Opening the emailed link changes nothing**, because mail scanners open links. It is signed for the time it was sent about.
+- **A held website drop-off is not an appointment yet**, so it is not messaged. Wholesale and insurance clients never are.
+- **`remind_1d = 0` turns one appointment off.** A copy between shops sets it, or both shops would ask.
 
 ## Work order photos on a lead
 

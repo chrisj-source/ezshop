@@ -211,7 +211,8 @@
   </div>
 </div>
 
-<script src="/shell.js?v=15"></script>
+<script src="/shell.js?v=16"></script>
+<script src="/appt.js?v=1"></script>
 <script src="/photos.js?v=6"></script>
 <script src="/lead-photos.js?v=2"></script>
 <script src="/work-order.js?v=2"></script>
@@ -305,6 +306,7 @@
       return '<span class="ftag due" title="Quiet for ' + quietFor(l) +
         ' and nothing on the calendar">Follow up</span>';
     }
+    if (l.confirm && l.confirm.state !== 'booked') return Appt.chip(l.confirm);
     if (l.followup_reason === 'booked') {
       return '<span class="ftag booked" title="Booked ' + stamp(l.next_appointment) +
         '">Booked</span>';
@@ -744,7 +746,7 @@
           (mine.length ? mine.map(function (l) {
             var s = PMETA.statuses[l.status] || { code: '?', tone: 'var(--dim)' };
             var flag, fc;
-            if (l.next_appt) { flag = pwhen(l.next_appt); fc = PMETA.statuses.appointment_set.tone; }
+            if (l.next_appt) { flag = pwhen(l.next_appt); fc = l.confirm && l.confirm.flagged ? 'var(--stopped)' : PMETA.statuses.appointment_set.tone; }
             else if (l.status === 'in_shop' && l.ro_number) { flag = 'RO ' + l.ro_number; fc = s.tone; }
             else if (l.step) { flag = 'S' + l.step + ' ' + pdur(l.overMin); fc = STEPC[l.step]; }
             else { flag = pdur(l.age_min); fc = 'var(--muted)'; }
@@ -754,7 +756,7 @@
               '<span style="grid-row:span 2;align-self:start;margin-top:2px;font:600 10px var(--font);letter-spacing:.04em;color:' + s.tone + ';border:1px solid ' + s.tone + ';border-radius:3px;padding:2px 6px;min-width:44px;text-align:center">' + esc(s.code) + '</span>' +
               '<span style="font:500 13.5px var(--font);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(l.name || l.lead_number) + '</span>' +
               '<span></span>' +
-              '<span style="font:400 12px var(--font);color:' + (l.owner_user_id ? 'var(--muted)' : 'var(--acc)') + ';overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(salesNames(l) || 'Unassigned') + '</span>' +
+              '<span style="font:400 12px var(--font);color:' + (l.owner_user_id ? 'var(--muted)' : 'var(--acc)') + ';overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(salesNames(l) || 'Unassigned') + (l.confirm ? ' ' + Appt.chip(l.confirm) : '') + '</span>' +
               '<span style="font:500 12px var(--font);color:' + fc + ';white-space:nowrap;text-align:right">' + esc(flag) + '</span></div>';
           }).join('') : '<div style="font:400 11.5px var(--font);color:var(--dim);padding:14px 12px">Nothing here.</div>') + '</div></div>';
       }).join('') + '</div>';
@@ -1199,6 +1201,9 @@
           '<div class="msg" id="bMsg" style="margin-top:7px"></div></div>');
       }
 
+      if (nextAppt && nextAppt.confirm) h.push('<div id="lConfirm" style="margin-top:14px"></div>');
+      if (!lead.deleted_at && !lead.moved_to_company_id) h.push('<div style="margin-top:14px"><div class="detlbl">Texts with the customer</div><div id="lTexts"></div></div>');
+
       h.push('<div style="margin-top:14px;padding:11px;border:1px solid ' +
         (lead.needs_followup ? 'var(--stopped)' : 'var(--line)') + ';border-radius:5px">');
       h.push('<div style="display:flex;align-items:baseline;gap:8px">' +
@@ -1233,7 +1238,7 @@
         h.push('<div style="margin-top:10px;display:flex;flex-direction:column;gap:4px">');
         appts.forEach(function (a) {
           h.push('<div style="font:400 10.5px var(--font);color:var(--muted)">' +
-            esc(a.kind) + ' · ' + stamp(a.starts_at) + '</div>');
+            esc(a.kind) + ' · ' + stamp(a.starts_at) + ' ' + Appt.chip(a.confirm) + '</div>');
         });
         h.push('</div>');
       }
@@ -1379,6 +1384,8 @@
       }
 
       $('detBody').innerHTML = h.join('');
+      if ($('lConfirm')) Appt.box($('lConfirm'), nextAppt.confirm, nextAppt.confirm.phone, true, function () { openLead(lead.id); });
+      if ($('lTexts')) Appt.thread($('lTexts'), 'leads', lead.id);
       WorkOrder.panel($('leadWork'), { lead: lead.id, from: 'leads' });
       if (d.signedVin && $('convVin')) { $('convVin').value = d.signedVin; $('convRo').value = d.signedVin.slice(-6); }
       LeadPhotos.panel($('leadPhotos'), lead.id, !!ME.caps.manageLeads && !lead.deleted_at && !lead.moved_to_company_id);

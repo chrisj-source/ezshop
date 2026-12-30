@@ -30,7 +30,9 @@ export type EventKey =
   | 'web.request'
   /* A promise changed on a file whose commission was already paid. Sent only to
      the people who hold the pay-plan capability, and carries no amounts. */
-  | 'pay.review';
+  | 'pay.review'
+  /* An appointment 8 hours away that the customer has not confirmed, or one they want moved. */
+  | 'appt.confirm';
 
 export interface NotifyInput {
   companyId: number;

@@ -23,6 +23,8 @@ import {
 } from '../lib/shophours';
 import { scheduleGuards, Kind } from './scheduler';
 import { pushAppointment } from './gcal';
+import { carryOver, confirmations, nextBy, tellSoon } from '../lib/confirm';
+import { agreedProblem, recordAgreed } from './appt-texts';
 
 /**
  * Re-measure the onboarding clock in WORKING hours.
@@ -50,7 +52,7 @@ function applyShopClock(rows: Record<string, unknown>[], cal: Calendar): void {
  * to their OWN leads only; a salesperson still cannot read the address on
  * somebody else's.
  */
-function scrubLead<T extends Record<string, unknown>>(
+export function scrubLead<T extends Record<string, unknown>>(
   row: T, caps: Parameters<typeof scrubCustomer>[1], viewerId: number
 ): T {
   if (onLead(row, viewerId)) return row;
@@ -290,6 +292,11 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
 
     const shown = rows.map(l => scrubLead({ ...l } as Record<string, unknown>, ctx.caps, ctx.user.id));
     await leadSales(ctx.company!.id, shown, ctx.caps.commissionMoney);
+    const next = ctx.features.has('sched') ? nextBy(await confirmations(ctx.company!.id, ctx.company!.timezone), 'leadId') : new Map();
+    for (const l of shown as Array<Record<string, unknown>>) {
+      const c = next.get(Number(l.id));
+      l.confirm = c ? { state: c.state, label: c.label, note: c.note, flagged: c.flagged } : null;
+    }
 
     const won = Number(sum.won ?? 0), lost = Number(sum.lost ?? 0);
     const quotedCents = Number(sum.quoted_cents ?? 0);
@@ -357,6 +364,10 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       SELECT id, kind, starts_at, duration_min, customer_name, vehicle_text, note,
              assigned_user_id, cancelled_at
       FROM appointments WHERE lead_id = ? ORDER BY starts_at`, [id]);
+
+    const said = ctx.features.has('sched') ? await confirmations(cid, ctx.company!.timezone) : [];
+    for (const a of appointments) (a as Record<string, unknown>).confirm = said.find(s => s.id === Number(a.id)) ?? null;
+    for (const a of appointments) if (a.confirm && !scrubLead({ ...lead } as Record<string, unknown>, ctx.caps, ctx.user.id).phone) a.confirm.phone = null;
 
     const next = appointments.filter(a =>
       !a.cancelled_at && new Date(String(a.starts_at)) >= new Date())[0];
@@ -449,6 +460,8 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       note?: string; assignedUserId?: number | null; override?: boolean;
       /** Moving: the appointment this one takes the place of. */
       replaces?: number | null;
+      /** The customer agreed to texts. */
+      textsOk?: boolean;
     };
     const when = b.startsAt ? wallClock(b.startsAt) : null;
     if (!when) {
@@ -484,6 +497,8 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     if (!lead) return reply.code(404).send({ error: 'No such lead' });
 
     const who = [lead.first_name, lead.last_name].filter(Boolean).join(' ') || 'Lead ' + lead.lead_number;
+    const noTexts = b.textsOk ? await agreedProblem(cid, lead.phone) : null;
+    if (noTexts) return reply.code(400).send({ error: noTexts, field: 'textsOk' });
 
     const res = await texec(cid, `
       INSERT INTO appointments
@@ -497,9 +512,12 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     /* Only now that the new time is booked. The screen used to cancel first, so
        a refused time left the customer with no appointment at all. */
     if (old) {
+      await carryOver(cid, Number(old.id), res.insertId);
       await texec(cid, 'UPDATE appointments SET cancelled_at = NOW() WHERE id = ?', [old.id]);
       pushAppointment(cid, Number(old.id), 'cancel').catch(() => {});
     }
+    if (b.textsOk) await recordAgreed(cid, lead.phone, { leadId: id, apptId: res.insertId }, ctx.user, req.ip, 'lead booking');
+    tellSoon(cid, res.insertId);
 
     /* The lead points at its appointment too, so the scheduler and the lead
        agree without a join in either direction. */
@@ -605,6 +623,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       address?: string; city?: string; addrState?: string; zip?: string;
       vehicleText?: string; damageNote?: string; source?: string; payer?: string;
       ownerUserId?: number | null; receivedAt?: string; campaign?: string;
+      textsOk?: boolean;
       split?: SplitInput;
       referral?: { referrerId?: number; newReferrer?: NewReferrer; noFee?: boolean; feeCents?: number | null; payee?: string | null };
     };
@@ -620,6 +639,8 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
        giving one. */
     const refused = await refuseEmail(cid, b.email, 'new lead');
     if (refused) return reply.code(409).send({ error: refused, field: 'email' });
+    const noTexts = b.textsOk ? await agreedProblem(cid, b.phone) : null;
+    if (noTexts) return reply.code(400).send({ error: noTexts, field: 'textsOk' });
 
     let ref: LeadRef | null = null;
     try {
@@ -677,6 +698,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
         { leadId: id, label: 'a new lead' }, ctx.user.id);
       await tellAdded(cid, [b.split.sales2UserId, b.split.sales3UserId].filter(Boolean).map(Number), { leadId: id, label: 'a new lead' }, ctx.user);
     }
+    if (b.textsOk) await recordAgreed(cid, b.phone, { leadId: id }, ctx.user, req.ip, 'new lead');
     return { ok: true, id };
   });
 

@@ -7,6 +7,8 @@ import { actorFrom } from './audit';
 import { everywhere, idAt, Place, placeIn, placesFor, split } from '../lib/places';
 import { fileForNumber, leadForNumber } from '../lib/sms';
 import { unreadTexts } from './texts';
+import { confirmations } from '../lib/confirm';
+import { mayBook } from '../permissions';
 import {
   ROUTE_ROLES, ROUTE_ASSIGNED, allRoutes, saveRoutes, routingConfigured,
   defaultRoutesFor, RouteRow
@@ -113,7 +115,9 @@ export async function registerNotifications(app: FastifyInstance): Promise<void>
     const n = await everywhere(await placesFor(ctx), async p => Number((await tq<RowDataPacket[]>(p.cid,
       `SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL AND deleted_at IS NULL`,
       [ctx.user.id]))[0]?.n ?? 0), 0);
-    return { unread: n.reduce((a, b) => a + b, 0), texts: await unreadTexts(ctx) };
+    const confirm = ctx.features.has('sched') && mayBook(ctx.caps)
+      ? (await confirmations(ctx.company!.id, ctx.company!.timezone).catch(() => [])).filter(i => i.flagged).length : 0;
+    return { unread: n.reduce((a, b) => a + b, 0), texts: await unreadTexts(ctx), confirm };
   });
 
   /** One message and its delivery record — in-app now, email and SMS later. */

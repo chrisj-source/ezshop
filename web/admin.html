@@ -296,7 +296,7 @@
 <div class="shscrim" id="shScrim" hidden></div>
 <div class="sheet2" id="sheet2" hidden role="dialog" aria-modal="true" aria-label="Person"></div>
 
-<script src="/shell.js?v=15"></script>
+<script src="/shell.js?v=16"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc;
@@ -2781,15 +2781,9 @@
         if (k && !who.some(function (w) { return w.k === k; })) who.push({ k: k, t: r.label || k });
       });
 
-      $('mid').innerHTML = '<div class="pad" style="max-width:980px">' +
-        (d.on ? '' : '<div class="hint" style="margin-bottom:12px">Text messaging is not switched on for this shop yet, so nothing below sends. ' +
-          'The wording can be set up now.</div>') +
-        '<div class="dlbl">Status updates</div>' +
-        '<div class="sub" style="text-transform:none;letter-spacing:0;margin:4px 0 10px">Sent to the vehicle owner when the file reaches the status, once per file. ' +
-          'Only to numbers with consent on record, never to a number that replied STOP. The STOP line is added to every text. ' +
-          'Fill-ins: ' + d.tokens.map(esc).join(' ') + '</div>' +
-        '<table><thead><tr><th style="width:52px">Send</th><th style="width:210px">When the file reaches</th><th>Message</th><th class="num" style="width:80px">Length</th></tr></thead><tbody>' +
-        d.templates.map(function (t) {
+      function table(appt, head) {
+        return '<table><thead><tr><th style="width:52px">Send</th><th style="width:210px">' + head + '</th><th>Message</th><th class="num" style="width:80px">Length</th></tr></thead><tbody>' +
+        d.templates.filter(function (t) { return !!t.appt === appt; }).map(function (t) {
           return '<tr data-key="' + esc(t.trigger_key) + '">' +
             '<td><input type="checkbox" data-on' + (t.enabled ? ' checked' : '') + ' aria-label="Send ' + esc(t.label) + '"></td>' +
             '<td><div style="font:500 12.5px var(--font)">' + esc(t.label) + '</div>' +
@@ -2798,9 +2792,25 @@
               '<div class="sub" data-say style="text-transform:none;letter-spacing:0"></div></td>' +
             '<td class="num" data-len style="color:' + (t.length > 160 ? 'var(--stopped)' : 'var(--dim)') + '">' +
               t.length + (t.length > 160 ? ' \u00b7 2 texts' : '') + '</td></tr>';
-        }).join('') + '</tbody></table>' +
+        }).join('') + '</tbody></table>';
+      }
+
+      $('mid').innerHTML = '<div class="pad" style="max-width:980px">' +
+        (d.on ? '' : '<div class="hint" style="margin-bottom:12px">Text messaging is not switched on for this shop yet, so nothing below sends. ' +
+          'The wording can be set up now.</div>') +
+        '<div class="dlbl">Status updates</div>' +
+        '<div class="sub" style="text-transform:none;letter-spacing:0;margin:4px 0 10px">Sent to the vehicle owner when the file reaches the status, once per file. ' +
+          'Only to numbers with consent on record, never to a number that replied STOP. The STOP line is added to every text. ' +
+          'Fill-ins: ' + d.tokens.map(esc).join(' ') + '</div>' +
+        table(false, 'When the file reaches') +
         '<div class="sub" style="text-transform:none;letter-spacing:0;margin-top:8px">Length is the whole text with the STOP line, filled from a typical file. ' +
           'Over 160 characters a text goes as two messages and Twilio charges for both. A long name or vehicle can still push one over.</div>' +
+
+        '<div class="dlbl" style="margin-top:26px">Appointments</div>' +
+        '<div class="sub" style="text-transform:none;letter-spacing:0;margin:4px 0 10px">For drop offs, pick ups, vehicle returns and estimates. Sent between 8 AM and 8 PM. ' +
+          'A customer who has not agreed to texts gets the same wording by email. The text 24 hours before ends with \u201c' + esc(d.askLine) + '\u201d, which is added for you. ' +
+          'When something is booked less than 24 hours ahead, that line goes on the first text. Fill-ins: ' + d.apptTokens.map(esc).join(' ') + '</div>' +
+        table(true, 'When it is sent') +
 
         '<div class="dlbl" style="margin-top:26px">When a customer texts back</div>' +
         '<div class="sub" style="text-transform:none;letter-spacing:0;margin:4px 0 10px">The reply lands on the file under Customer communication, and these people are told in the app. ' +

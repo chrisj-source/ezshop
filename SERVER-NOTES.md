@@ -1,3 +1,21 @@
+# a0.8.46 — appointment confirmations and texting from Leads and the schedule — 30 Dec 2026
+
+Nothing was ever sent about an appointment. The "texts on" label on the schedule read a column no code used.
+
+- Tenant migration 066: eleven columns on `appointments`, four rows in `sms_templates` (`appt_booked`, `appt_confirm`,
+  `appt_moved`, `appt_cancelled`), all on. What is already booked gets no "is booked" text and is asked 24 hours before.
+- `lib/confirm.ts` sends, reads the answer, and holds the list of who has not confirmed. Sweep every five minutes.
+- Text where the customer agreed to texts, otherwise email with a signed page (`/a/<code>`), otherwise nothing and Call to confirm.
+- 8 hours before and not confirmed: flagged on the schedule, leads, the board, the file, and a Confirm button in the header on
+  every screen, with Call and Mark confirmed. The salespeople, file owner, person assigned and front office get a message.
+- Texts can be read, written and agreed to on a lead and on an appointment. Once there is a file they are on the file.
+- A reply to a text about a lead stays off that customer's old closed files, and the lead's salespeople are told.
+- `sms-terms.html` says appointment messages are on top of the count per vehicle.
+
+Needs `npm run migrate`, `npm run build` and a restart. No new packages.
+
+---
+
 # a0.8.45 — two salespeople on a lead, tied to the board — 30 Dec 2026
 
 - The Leads screen has Salesperson 1 and Salesperson 2 on the new lead form and on the lead, with a share that starts
