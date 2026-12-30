@@ -1,3 +1,15 @@
+# a0.8.48 — Drops report by salesperson, and printing — 30 Dec 2026
+
+- The list of cars opens sorted by salesperson, then date. It can also be sorted by Date in, newest or oldest first.
+- Choosing a salesperson shows and prints only their cars and totals. Printing everybody puts each person on their own page.
+- Printed reports are black on white, name the shop, and have every column. Paper is narrow enough that the phone
+  layout was used before, which left columns out.
+- Changing the dates or the report quickly could leave the earlier answer on screen under the new dates. Fixed on every report.
+
+Only `web/reports.html` changed. No build, migration or restart.
+
+---
+
 # a0.8.47 — Drops report — 30 Dec 2026
 
 - Reports has a Drops tab: every car dropped off in the dates picked, by the Date in on the file. When the file or the work

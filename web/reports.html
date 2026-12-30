@@ -30,10 +30,41 @@
   .sparklabels div { flex:1; font:400 8.5px var(--font); color:var(--dim); text-align:center;
                      overflow:hidden; white-space:nowrap; }
   .printhide { }
+  .dtools { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; margin:4px 0 8px; }
+  .dtools label { font:400 11.5px var(--font); color:var(--dim); display:flex; align-items:center; gap:7px; }
+  .dname { background:none; border:0; padding:0; font:inherit; color:var(--acc); text-align:left; }
+  .dname:hover { text-decoration:underline; }
+  .dwho { font:600 17px var(--font); margin:4px 0 12px; }
+  .dghead { font:600 13px var(--font); padding:16px 10px 2px; }
+  .dghead .sub { margin-left:6px; }
+  .printonly { display:none; }
+  @media print, (min-width:761px) {
+    /* Same widths in every salesperson's list. */
+    .dcars table { table-layout:fixed; }
+    .dcars th:nth-child(1) { width:17%; } .dcars th:nth-child(2) { width:11%; }
+    .dcars th:nth-child(3) { width:22%; } .dcars th:nth-child(4) { width:15%; }
+    .dcars th:nth-child(5) { width:12%; } .dcars th:nth-child(6) { width:14%; }
+  }
   @media print {
-    .bar, .tabs, .filters, .printhide, #nav, #bell { display:none !important; }
-    body { background:#fff; color:#000; overflow:visible; height:auto; }
-    main { overflow:visible; }
+    :root { --bg:#fff; --surf:#fff; --text:#000; --dim:#444; --line:#999; --whisper:#ddd;
+            --acc:#000; --acc2:#000; --stopped:#000; }
+    .bar, .tabs, .filters, .printhide, #nav, #bell, .tabbar { display:none !important; }
+    .printonly { display:block; }
+    /* A flex column does not break across pages properly. */
+    html, body, body.has-tabbar { display:block; background:#fff; color:#000; overflow:visible; height:auto; padding:0; }
+    main { overflow:visible; display:block; }
+    main .pane, .head { padding-left:0; padding-right:0; }
+    main .pane { padding-top:14px; }
+    .dname { min-height:0; color:#000; }
+    /* A sheet of paper is narrow enough to get the phone layout, which drops columns. */
+    th:nth-child(n+5), td:nth-child(n+5) { display:table-cell; }
+    th { position:static; white-space:normal; padding:6px; }
+    td { padding:6px; font-size:11px; overflow-wrap:anywhere; }
+    tr { break-inside:avoid; }
+    .sec, .dghead { break-after:avoid; }
+    .dgroup { break-before:page; }
+    a { color:#000; text-decoration:none; }
+    .barfill { print-color-adjust:exact; -webkit-print-color-adjust:exact; }
     table, td, th { color:#000 !important; }
     .sec { color:#000 !important; }
   }
@@ -55,6 +86,7 @@
 <div class="hairline"></div>
 
 <div class="head">
+  <div class="printonly" id="printShop"></div>
   <h1 id="title">Reports</h1>
   <div class="headmeta" id="headmeta">Loading…</div>
 </div>
@@ -156,15 +188,19 @@
     return s;
   }
 
+  /* Only the newest request is drawn. A slow earlier one used to replace it. */
+  var ASKED = 0;
   function load() {
+    var ask = ++ASKED;
     var r = visible().filter(function (x) { return x.key === TAB; })[0];
     $('title').textContent = r ? r.label : 'Reports';
     $('pane').innerHTML = '<div class="empty">Loading…</div>';
 
     api('/api/reports/' + TAB + '?' + qs()).then(function (d) {
+      if (ask !== ASKED) return;
       if (d.window) {
         $('headmeta').textContent = d.window.label +
-          (d.window.openOnly ? '' : ' · ' + d.window.from + ' to ' + d.window.to) +
+          (d.window.openOnly || WINDOW === 'custom' ? '' : ' · ' + d.window.from + ' to ' + d.window.to) +
           (r ? ' · ' + r.note : '');
       } else {
         $('headmeta').textContent = r ? r.note : '';
@@ -177,6 +213,7 @@
         $('pane').innerHTML = '<div class="empty">Not built yet.</div>';
       })(d);
     }).catch(function (e) {
+      if (ask !== ASKED) return;
       $('pane').innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
     });
   }
@@ -263,56 +300,103 @@
 
   /* -------------------------------------------------------------- drops */
 
+  /* What the list is set to. Kept while the dates change. '' is everybody. */
+  var DWHO = '', DSORT = 'sales', NOBODY = 'No salesperson';
+
+  function shopName() {
+    var s = $('fShop');
+    return s.hidden || !s.selectedOptions[0] ? ME.company.name : s.selectedOptions[0].textContent.replace(' (this shop)', '');
+  }
+
   function drops(d) {
-    var t = d.totals, cash = ME.caps.viewMoneyReports, h = [];
+    var cash = ME.caps.viewMoneyReports, h = [];
     /* A plain day, already in the shop's time. Read at noon so no timezone moves it. */
     var day = function (s) {
       return new Date(s + 'T12:00').toLocaleDateString('en-US',
         { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
     };
+    var of = function (name) {
+      return d.cars.filter(function (c) {
+        return name === NOBODY ? !c.sales.length : c.sales.indexOf(name) >= 0;
+      });
+    };
+    /* They come newest first. */
+    var byDate = function (cars) { return DSORT === 'old' ? cars.slice().reverse() : cars; };
+    var cars = DWHO ? of(DWHO) : d.cars;
+    var count = function (k) { return cars.filter(function (c) { return c.pays === k; }).length; };
+
+    if (DWHO) h.push('<div class="dwho">' + esc(DWHO) + '</div>');
     h.push(bignums([
-      { v: t.drops, k: 'cars dropped off' },
-      { v: t.here, k: 'not picked up yet' },
-      { v: t.insurance, k: 'insurance' },
-      { v: t.customer, k: 'customer pay' },
-      { v: t.wholesale, k: 'wholesale' }
+      { v: cars.length, k: 'cars dropped off' },
+      { v: cars.filter(function (c) { return c.here; }).length, k: 'not picked up yet' },
+      { v: count('insurance'), k: 'insurance' },
+      { v: count('customer'), k: 'customer pay' },
+      { v: count('wholesale'), k: 'wholesale' }
     ]));
     h.push('<div class="sub" style="margin-top:12px">Counted by the Date in on the file. The date the file or work ' +
       'order was created is not used. Cars still at Drop-off Scheduled and voided files are left out.</div>');
-    if (!d.cars.length) {
-      h.push('<div class="empty">No cars were dropped off in these dates.</div>');
-      $('pane').innerHTML = h.join('');
-      return;
+
+    if (!DWHO && d.cars.length) {
+      h.push('<div class="sec">By salesperson</div>');
+      h.push('<div class="sub" style="margin-bottom:8px">A car with two salespeople is counted for each of them. ' +
+        '<span class="printhide">Click a name to see and print only their cars.</span></div>');
+      h.push(table([{ t: 'Name' }, { t: 'Cars', num: true }, { t: '' }], d.bySales.map(function (s) {
+        return ['<button class="dname" data-who="' + esc(s.name) + '">' + esc(s.name) + '</button>', s.n, bar(s.n, d.bySales[0].n)];
+      })));
+
+      var most = Math.max.apply(null, d.byDay.map(function (x) { return x.n; }));
+      h.push('<div class="sec">By day</div>');
+      h.push(table([{ t: 'Date in' }, { t: 'Cars', num: true }, { t: '' }], d.byDay.map(function (x) {
+        return [day(x.day), x.n, bar(x.n, most)];
+      })));
     }
 
-    h.push('<div class="sec">By salesperson</div>');
-    h.push('<div class="sub" style="margin-bottom:8px">A car with two salespeople is counted for each of them.</div>');
-    h.push(table([{ t: 'Name' }, { t: 'Cars', num: true }, { t: '' }], d.bySales.map(function (s) {
-      return [esc(s.name), s.n, bar(s.n, d.bySales[0].n)];
-    })));
+    var names = d.bySales.map(function (s) { return s.name; });
+    if (DWHO && names.indexOf(DWHO) < 0) names.push(DWHO);
+    names.sort(function (a, b) { return (a === NOBODY) - (b === NOBODY) || a.localeCompare(b); });
+    var opt = function (v, t, now) {
+      return '<option value="' + esc(v) + '"' + (v === now ? ' selected' : '') + '>' + esc(t) + '</option>';
+    };
+    h.push('<div class="sec' + (!DWHO && DSORT === 'sales' ? ' printhide' : '') + '">' + (DWHO ? 'Cars' : 'Every car') + '</div>');
+    h.push('<div class="dtools printhide"><label>Salesperson <select id="dWho">' + opt('', 'Everybody', DWHO) +
+      names.map(function (n) { return opt(n, n, DWHO); }).join('') + '</select></label>' +
+      '<label>Sort <select id="dSort">' + (DWHO ? '' : opt('sales', 'Salesperson, then date', DSORT)) +
+      opt('new', 'Date in, newest first', DSORT) + opt('old', 'Date in, oldest first', DSORT) + '</select></label>' +
+      '<button class="btn btn-ghost" id="dPrint">' + (DWHO ? 'Print ' + esc(DWHO) : 'Print') + '</button></div>');
 
-    var most = Math.max.apply(null, d.byDay.map(function (x) { return x.n; }));
-    h.push('<div class="sec">By day</div>');
-    h.push(table([{ t: 'Date in' }, { t: 'Cars', num: true }, { t: '' }], d.byDay.map(function (x) {
-      return [day(x.day), x.n, bar(x.n, most)];
-    })));
+    var list = function (rows) {
+      return '<div class="dcars">' + table(
+        [{ t: 'Date in' }, { t: 'RO' }, { t: 'Customer and vehicle' }, { t: 'Salesperson' }, { t: 'Who pays' }, { t: 'Status' }]
+          .concat(cash ? [{ t: 'Amount', num: true }] : []),
+        byDate(rows).map(function (c) {
+          return [
+            day(c.day) + (c.bookedDay ? '<div class="sub" style="color:var(--stopped)">Drop off was booked for ' +
+              day(c.bookedDay) + '. Check the Date in.</div>' : ''),
+            '<a href="/board.html?ro=' + c.id + '">' + esc(c.roNumber) + '</a>',
+            esc(c.customer || '—') + (c.vehicle ? '<div class="sub">' + esc(c.vehicle) + '</div>' : ''),
+            esc(c.sales.join(', ') || '—'),
+            esc(c.pays === 'insurance' ? c.insurer || 'Insurance' : c.pays === 'wholesale' ? 'Wholesale' : 'Customer'),
+            esc(c.status || '—')
+          ].concat(cash ? [money(c.amount_cents)] : []);
+        })) + '</div>';
+    };
+    if (!cars.length) h.push('<div class="empty">No cars were dropped off in these dates.</div>');
+    else if (!DWHO && DSORT === 'sales') {
+      names.forEach(function (n) {
+        var mine = of(n);
+        h.push('<div class="dgroup"><div class="dghead">' + esc(n) + ' <span class="sub">' + mine.length +
+          (mine.length === 1 ? ' car' : ' cars') + '</span><div class="sub printonly" style="margin:3px 0 6px">' +
+          esc(shopName() + ' · Drops · ' + (d.window.openOnly ? d.window.label : d.window.from + ' to ' + d.window.to)) + '</div></div>' + list(mine) + '</div>');
+      });
+    } else h.push(list(cars));
 
-    h.push('<div class="sec">Every car</div>');
-    h.push(table(
-      [{ t: 'Date in' }, { t: 'RO' }, { t: 'Customer and vehicle' }, { t: 'Salesperson' }, { t: 'Who pays' }, { t: 'Status' }]
-        .concat(cash ? [{ t: 'Amount', num: true }] : []),
-      d.cars.map(function (c) {
-        return [
-          day(c.day) + (c.bookedDay ? '<div class="sub" style="color:var(--stopped)">Drop off was booked for ' +
-            day(c.bookedDay) + '. Check the Date in.</div>' : ''),
-          '<a href="/board.html?ro=' + c.id + '">' + esc(c.roNumber) + '</a>',
-          esc(c.customer || '—') + (c.vehicle ? '<div class="sub">' + esc(c.vehicle) + '</div>' : ''),
-          esc(c.sales.join(', ') || '—'),
-          esc(c.pays === 'insurance' ? c.insurer || 'Insurance' : c.pays === 'wholesale' ? 'Wholesale' : 'Customer'),
-          esc(c.status || '—')
-        ].concat(cash ? [money(c.amount_cents)] : []);
-      })));
     $('pane').innerHTML = h.join('');
+    $('dWho').addEventListener('change', function () { DWHO = this.value; drops(d); });
+    $('dSort').addEventListener('change', function () { DSORT = this.value; drops(d); });
+    $('dPrint').addEventListener('click', function () { window.print(); });
+    Array.prototype.forEach.call($('pane').querySelectorAll('.dname'), function (b) {
+      b.addEventListener('click', function () { DWHO = b.dataset.who; drops(d); document.querySelector('main').scrollTop = 0; });
+    });
   }
 
   /* --------------------------------------------------------- cycle time */
@@ -724,6 +808,9 @@
   $('fTo').addEventListener('change', load);
   $('refresh').addEventListener('click', load);
   $('print').addEventListener('click', function () { window.print(); });
+  window.addEventListener('beforeprint', function () {
+    if (ME && ME.company) $('printShop').textContent = shopName();
+  });
 })();
 </script>
 </body>
