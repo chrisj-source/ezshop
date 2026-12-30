@@ -72,6 +72,7 @@
       '<span style="color:var(--dim)">Status</span><select id="lSt"' + (l.ro_id ? ' disabled' : '') + ' style="justify-self:start;background:var(--bg);border:1px solid var(--line);border-radius:4px;color:var(--text);font:400 12px var(--font);padding:5px 8px">' +
         stOpts.map(function (k) { var s = C.statusOf(k); return '<option value="' + k + '"' + (k === st.key ? ' selected' : '') + '>' + C.esc(s.label) + '</option>'; }).join('') + '</select>' +
       '<span style="color:var(--dim)">Phone</span><span>' + (l.phone ? '<a href="tel:' + C.esc(l.phone) + '" style="color:var(--text)">' + C.esc(C.phone(l.phone)) + '</a>' : '—') + '</span>' +
+      '<span style="color:var(--dim);align-self:start">Texts</span><div id="lAgree"></div>' +
       '<span style="color:var(--dim)">Email</span><span style="overflow:hidden;text-overflow:ellipsis">' + C.esc(l.email || '—') + '</span>' +
       '<span style="color:var(--dim)">Vehicle</span><span>' + C.esc(l.vehicle_text || '—') + '</span>' +
       '<span style="color:var(--dim)">What</span><span>' + C.esc(l.damage_note || '—') + '</span>' +
@@ -130,7 +131,7 @@
     var booked = (L.d.appointments || []).filter(function (a) { return !a.cancelled_at && C.wall(a.starts_at) >= new Date(); })[0];
     if (booked) Appt.box(el.querySelector('#lConfirm'), booked.confirm, booked.confirm && booked.confirm.phone, true, function () { after(); });
     LeadName.mount(el.querySelector('#lNameBtn'), el.querySelector('#lNameBox'), l, L.d.nameEdit, C.api, after);
-    Appt.thread(el.querySelector('#lTexts'), 'leads', L.id);
+    Appt.thread(el.querySelector('#lTexts'), 'leads', L.id, el.querySelector('#lAgree'));
     WorkOrder.panel(el.querySelector('#lWork'), { lead: L.id, from: 'crm' });
     LeadPhotos.panel(el.querySelector('#lPhotos'), L.id, !!C.me.caps.manageLeads && !l.moved_to_company_id && !l.deleted_at, after);
     Transfer.button(el.querySelector('#tfLead'), { leadId: L.id }, function (mode) { if (mode === 'move') C.closeLead(); C.refresh(); });

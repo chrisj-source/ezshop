@@ -59,7 +59,8 @@
     Object.keys(D.values).forEach(function (k) {
       V[k] = D.values[k];
       var i = $('f_' + k); if (i) i.value = V[k];
-      var r = document.querySelector('input[name=r_' + k + '][value="' + V[k] + '"]'); if (r) r.checked = true;
+      /* Compared, never put in a selector: a note can hold line breaks and quotes. */
+      Array.prototype.forEach.call(document.getElementsByName('r_' + k), function (r) { r.checked = r.value === String(V[k]); });
     });
     $('fields').addEventListener('input', function (e) {
       var k = e.target.dataset.k; if (!k) return;

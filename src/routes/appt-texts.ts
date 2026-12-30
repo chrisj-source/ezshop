@@ -7,9 +7,11 @@ import { confirmations, consentGiven, readAnswerLink, scopeOf, setAnswer, tellSo
 import { consentText, mayContact, normalise, recordConsent } from '../lib/consent';
 import { suppressionState } from '../lib/suppression';
 import { leadForNumber, sendSms, smsReady, smsSummary } from '../lib/sms';
+import { fileFacts } from '../lib/sms-status';
 import { audit } from '../lib/audit';
 import { actorFrom } from './audit';
 import { scrubLead } from './leads';
+import { mayTouch } from './ro';
 
 /**
  * Texting a customer whose car has no file yet, from the lead or from the
@@ -39,6 +41,18 @@ async function who(ctx: Ctx, from: string, id: number): Promise<Who | No> {
   return { leadId: a.lead_id ? Number(a.lead_id) : null, apptId: id, roId: a.file ? Number(a.file) : null, name: a.customer_name, phone: a.phone ?? null, maySend: true };
 }
 
+/** Whether the customer on this file agreed to texts. Ticking it goes to the file's own route, with the file's own permissions. */
+async function fileConsent(ctx: Ctx, roId: number) {
+  const cid = ctx.company!.id;
+  if (!ctx.caps.viewCustomerContact || !await mayTouch(ctx, roId)) return { reason: 'You do not have access to this repair order, so this is not shown.' };
+  const phone = (await fileFacts(cid, roId))?.phone ?? null, dest = phone ? normalise('sms', phone) : '';
+  const stopped = !!dest && (await suppressionState('sms', dest, cid)).suppressed;
+  const c = dest ? await mayContact(cid, 'sms', dest, 'transactional', roId) : null;
+  const wording = (await consentText(cid))?.body ?? null, maySend = ctx.caps.editCustomerContact;
+  return { phone, on: ctx.features.has('sms') && await smsReady(cid), stopped, allowed: !!c?.allowed, maySend, consentWording: wording,
+    reason: c?.allowed ? null : c?.reason ?? null, canConfirm: maySend && dest.length === 10 && !stopped && !c?.allowed && !!wording };
+}
+
 export async function registerApptTexts(app: FastifyInstance): Promise<void> {
   for (const from of ['leads', 'schedule']) {
     app.get(`/api/${from}/:id/sms`, async (req, reply) => {
@@ -46,7 +60,7 @@ export async function registerApptTexts(app: FastifyInstance): Promise<void> {
       if (!ctx) return;
       const cid = ctx.company!.id, w = await who(ctx, from, Number((req.params as { id: string }).id));
       if ('error' in w) return reply.code(w.code).send({ error: w.error });
-      if (w.roId) return { onFile: w.roId };
+      if (w.roId) return { onFile: w.roId, ...await fileConsent(ctx, w.roId) };
       const dest = w.phone ? normalise('sms', w.phone) : '';
       const messages = dest ? await tq<RowDataPacket[]>(cid, `SELECT id, direction, body, purpose, trigger_key, state, reason, sent_by_name, read_at, created_at
         FROM sms_messages WHERE ro_id IS NULL AND destination = ? AND purpose <> 'staff' ORDER BY created_at, id`, [dest]) : [];

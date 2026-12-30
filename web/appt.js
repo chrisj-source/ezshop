@@ -51,8 +51,20 @@ window.Appt = (function () {
   }
   function mark(d) { return JSON.stringify([d.onFile, d.on, d.allowed, d.stopped, (d.messages || []).map(function (m) { return [m.id, m.state]; })]); }
 
-  /* The conversation: ours on the right, theirs on the left. */
-  function thread(el, from, id) {
+  /* Whether they agreed to texts, by the phone number on a lead. */
+  function optHtml(d) {
+    var say = function (t, color) { return '<span style="' + SMALL + (color ? ';color:' + color : '') + '">' + esc(t) + '</span>'; };
+    if (d.stopped) return say('Replied STOP. They cannot be texted.', 'var(--stopped)');
+    if (d.allowed) return say('Customer agreed to texts', 'var(--done)');
+    if (d.onFile && d.phone === undefined) return say(d.reason);
+    if (!d.phone) return say(d.onFile ? 'No phone number on the file.' : 'Add a phone number first.');
+    if (!d.on) return say('Text messaging is not switched on for this shop.');
+    if (d.canConfirm) return '<label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;font:400 12px/1.5 var(--font);color:var(--text)"><input type="checkbox" data-agree style="margin-top:3px"><span>Customer agreed to texts<span style="display:block;' + SMALL + '">' + esc(d.consentWording) + '</span></span></label><div class="msg" role="status" data-optout></div>';
+    return say(d.maySend && !d.consentWording ? 'Save the consent wording in Admin, under Web form, to turn texts on.' : d.reason || 'Has not agreed to texts');
+  }
+
+  /* The conversation: ours on the right, theirs on the left. `opt` is where the box saying they agreed goes, when it has its own place. */
+  function thread(el, from, id, opt) {
     if (!el) return;
     var url = '/api/' + from + '/' + id + '/sms', seen = '', busy = false, timer;
     function load(quiet) {
@@ -69,6 +81,15 @@ window.Appt = (function () {
     }
     function draw(d) {
       seen = mark(d); busy = false;
+      if (opt) {
+        opt.innerHTML = optHtml(d);
+        var tick = opt.querySelector('[data-agree]');
+        if (tick) tick.addEventListener('change', function () {
+          tick.disabled = true; busy = true;
+          api(d.onFile ? '/api/ro/' + d.onFile + '/sms/consent' : url + '/consent', { method: 'POST' }).then(function () { return load(); })
+            .catch(function (e) { busy = false; tick.disabled = false; tick.checked = false; var m = opt.querySelector('[data-optout]'); m.textContent = e.message; m.className = 'msg err'; });
+        });
+      }
       if (d.onFile) {
         el.innerHTML = '<a href="/board.html?ro=' + d.onFile + '&texts=1" style="font:400 12px var(--font);color:var(--acc)">Open the texts on the file</a>';
         return;
@@ -86,6 +107,7 @@ window.Appt = (function () {
       }).join('') + '</div>';
       if (!d.on) h += '<div style="' + SMALL + '">Text messaging is not switched on for this shop.</div>';
       else if (d.stopped) h += '<div style="' + SMALL + '">This number replied STOP and cannot be texted. Call instead.</div>';
+      else if (!d.allowed && opt && d.canConfirm) h += '<div style="' + SMALL + '">To text them, tick Customer agreed to texts, by the phone number.</div>';
       else if (!d.allowed) h += d.canConfirm ? '<label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;font:400 12px/1.5 var(--font)"><input type="checkbox" data-agree style="margin-top:3px"><span>Customer agreed to texts<span style="display:block;' + SMALL + '">' + esc(d.consentWording) + '</span></span></label>'
         : '<div style="' + SMALL + '">' + esc(!d.phone ? 'Add a phone number to text them.' : d.maySend && !d.consentWording ? 'Save the consent wording in Admin, under Web form, to turn texts on.' : d.reason || '') + '</div>';
       else if (d.maySend) h += '<textarea rows="2" aria-label="Text to the customer" placeholder="Write to the customer…" style="width:100%"></textarea>' +

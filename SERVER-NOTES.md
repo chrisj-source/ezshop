@@ -1,3 +1,18 @@
+# a0.8.52 — opt a customer into texts on a lead, and a work order that would not open — 30 Dec 2026
+
+- A lead whose damage note had a line break or a quote mark in it stopped the work order from opening, with a
+  "not a valid selector" message. The page now fills in whatever the note holds.
+
+- **Customer agreed to texts** is by the phone number on a lead, on the pipeline and the list. It was only at the bottom, under
+  Texts with the customer, and was missing once the lead had a repair order. With a repair order it is recorded on that file,
+  through the file's own route and permissions (view and edit customer contact).
+- The New lead form on the list has the box too. The pipeline's form and the schedule already did.
+- It needs what it always did: texting on for the shop, the consent wording saved, a ten-digit number, and no STOP.
+
+No migration. Needs a build and a restart.
+
+---
+
 # a0.8.51 — change a customer's name on the lead — 30 Dec 2026
 
 - A lead has an Edit name button, on both lead screens. The form says what else will change before it is saved.

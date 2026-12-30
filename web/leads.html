@@ -212,7 +212,7 @@
 </div>
 
 <script src="/shell.js?v=16"></script>
-<script src="/appt.js?v=1"></script>
+<script src="/appt.js?v=2"></script>
 <script src="/photos.js?v=6"></script>
 <script src="/lead-photos.js?v=2"></script>
 <script src="/work-order.js?v=2"></script>
@@ -1080,6 +1080,7 @@
             '</span>'
           : 'no number — ask for one when you reach them') +
         '</div></div>');
+      if (!lead.deleted_at && !lead.moved_to_company_id) h.push('<div class="detrow"><div class="detk">texts</div><div class="detv" id="dAgree"></div></div>');
 
       [['received', stamp(lead.received_at)],
        ['source', lead.source],
@@ -1386,7 +1387,7 @@
 
       $('detBody').innerHTML = h.join('');
       if ($('lConfirm')) Appt.box($('lConfirm'), nextAppt.confirm, nextAppt.confirm.phone, true, function () { openLead(lead.id); });
-      if ($('lTexts')) Appt.thread($('lTexts'), 'leads', lead.id);
+      if ($('lTexts')) Appt.thread($('lTexts'), 'leads', lead.id, $('dAgree'));
       LeadName.mount($('dNameBtn'), $('dNameBox'), lead, lead.deleted_at || lead.moved_to_company_id ? null : d.nameEdit, api, load);
       WorkOrder.panel($('leadWork'), { lead: lead.id, from: 'leads' });
       if (d.signedVin && $('convVin')) { $('convVin').value = d.signedVin; $('convRo').value = d.signedVin.slice(-6); }
@@ -1674,6 +1675,7 @@
       '</select></div></div>' +
       splitEditor('n', null) +
       refBlock() +
+      '<div id="nAgree" style="margin-top:14px"></div>' +
       '<div id="nPhotos" style="margin-top:14px"></div>' +
       '<div class="msg" id="nMsg"></div>' +
       '<button class="winbtn" id="saveLead">Save lead</button>' +
@@ -1682,6 +1684,7 @@
 
     var pics = LeadPhotos.picker();
     pics.mount($('nPhotos'));
+    pipeMeta().then(function (m) { if ($('nAgree')) $('nAgree').innerHTML = Appt.agree('nTexts', m.consentWording); }).catch(function () {});
     wireSplit('n');
     REFPICK = null; REFNEW = null; wireRef();
     $('cancelLead').addEventListener('click', function () { ADDING = false; renderDetail(); });
@@ -1705,6 +1708,7 @@
         split: readSplit('n'),
         referral: readRef()
       };
+      if ($('nTexts') && $('nTexts').checked) body.textsOk = true;
       var btn = $('saveLead'); btn.disabled = true;
       msg.textContent = pics.count() ? 'Saving the photos…' : ''; msg.className = 'msg';
       api('/api/leads', { method: 'POST', body: JSON.stringify(body) })
