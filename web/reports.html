@@ -20,7 +20,7 @@
   .bn-k { font:400 9.5px var(--font); letter-spacing:.06em; text-transform:uppercase;
           color:var(--dim); margin-top:5px; }
   .bn-n { font:400 10px var(--font); color:var(--dim); margin-top:3px; }
-  .bar { display:flex; align-items:center; gap:10px; }
+  .meter { display:flex; align-items:center; gap:10px; min-height:16px; }
   .bartrack { flex:1; height:6px; background:var(--whisper); border-radius:3px; overflow:hidden; min-width:60px; }
   .barfill { height:100%; background:var(--acc); border-radius:3px; }
   .spark { display:flex; align-items:flex-end; gap:3px; height:46px; margin-top:8px; }
@@ -170,7 +170,7 @@
         $('headmeta').textContent = r ? r.note : '';
       }
       ({
-        production: production, cycle: cycle, technician: technician, status: status,
+        production: production, drops: drops, cycle: cycle, technician: technician, status: status,
         revenue: revenue, salesperson: salesperson, approval: approval,
         clients: clients, leads: leads, voids: voids
       }[TAB] || function () {
@@ -201,7 +201,7 @@
 
   function bar(value, max) {
     var pct = max > 0 ? Math.round((value / max) * 100) : 0;
-    return '<div class="bar"><div class="bartrack"><div class="barfill" style="width:' + pct + '%"></div></div></div>';
+    return '<div class="meter"><div class="bartrack"><div class="barfill" style="width:' + pct + '%"></div></div></div>';
   }
 
   /* --------------------------------------------------------- production */
@@ -258,6 +258,60 @@
       ));
     }
 
+    $('pane').innerHTML = h.join('');
+  }
+
+  /* -------------------------------------------------------------- drops */
+
+  function drops(d) {
+    var t = d.totals, cash = ME.caps.viewMoneyReports, h = [];
+    /* A plain day, already in the shop's time. Read at noon so no timezone moves it. */
+    var day = function (s) {
+      return new Date(s + 'T12:00').toLocaleDateString('en-US',
+        { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+    };
+    h.push(bignums([
+      { v: t.drops, k: 'cars dropped off' },
+      { v: t.here, k: 'not picked up yet' },
+      { v: t.insurance, k: 'insurance' },
+      { v: t.customer, k: 'customer pay' },
+      { v: t.wholesale, k: 'wholesale' }
+    ]));
+    h.push('<div class="sub" style="margin-top:12px">Counted by the Date in on the file. The date the file or work ' +
+      'order was created is not used. Cars still at Drop-off Scheduled and voided files are left out.</div>');
+    if (!d.cars.length) {
+      h.push('<div class="empty">No cars were dropped off in these dates.</div>');
+      $('pane').innerHTML = h.join('');
+      return;
+    }
+
+    h.push('<div class="sec">By salesperson</div>');
+    h.push('<div class="sub" style="margin-bottom:8px">A car with two salespeople is counted for each of them.</div>');
+    h.push(table([{ t: 'Name' }, { t: 'Cars', num: true }, { t: '' }], d.bySales.map(function (s) {
+      return [esc(s.name), s.n, bar(s.n, d.bySales[0].n)];
+    })));
+
+    var most = Math.max.apply(null, d.byDay.map(function (x) { return x.n; }));
+    h.push('<div class="sec">By day</div>');
+    h.push(table([{ t: 'Date in' }, { t: 'Cars', num: true }, { t: '' }], d.byDay.map(function (x) {
+      return [day(x.day), x.n, bar(x.n, most)];
+    })));
+
+    h.push('<div class="sec">Every car</div>');
+    h.push(table(
+      [{ t: 'Date in' }, { t: 'RO' }, { t: 'Customer and vehicle' }, { t: 'Salesperson' }, { t: 'Who pays' }, { t: 'Status' }]
+        .concat(cash ? [{ t: 'Amount', num: true }] : []),
+      d.cars.map(function (c) {
+        return [
+          day(c.day) + (c.bookedDay ? '<div class="sub" style="color:var(--stopped)">Drop off was booked for ' +
+            day(c.bookedDay) + '. Check the Date in.</div>' : ''),
+          '<a href="/board.html?ro=' + c.id + '">' + esc(c.roNumber) + '</a>',
+          esc(c.customer || '—') + (c.vehicle ? '<div class="sub">' + esc(c.vehicle) + '</div>' : ''),
+          esc(c.sales.join(', ') || '—'),
+          esc(c.pays === 'insurance' ? c.insurer || 'Insurance' : c.pays === 'wholesale' ? 'Wholesale' : 'Customer'),
+          esc(c.status || '—')
+        ].concat(cash ? [money(c.amount_cents)] : []);
+      })));
     $('pane').innerHTML = h.join('');
   }
 

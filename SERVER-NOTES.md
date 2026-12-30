@@ -1,3 +1,15 @@
+# a0.8.47 — Drops report — 30 Dec 2026
+
+- Reports has a Drops tab: every car dropped off in the dates picked, by the Date in on the file. When the file or the work
+  order was created is not used. Totals, cars by salesperson, cars by day, and the list.
+- Cars still at Drop-off Scheduled and voided files are left out. A car with two salespeople counts for each of them.
+- A car whose Date in is earlier than the day its drop off was booked for is marked, so the date can be corrected.
+- Every report can now be run for This week, Last week and Last month.
+
+No migration. Needs `npm run build` and a restart.
+
+---
+
 # a0.8.46 — appointment confirmations and texting from Leads and the schedule — 30 Dec 2026
 
 Nothing was ever sent about an appointment. The "texts on" label on the schedule read a column no code used.

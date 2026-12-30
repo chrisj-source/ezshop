@@ -1,9 +1,12 @@
 import { FastifyInstance } from 'fastify';
 import { RowDataPacket } from 'mysql2/promise';
-import { mq } from '../db/master';
+import { mq, mqOne } from '../db/master';
 import { tq, tqOne } from '../db/tenant';
 import { requireCompany, requireFeature } from '../middleware/context';
 import { scrubMoney } from '../permissions';
+import { SCHEDULED_SLOT } from '../lib/coming';
+import { atShopWallClock } from '../lib/shophours';
+import { shopWall } from '../lib/shoptime';
 import { auditRead } from '../lib/audit';
 import { actorFrom } from './audit';
 import { auditOutsideRead, mayReadReports, groupOf, shopsInGroup } from '../lib/locations';
@@ -35,19 +38,26 @@ async function reportShop(ctx: { user: { id: number; name: string }; company?: {
  * with money in it needs viewMoneyReports.
  */
 
-type Window = 'in_shop' | 'mtd' | 'd30' | 'd60' | 'd90' | 'ytd' | 'custom';
+type Window = 'in_shop' | 'week' | 'lastweek' | 'lastmonth' | 'mtd' | 'd30' | 'd60' | 'd90' | 'ytd' | 'custom';
 
 interface Range { from: string; to: string; label: string; openOnly: boolean; }
 
-function resolveWindow(q: { window?: string; from?: string; to?: string }): Range {
+/** `today` carries the shop's calendar day in its local fields. */
+function resolveWindow(q: { window?: string; from?: string; to?: string }, today = new Date()): Range {
   const w = (q.window ?? 'mtd') as Window;
-  const today = new Date();
   const iso = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-  const back = (days: number) => { const d = new Date(); d.setDate(d.getDate() - days); return iso(d); };
+  const back = (days: number) => { const d = new Date(today); d.setDate(d.getDate() - days); return iso(d); };
+  const monday = (today.getDay() + 6) % 7;
 
   switch (w) {
     case 'in_shop':
       return { from: '1900-01-01', to: iso(today), label: 'Currently in the shop', openOnly: true };
+    case 'week': return { from: back(monday), to: iso(today), label: 'This week', openOnly: false };
+    case 'lastweek': return { from: back(monday + 7), to: back(monday + 1), label: 'Last week', openOnly: false };
+    case 'lastmonth': {
+      const y = today.getFullYear(), m = today.getMonth();
+      return { from: iso(new Date(y, m - 1, 1, 12)), to: iso(new Date(y, m, 0, 12)), label: 'Last month', openOnly: false };
+    }
     case 'd30': return { from: back(30), to: iso(today), label: 'Last 30 days', openOnly: false };
     case 'd60': return { from: back(60), to: iso(today), label: 'Last 60 days', openOnly: false };
     case 'd90': return { from: back(90), to: iso(today), label: 'Last 90 days', openOnly: false };
@@ -83,7 +93,10 @@ export async function registerReports(app: FastifyInstance): Promise<void> {
     return {
       windows: [
         { key: 'in_shop', label: 'In the shop now' },
+        { key: 'week', label: 'This week' },
+        { key: 'lastweek', label: 'Last week' },
         { key: 'mtd', label: 'Month to date' },
+        { key: 'lastmonth', label: 'Last month' },
         { key: 'd30', label: 'Last 30 days' },
         { key: 'd60', label: 'Last 60 days' },
         { key: 'd90', label: 'Last 90 days' },
@@ -92,6 +105,7 @@ export async function registerReports(app: FastifyInstance): Promise<void> {
       ],
       reports: [
         { key: 'production', label: 'Production', money: false, note: 'Where every file sits, and what is stuck.' },
+        { key: 'drops', label: 'Drops', money: false, note: 'Cars dropped off, by Date in.' },
         { key: 'cycle', label: 'Cycle time', money: false, note: 'Days in shop and touch time, by lane.' },
         { key: 'technician', label: 'By technician', money: false, note: 'Files, flagged hours, efficiency.' },
         { key: 'status', label: 'By status', money: false, note: 'Counts and average age per status.' },
@@ -171,6 +185,76 @@ export async function registerReports(app: FastifyInstance): Promise<void> {
         avgDays: totals.avg_days === null ? null : Math.round(Number(totals.avg_days) * 10) / 10
       },
       byLane, blocked
+    };
+  });
+
+  /* ---------------------------------------------------------------- drops */
+
+  /**
+   * Cars dropped off, by the Date in on the file (`opened_at`) and never by when
+   * the file or the work order was made. A file made ahead of its drop-off sits at
+   * Drop-off Scheduled and is not a drop until it arrives, which stamps the date.
+   * Days are the shop's days: a car in at 8 PM belongs to that evening.
+   */
+  app.get('/api/reports/drops', async (req, reply) => {
+    const ctx = requireCompany(req, reply);
+    if (!ctx) return;
+    const cid = await reportShop(ctx, req, reply);
+    if (!cid) return;
+    if (!requireFeature(ctx, 'reports', reply)) return;
+    if (!ctx.caps.viewReports) return reply.code(403).send({ error: 'Not permitted' });
+
+    const tz = String((await mqOne<RowDataPacket>('SELECT timezone FROM companies WHERE id = ?', [cid]))?.timezone || 'America/Chicago');
+    const r = resolveWindow(req.query as never, new Date(shopWall(tz).slice(0, 10) + 'T12:00'));
+    const nextDay = new Date(r.to + 'T12:00Z');
+    if ([r.from, r.to].some(d => isNaN(Date.parse(d)))) return reply.code(400).send({ error: 'Pick a valid date.' });
+    nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+    const where = r.openOnly
+      ? { sql: 'r.close_date IS NULL AND r.closed_at IS NULL AND r.picked_up_at IS NULL', params: [] as unknown[] }
+      : { sql: 'r.opened_at >= ? AND r.opened_at < ?',
+          params: [atShopWallClock(r.from + ' 00:00', tz), atShopWallClock(nextDay.toISOString().slice(0, 10) + ' 00:00', tz)] as unknown[] };
+
+    const rows = await tq<RowDataPacket[]>(cid, `
+      SELECT r.id, r.ro_number, r.opened_at, r.amount_cents, st.label AS status_label,
+             (r.close_date IS NULL AND r.closed_at IS NULL AND r.picked_up_at IS NULL) AS here,
+             c.name AS customer_name, ins.name AS insurer_name,
+             CONCAT_WS(' ', v.year, v.make, v.model) AS vehicle,
+             CASE WHEN c.kind = 'wholesale' THEN 'wholesale' WHEN r.insurer_client_id IS NOT NULL THEN 'insurance' ELSE 'customer' END AS pays,
+             (SELECT COALESCE(sf.display_name, a.display_name) FROM ro_assignments a LEFT JOIN staff sf ON sf.user_id = a.user_id
+               WHERE a.ro_id = r.id AND a.position_key = 'sales' LIMIT 1) AS sales1,
+             (SELECT MAX(display_name) FROM staff WHERE user_id = r.sales2_user_id) AS sales2,
+             (SELECT MAX(display_name) FROM staff WHERE user_id = r.sales3_user_id) AS sales3,
+             (SELECT DATE_FORMAT(MAX(p.starts_at), '%Y-%m-%d') FROM appointments p
+               WHERE p.ro_id = r.id AND p.kind = 'drop' AND p.cancelled_at IS NULL) AS booked_day
+      FROM repair_orders r
+      LEFT JOIN statuses st ON st.slot_id = r.status_slot
+      LEFT JOIN clients c ON c.id = r.client_id
+      LEFT JOIN clients ins ON ins.id = r.insurer_client_id
+      LEFT JOIN vehicles v ON v.id = r.vehicle_id
+      WHERE r.voided_at IS NULL AND COALESCE(r.status_slot, '') <> '${SCHEDULED_SLOT}' AND ${where.sql}
+      ORDER BY r.opened_at DESC, r.id DESC`, where.params);
+
+    const days = new Map<string, number>(), people = new Map<string, number>();
+    const cars = rows.map(x => {
+      const day = shopWall(tz, new Date(x.opened_at as Date)).slice(0, 10);
+      const sales = [...new Set([x.sales1, x.sales2, x.sales3].filter(Boolean).map(String))];
+      days.set(day, (days.get(day) ?? 0) + 1);
+      for (const n of sales.length ? sales : ['No salesperson']) people.set(n, (people.get(n) ?? 0) + 1);
+      return {
+        id: Number(x.id), roNumber: x.ro_number, day, customer: x.customer_name, vehicle: x.vehicle || null, sales,
+        pays: x.pays, insurer: x.insurer_name, status: x.status_label, here: !!Number(x.here),
+        /* The file says it came in before the day it was booked to. Probably made early. */
+        bookedDay: x.booked_day && String(x.booked_day) > day ? String(x.booked_day) : null,
+        ...(ctx.caps.viewMoneyReports ? { amount_cents: Number(x.amount_cents) } : {})
+      };
+    });
+    const count = (k: string) => cars.filter(c => c.pays === k).length;
+
+    return {
+      window: r, cars,
+      totals: { drops: cars.length, here: cars.filter(c => c.here).length, insurance: count('insurance'), customer: count('customer'), wholesale: count('wholesale') },
+      byDay: [...days].map(([day, n]) => ({ day, n })),
+      bySales: [...people].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name))
     };
   });
 
