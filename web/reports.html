@@ -45,6 +45,9 @@
     .dcars th:nth-child(1) { width:17%; } .dcars th:nth-child(2) { width:11%; }
     .dcars th:nth-child(3) { width:22%; } .dcars th:nth-child(4) { width:15%; }
     .dcars th:nth-child(5) { width:12%; } .dcars th:nth-child(6) { width:14%; }
+    .dcars.fees th:nth-child(1) { width:16%; } .dcars.fees th:nth-child(2) { width:10%; }
+    .dcars.fees th:nth-child(3) { width:20%; } .dcars.fees th:nth-child(4) { width:14%; }
+    .dcars.fees th:nth-child(5) { width:11%; } .dcars.fees th:nth-child(6) { width:11%; }
   }
   @media print {
     :root { --bg:#fff; --surf:#fff; --text:#000; --dim:#444; --line:#999; --whisper:#ddd;
@@ -352,24 +355,35 @@
     var cars = DWHO ? of(DWHO) : d.cars;
     var count = function (k) { return cars.filter(function (c) { return c.pays === k; }).length; };
 
+    /* Two salespeople on a car: half a drop each. Fees come only to people who may see sales pay. */
+    var person = {}, seesFees = d.cars.some(function (c) { return c.fees; });
+    d.bySales.forEach(function (s) { person[s.name] = s; });
+    var me = DWHO && person[DWHO];
+    var feeOf = function (c, name) {
+      return c.fees.reduce(function (t, f, i) { return t + (!name || c.sales[i] === name ? f : 0); }, 0);
+    };
     if (DWHO) h.push('<div class="dwho">' + esc(DWHO) + '</div>');
     h.push(bignums([
-      { v: cars.length, k: 'cars dropped off' },
+      { v: cars.length, k: 'cars dropped off' }
+    ].concat(me && me.n !== me.cars ? [{ v: num(me.n, 2), k: 'drops, after splits' }] : [],
+      me && seesFees ? [{ v: money2(me.fee_cents), k: 'drop fees' }] : [], [
       { v: cars.filter(function (c) { return c.here; }).length, k: 'not picked up yet' },
       { v: count('insurance'), k: 'insurance' },
       { v: count('customer'), k: 'customer pay' },
       { v: count('wholesale'), k: 'wholesale' }
-    ]));
+    ])));
     h.push('<div class="sub" style="margin-top:12px">Counted by the Date in on the file. The date the file or work ' +
       'order was created is not used. Cars still at Drop-off Scheduled and voided files are left out.' +
       (d.pay ? ' <span class="printhide">The day and time a pay week closes are set on the Payroll screen.</span>' : '') + '</div>');
 
     if (!DWHO && d.cars.length) {
       h.push('<div class="sec">By salesperson</div>');
-      h.push('<div class="sub" style="margin-bottom:8px">A car with two salespeople is counted for each of them. ' +
+      h.push('<div class="sub" style="margin-bottom:8px">A car with two salespeople is half a drop for each of them, and with three, a third. ' +
+        (seesFees ? 'Drop fees are what each person was given for these cars, less any taken back for a total loss or a cancellation. ' : '') +
         '<span class="printhide">Click a name to see and print only their cars.</span></div>');
-      h.push(table([{ t: 'Name' }, { t: 'Cars', num: true }, { t: '' }], d.bySales.map(function (s) {
-        return ['<button class="dname" data-who="' + esc(s.name) + '">' + esc(s.name) + '</button>', s.n, bar(s.n, d.bySales[0].n)];
+      h.push(table([{ t: 'Name' }, { t: 'Drops', num: true }].concat(seesFees ? [{ t: 'Drop fees', num: true }] : [], [{ t: '' }]), d.bySales.map(function (s) {
+        return ['<button class="dname" data-who="' + esc(s.name) + '">' + esc(s.name) + '</button>', num(s.n, 2)]
+          .concat(seesFees ? [money2(s.fee_cents)] : [], [bar(s.n, d.bySales[0].n)]);
       })));
 
       var most = Math.max.apply(null, d.byDay.map(function (x) { return x.n; }));
@@ -392,10 +406,10 @@
       opt('new', 'Date in, newest first', DSORT) + opt('old', 'Date in, oldest first', DSORT) + '</select></label>' +
       '<button class="btn btn-ghost" id="dPrint">' + (DWHO ? 'Print ' + esc(DWHO) : 'Print') + '</button></div>');
 
-    var list = function (rows) {
-      return '<div class="dcars">' + table(
+    var list = function (rows, name) {
+      return '<div class="dcars' + (seesFees ? ' fees' : '') + '">' + table(
         [{ t: 'Date in' }, { t: 'RO' }, { t: 'Customer and vehicle' }, { t: 'Salesperson' }, { t: 'Who pays' }, { t: 'Status' }]
-          .concat(cash ? [{ t: 'Amount', num: true }] : []),
+          .concat(seesFees ? [{ t: 'Drop fee', num: true }] : [], cash ? [{ t: 'Amount', num: true }] : []),
         byDate(rows).map(function (c) {
           return [
             day(c.day) + (d.pay ? '<div class="sub">' + new Date(c.day + 'T' + c.time).toLocaleTimeString('en-US',
@@ -406,7 +420,7 @@
             esc(c.sales.join(', ') || '—'),
             esc(c.pays === 'insurance' ? c.insurer || 'Insurance' : c.pays === 'wholesale' ? 'Wholesale' : 'Customer'),
             esc(c.status || '—')
-          ].concat(cash ? [money(c.amount_cents)] : []);
+          ].concat(seesFees ? [money2(feeOf(c, name))] : [], cash ? [money(c.amount_cents)] : []);
         })) + '</div>';
     };
     if (!cars.length) h.push('<div class="empty">No cars were dropped off in these dates.</div>');
@@ -414,10 +428,11 @@
       names.forEach(function (n) {
         var mine = of(n);
         h.push('<div class="dgroup"><div class="dghead">' + esc(n) + ' <span class="sub">' + mine.length +
-          (mine.length === 1 ? ' car' : ' cars') + '</span><div class="sub printonly" style="margin:3px 0 6px">' +
-          esc(shopName() + ' · Drops · ' + (d.pay ? 'Cars in ' + payRange(d.pay) : d.window.openOnly ? d.window.label : d.window.from + ' to ' + d.window.to)) + '</div></div>' + list(mine) + '</div>');
+          (mine.length === 1 ? ' car' : ' cars') + (person[n].n !== person[n].cars ? ', ' + num(person[n].n, 2) + (person[n].n <= 1 ? ' drop' : ' drops') + ' after splits' : '') +
+          (seesFees && n !== NOBODY ? ', drop fees ' + money2(person[n].fee_cents) : '') + '</span><div class="sub printonly" style="margin:3px 0 6px">' +
+          esc(shopName() + ' · Drops · ' + (d.pay ? 'Cars in ' + payRange(d.pay) : d.window.openOnly ? d.window.label : d.window.from + ' to ' + d.window.to)) + '</div></div>' + list(mine, n) + '</div>');
       });
-    } else h.push(list(cars));
+    } else h.push(list(cars, DWHO));
 
     $('pane').innerHTML = h.join('');
     $('dWho').addEventListener('change', function () { DWHO = this.value; drops(d); });

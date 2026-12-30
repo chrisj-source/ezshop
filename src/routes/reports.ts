@@ -2,7 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { RowDataPacket } from 'mysql2/promise';
 import { mq, mqOne } from '../db/master';
 import { tq, tqOne } from '../db/tenant';
-import { requireCompany, requireFeature } from '../middleware/context';
+import { capsAt, requireCompany, requireFeature } from '../middleware/context';
 import { scrubMoney } from '../permissions';
 import { SCHEDULED_SLOT } from '../lib/coming';
 import { atShopWallClock } from '../lib/shophours';
@@ -241,6 +241,8 @@ export async function registerReports(app: FastifyInstance): Promise<void> {
              CASE WHEN c.kind = 'wholesale' THEN 'wholesale' WHEN r.insurer_client_id IS NOT NULL THEN 'insurance' ELSE 'customer' END AS pays,
              (SELECT COALESCE(sf.display_name, a.display_name) FROM ro_assignments a LEFT JOIN staff sf ON sf.user_id = a.user_id
                WHERE a.ro_id = r.id AND a.position_key = 'sales' LIMIT 1) AS sales1,
+             (SELECT a.user_id FROM ro_assignments a WHERE a.ro_id = r.id AND a.position_key = 'sales' LIMIT 1) AS s1,
+             r.sales2_user_id AS s2, r.sales3_user_id AS s3,
              (SELECT MAX(display_name) FROM staff WHERE user_id = r.sales2_user_id) AS sales2,
              (SELECT MAX(display_name) FROM staff WHERE user_id = r.sales3_user_id) AS sales3,
              (SELECT DATE_FORMAT(MAX(p.starts_at), '%Y-%m-%d') FROM appointments p
@@ -253,17 +255,40 @@ export async function registerReports(app: FastifyInstance): Promise<void> {
       WHERE r.voided_at IS NULL AND COALESCE(r.status_slot, '') <> '${SCHEDULED_SLOT}' AND ${where.sql}
       ORDER BY r.opened_at DESC, r.id DESC`, where.params);
 
-    const days = new Map<string, number>(), people = new Map<string, number>();
+    /* Sales pay is its own permission, held at the shop being read. */
+    const caps = cid === ctx.company!.id ? ctx.caps : await capsAt(ctx.user.id, cid);
+    const seesFees = caps.commissionMoney || caps.viewPayPlans;
+    /* The drop fee each person has on each car, less what a total loss or a
+       cancellation takes back. Recovering it from a commission does not lower it. */
+    const fees = new Map<string, number>();
+    if (seesFees && rows.length) {
+      const got = await tq<RowDataPacket[]>(cid, `
+        SELECT l.ro_id, l.user_id, SUM(l.amount_cents) AS cents
+          FROM commission_lines l LEFT JOIN commission_lines o ON o.id = l.supersedes_id
+         WHERE l.ro_id IN (?) AND (l.kind = 'drop' OR (l.kind = 'recovery' AND l.trigger_key IS NULL)
+            OR (l.kind = 'adjustment' AND l.manual = 0 AND (o.kind = 'drop' OR (o.kind = 'recovery' AND o.trigger_key IS NULL))))
+         GROUP BY l.ro_id, l.user_id`, [rows.map(x => x.id)]);
+      for (const g of got) fees.set(`${g.ro_id}:${g.user_id}`, Number(g.cents));
+    }
+
+    const days = new Map<string, number>(), people = new Map<string, { cars: number; n: number; fee: number }>();
     const cars = rows.map(x => {
       const wall = shopWall(tz, new Date(x.opened_at as Date)), day = wall.slice(0, 10);
-      const sales = [...new Set([x.sales1, x.sales2, x.sales3].filter(Boolean).map(String))];
+      const on = [[x.sales1, x.s1], [x.sales2, x.s2], [x.sales3, x.s3]].filter(([n]) => n)
+        .map(([n, u]) => ({ name: String(n), fee: fees.get(`${x.id}:${u}`) ?? 0 }));
+      const sales = on.map(o => o.name);
       days.set(day, (days.get(day) ?? 0) + 1);
-      for (const n of sales.length ? sales : ['No salesperson']) people.set(n, (people.get(n) ?? 0) + 1);
+      /* A car with two salespeople is half a drop for each, with three a third. */
+      for (const o of on.length ? on : [{ name: 'No salesperson', fee: 0 }]) {
+        const p = people.get(o.name) ?? { cars: 0, n: 0, fee: 0 };
+        people.set(o.name, { cars: p.cars + 1, n: p.n + 1 / Math.max(on.length, 1), fee: p.fee + o.fee });
+      }
       return {
         id: Number(x.id), roNumber: x.ro_number, day, time: wall.slice(11), customer: x.customer_name, vehicle: x.vehicle || null, sales,
         pays: x.pays, insurer: x.insurer_name, status: x.status_label, here: !!Number(x.here),
         /* The file says it came in before the day it was booked to. Probably made early. */
         bookedDay: x.booked_day && String(x.booked_day) > day ? String(x.booked_day) : null,
+        ...(seesFees ? { fees: on.map(o => o.fee) } : {}),
         ...(ctx.caps.viewMoneyReports ? { amount_cents: Number(x.amount_cents) } : {})
       };
     });
@@ -273,7 +298,7 @@ export async function registerReports(app: FastifyInstance): Promise<void> {
       window: r, pay, cars,
       totals: { drops: cars.length, here: cars.filter(c => c.here).length, insurance: count('insurance'), customer: count('customer'), wholesale: count('wholesale') },
       byDay: [...days].map(([day, n]) => ({ day, n })),
-      bySales: [...people].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name))
+      bySales: [...people].map(([name, p]) => ({ name, cars: p.cars, n: Math.round(p.n * 100) / 100, ...(seesFees ? { fee_cents: p.fee } : {}) })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name))
     };
   });
 

@@ -301,8 +301,8 @@ export interface Share { seq: number; userId: number; pct: number; plan: Plan | 
  * and the plans as they stand. Nothing is written here.
  *
  * A split sale pays each person on their own plan, on their share of the base.
- * The drop fee is salesperson 1's alone; a total-loss amount is split by the
- * same percentages. Somebody in the split with no active plan earns nothing
+ * The drop fee is divided equally, whatever the percentages: each gets their part
+ * of the fee in their own plan. A total-loss amount is split by the percentages. Somebody in the split with no active plan earns nothing
  * until one exists (owner and accounting were warned when the split was set).
  */
 export async function targetLines(companyId: number, roId: number): Promise<{
@@ -337,6 +337,15 @@ export async function targetLines(companyId: number, roId: number): Promise<{
   const split3 = shares.length > 1;
   const overrides = await overrideTerms(companyId, roId, shares.map(s => s.userId));
 
+  /* A whole drop fee paid before a0.8.50 (rate_pct 0) stays as it was paid, and
+     nobody else on the file is given one. Since then rate_pct is the part paid. */
+  const paidDrops = split3 ? await tq<RowDataPacket[]>(companyId, `
+    SELECT user_id, rate_pct FROM commission_lines
+     WHERE ro_id = ? AND kind = 'drop' AND paid_at IS NOT NULL`, [roId]) : [];
+  const dropRows = split3 ? await tq<RowDataPacket[]>(companyId,
+    "SELECT user_id FROM commission_lines WHERE ro_id = ? AND kind = 'drop'", [roId]) : [];
+  const whole = shares.find(s => paidDrops.some(d => Number(d.user_id) === s.userId && !Number(d.rate_pct)))?.userId;
+
   for (const sh of shares) {
     const plan = sh.plan;
     if (!plan || !plan.active) continue;
@@ -351,11 +360,16 @@ export async function targetLines(companyId: number, roId: number): Promise<{
     const tag = split3 ? ` · ${sh.pct}% of a split` : '';
     const u = sh.userId;
 
-    /* The drop fee is money out at arrival, ahead of any commission. Salesperson 1 only. */
-    const drop = sh.seq === 1 && plan.drop_on && plan.drop_fee_cents > 0 && at.has('arrived');
+    /* The drop fee is money out at arrival, ahead of any commission. Somebody after
+       salesperson 1 whose commission was already paid without one is not given one now. */
+    const part = whole === u ? 1 : shares.length;
+    const dropCents = Math.round(plan.drop_fee_cents / part);
+    const drop = plan.drop_on && dropCents > 0 && at.has('arrived') && (!whole || whole === u)
+      && !(sh.seq > 1 && plan.paid && !dropRows.some(d => Number(d.user_id) === u));
     if (drop) {
-      lines.push({ user_id: u, kind: 'drop', amount_cents: plan.drop_fee_cents, basis_cents: 0, rate_pct: 0,
-        trigger_key: 'arrived', earned_at: at.get('arrived')!, note: 'Drop fee, paid at arrival' });
+      lines.push({ user_id: u, kind: 'drop', amount_cents: dropCents, basis_cents: 0,
+        rate_pct: whole === u ? 0 : Math.round(100000 / part) / 1000, trigger_key: 'arrived', earned_at: at.get('arrived')!,
+        note: 'Drop fee, paid at arrival' + (part > 1 ? ` · divided between ${part} salespeople` : '') });
     }
 
     if (file.total_loss_at) {
@@ -366,13 +380,13 @@ export async function targetLines(companyId: number, roId: number): Promise<{
           note: 'Total loss — no commission' + tag });
       }
       if (drop && !plan.tl_pay_drop) {
-        lines.push({ user_id: u, kind: 'recovery', amount_cents: -plan.drop_fee_cents, basis_cents: 0, rate_pct: 0,
+        lines.push({ user_id: u, kind: 'recovery', amount_cents: -dropCents, basis_cents: 0, rate_pct: 0,
           trigger_key: null, earned_at: new Date(file.total_loss_at), note: 'Drop fee recovered against the total loss' });
       }
     } else if (file.cancelled_at) {
       /* A cancellation pays nothing at all, and the drop fee comes back. */
       if (drop) {
-        lines.push({ user_id: u, kind: 'recovery', amount_cents: -plan.drop_fee_cents, basis_cents: 0, rate_pct: 0,
+        lines.push({ user_id: u, kind: 'recovery', amount_cents: -dropCents, basis_cents: 0, rate_pct: 0,
           trigger_key: null, earned_at: new Date(file.cancelled_at), note: 'Drop fee recovered against the cancellation' });
       }
     } else if (at.has(plan.pay_when) && (file.commission_payable || plan.paid)) {
@@ -383,7 +397,7 @@ export async function targetLines(companyId: number, roId: number): Promise<{
         fee_pct: feePct,
         cost_keys: plan.mode === 'flat' ? '' : plan.deductions.join(',') });
       if (drop && plan.drop_recover) {
-        lines.push({ user_id: u, kind: 'recovery', amount_cents: -plan.drop_fee_cents, basis_cents: 0, rate_pct: 0,
+        lines.push({ user_id: u, kind: 'recovery', amount_cents: -dropCents, basis_cents: 0, rate_pct: 0,
           trigger_key: plan.pay_when, earned_at: at.get(plan.pay_when)!, note: 'Drop fee recovered from the commission' });
       }
       /* The manager's override: their own percentage of this person's share, on
@@ -479,7 +493,8 @@ export async function reconcile(companyId: number, roId: number, why: string): P
 
       const terms = want.cost_keys !== undefined
         && (Number(have.rate_pct) !== want.rate_pct || have.cost_keys !== want.cost_keys
-          || (Number(have.shop_fee_pct) || 0) !== want.fee_pct);
+          || (Number(have.shop_fee_pct) || 0) !== want.fee_pct)
+        || (want.kind === 'drop' && Number(have.rate_pct) !== want.rate_pct);
       if (diff !== 0 || terms || isoDay(have.earned_at) !== isoDay(want.earned_at)) {
         await c.query(
           `UPDATE commission_lines

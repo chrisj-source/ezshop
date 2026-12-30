@@ -11,8 +11,8 @@ import { notify } from '../notify';
  * Salesperson 1 is the `sales` assignment, as it always was — every report
  * that reads that slot keeps working. 2 and 3 and the percentages are columns
  * beside it. Each person is paid on their OWN plan, on their share of the
- * base. The drop fee is salesperson 1's alone. A total-loss amount and a
- * late-promise deduction are split by the same percentages.
+ * base. The drop fee is divided equally between them, each off their own plan. A
+ * total-loss amount and a late-promise deduction are split by the percentages.
  */
 
 export interface Split { seq: number; userId: number; pct: number }

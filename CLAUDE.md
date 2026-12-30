@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.49**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.50**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -437,6 +437,10 @@ Built 21 Dec 2026, a0.8.17, after a security audit.
 Built 30 Dec 2026, a0.8.45 (`lib/splits.ts`). Salesperson 1 is `leads.owner_user_id` and the file's `sales`
 assignment. 2 and 3 and the shares are columns beside them.
 
+- **The drop fee is divided equally** (a0.8.50, Chris's decision), whatever the commission percentages: each gets a half or
+  a third of the fee in their OWN plan. No fee in a plan means none for that person. The Drops report counts the car the same way.
+- **On a drop line `rate_pct` is the part paid**; 0 means a whole fee from before a0.8.50. One of those, once paid, stays,
+  and nobody else on that file gets a fee. `npm run drop-split` brings the unpaid ones into line.
 - **Once a lead has a file, the file's salespeople are the true ones.** Leads show them through `leadSales`; a
   change made on the lead is written to the file by `salesToFile`, then `reconcile`. Never copy the board's back.
 - **Changing them on a lead with a file needs what the board needs**: assign people and see commission, and nothing paid.

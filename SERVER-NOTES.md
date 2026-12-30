@@ -1,3 +1,16 @@
+# a0.8.50 — the drop fee is divided between the salespeople — 30 Dec 2026
+
+- With two salespeople on a car each is paid half of the drop fee in their own pay plan, with three a third. Before,
+  salesperson 1 got the whole fee. The commission percentages do not change this. No drop fee in a plan, no fee.
+- What is recovered from the commission, a total loss or a cancellation is the part that was paid.
+- A whole fee already paid out stays as paid. Nobody else on that file is given one.
+- The Drops report counts such a car as half a drop for each, and shows each person's drop fees to people who may see sales pay.
+- `npm run drop-split` lists the files already split that would change, and `-- --go` changes them.
+
+No migration. Needs `npm run build` and a restart, then `npm run drop-split`.
+
+---
+
 # a0.8.49 — Drops by pay week — 30 Dec 2026
 
 - The Drops report has a Pay week choice, with arrows for earlier weeks. It runs from cut off to cut off on the day and time
