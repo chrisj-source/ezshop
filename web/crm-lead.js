@@ -115,12 +115,12 @@
     var cols = L.full ? '440px minmax(0,1fr)' : 'minmax(0,1fr)';
     host().innerHTML = shell(
       '<div style="flex:none;padding:14px 20px;border-bottom:1px solid var(--line);display:flex;align-items:flex-start;gap:12px"><div style="display:flex;flex-direction:column;gap:5px;min-width:0">' +
-      '<div style="display:flex;align-items:center;gap:10px"><span style="font:500 18px var(--font)">' + C.esc(name) + '</span>' + C.code(st) + '</div>' +
+      '<div style="display:flex;align-items:center;gap:10px"><span style="font:500 18px var(--font)">' + C.esc(name) + '</span>' + C.code(st) + '<span id="lNameBtn"></span></div>' +
       '<span style="font:400 11.5px var(--font);color:var(--muted)">' + C.esc(ln.label + ' · ' + detail) + '</span></div>' +
       '<div style="margin-left:auto;display:flex;gap:6px;flex:none"><span data-act="full" style="font:500 11px var(--font);color:var(--dim);border:1px solid var(--line);border-radius:4px;padding:5px 10px;cursor:pointer">' + (L.full ? 'Dock' : 'Full page') + '</span>' +
       '<span data-act="close" style="font:500 13px var(--font);color:var(--dim);border:1px solid var(--line);border-radius:4px;padding:3px 9px;cursor:pointer">×</span></div></div>' +
       '<div style="flex:1;overflow-y:auto"><div style="display:grid;grid-template-columns:' + cols + ';max-width:' + (L.full ? '1240px' : 'none') + ';margin:0 auto">' +
-      '<div style="padding:16px 20px 22px;display:flex;flex-direction:column;gap:18px;min-width:0"><div style="display:flex;gap:6px;flex-wrap:wrap">' + actH + '</div>' + comp + grid + extra + steps + ref + '</div>' +
+      '<div style="padding:16px 20px 22px;display:flex;flex-direction:column;gap:18px;min-width:0"><div style="display:flex;gap:6px;flex-wrap:wrap">' + actH + '</div><div id="lNameBox" style="display:contents"></div>' + comp + grid + extra + steps + ref + '</div>' +
       '<div style="padding:16px 20px 30px;display:flex;flex-direction:column;gap:2px;min-width:0;border-top:' + (L.full ? 'none' : '1px solid var(--line)') + ';border-left:' + (L.full ? '1px solid var(--line)' : 'none') + '">' + tlH + '</div></div></div>');
     wire();
   }
@@ -129,6 +129,7 @@
     var el = host(), l = L.d.lead;
     var booked = (L.d.appointments || []).filter(function (a) { return !a.cancelled_at && C.wall(a.starts_at) >= new Date(); })[0];
     if (booked) Appt.box(el.querySelector('#lConfirm'), booked.confirm, booked.confirm && booked.confirm.phone, true, function () { after(); });
+    LeadName.mount(el.querySelector('#lNameBtn'), el.querySelector('#lNameBox'), l, L.d.nameEdit, C.api, after);
     Appt.thread(el.querySelector('#lTexts'), 'leads', L.id);
     WorkOrder.panel(el.querySelector('#lWork'), { lead: L.id, from: 'crm' });
     LeadPhotos.panel(el.querySelector('#lPhotos'), L.id, !!C.me.caps.manageLeads && !l.moved_to_company_id && !l.deleted_at, after);

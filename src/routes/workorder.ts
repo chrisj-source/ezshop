@@ -166,7 +166,7 @@ export async function registerWorkOrders(app: FastifyInstance): Promise<void> {
       earlier: past.map(p => ({ by: p.signer_name, at: p.signed_at })),
       form: { title: form.title, name: form.name, fed: form.fed, address: form.address, phone: form.phone, logo: form.logo ? `data:image/jpeg;base64,${form.logo}` : '', blocks: form.blocks, hash: form.hash },
       values: {
-        name: first(retail?.name, old?.name, [l?.first_name, l?.last_name].filter(Boolean).join(' ')),
+        name: first(retail?.name, draft?.name, [l?.first_name, l?.last_name].filter(Boolean).join(' '), old?.name),
         phone: first(retail?.phone, l?.phone, old?.phone), email: first(retail?.email, l?.email, old?.email),
         street: first(retail?.address, l?.address, old?.street), city: first(retail?.city, l?.city, old?.city),
         state: first(retail?.state, l?.addr_state, old?.state), zip: first(retail?.zip, l?.zip, old?.zip),

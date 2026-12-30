@@ -1,3 +1,16 @@
+# a0.8.51 — change a customer's name on the lead — 30 Dec 2026
+
+- A lead has an Edit name button, on both lead screens. The form says what else will change before it is saved.
+- The new name goes on the lead, the repair order, the client record, their appointments (Google Calendar too, for ones still
+  ahead), the website booking request, and a work order that is filled in and not signed. It is noted on the lead and the file.
+- A wholesale or insurance account on the file keeps its own name. A signed work order and past messages do not change.
+- A lead with a file needs permission to edit repair orders, the same as changing the name on the file.
+- A work order opened again on a lead starts with the lead's name, not the one signed before.
+
+No migration. Needs `npm run build` and a restart.
+
+---
+
 # a0.8.50 — the drop fee is divided between the salespeople — 30 Dec 2026
 
 - With two salespeople on a car each is paid half of the drop fee in their own pay plan, with three a third. Before,

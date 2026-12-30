@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.50**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.51**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -324,6 +324,9 @@ A return or a sublet does not: that car is already here.
 - **The lead form and the schedule share `leadIntake`** in `lib/leadops.ts` for the lane, the rep
   and the referrer. Do not give either its own rules.
 - **A phone number with exactly one open lead joins it** instead of making a second one.
+- **A name changed on a lead changes everywhere** (a0.8.51, `lib/leadname.ts`): the client on its file, so every file of that
+  client, all their appointments, the website request and an unsigned work order. Anything new that keeps a copy of a customer's
+  name goes in `renameEverywhere`. A wholesale or insurance account is never renamed, and a signed work order never changes.
 - **Converting a lead puts its appointments on the new file.**
 - **A drop is counted by Date in (`opened_at`)**, which arriving from Drop-off Scheduled stamps and the desk can edit. The
   Drops report leaves out cars still at that status, and its days are the shop's days. Its pay week uses the Payroll

@@ -4,6 +4,7 @@ import { SplitInput, splitColumns, splitError, warnNoPlan, salesFromLead, leadSa
 import { NewReferrer, referralFor, mayEditFee } from '../lib/referrals';
 import { LeadRef, leadIntake, touched } from '../lib/leadops';
 import { leadPhotosOffFile, leadPhotosToFile } from '../lib/leaddocs';
+import { nameOnFile, renameEverywhere } from '../lib/leadname';
 import { reconcile } from '../lib/pay';
 import { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { mq } from '../db/master';
@@ -40,6 +41,16 @@ function applyShopClock(rows: Record<string, unknown>[], cal: Calendar): void {
     if (l.source !== 'sales app' || !l.received_at) continue;
     l.onboard_hours = workingHoursBetween(cal, new Date(String(l.received_at)), now);
   }
+}
+
+/** May this person change the customer's name on this lead, and where else it changes. */
+async function nameEdit(cid: number, roId: unknown, caps: { manageLeads: boolean; editRepairOrders: boolean }) {
+  const f = await nameOnFile(cid, roId);
+  const why = !caps.manageLeads ? null
+    : f?.moved ? 'The file was moved to another location. Change the name there.'
+    : f && !caps.editRepairOrders ? 'This lead has a file, so the name is changed by somebody who can edit repair orders.' : null;
+  return { can: caps.manageLeads && !why, why, moved: !!f?.moved, roNumber: f?.roNumber ?? null, files: f?.files ?? 0,
+    account: f && f.kind && f.kind !== 'retail' ? f.clientName : null };
 }
 
 /**
@@ -389,6 +400,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       lead: shown,
       /* With a file, this changes who is paid, so it is held to what the board asks. */
       salesCanEdit: ctx.caps.manageLeads && (!lead.ro_id || (maySetFileSales(ctx.caps) && !await salesPaid(cid, Number(lead.ro_id)))),
+      nameEdit: await nameEdit(cid, lead.ro_id, ctx.caps),
       events, appointments, followup: cfg, taggable: await taggablePeople(cid),
       referral: await referralFor(cid, 'lead', id, ctx.caps).catch(() => null),
       mayEditFee: mayEditFee(ctx.caps),
@@ -781,7 +793,8 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     const before = await tqOne<RowDataPacket & {
       state: string; first_reply_at: Date | null;
       estimate_cents: number | null; payer: string;
-    }>(cid, 'SELECT state, first_reply_at, estimate_cents, payer FROM leads WHERE id = ?', [id]);
+      first_name: string | null; last_name: string | null; ro_id: number | null;
+    }>(cid, 'SELECT state, first_reply_at, estimate_cents, payer, first_name, last_name, ro_id FROM leads WHERE id = ?', [id]);
     if (!before) return reply.code(404).send({ error: 'No such lead' });
 
     const map: Record<string, string> = {
@@ -794,6 +807,21 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     const sets: string[] = [];
     const vals: unknown[] = [];
     const notes: string[] = [];
+
+    /* A new name goes on the file, the client and the appointments as well. */
+    let rename: { from: string; to: string; file: Awaited<ReturnType<typeof nameOnFile>> } | null = null;
+    if (b.firstName !== undefined || b.lastName !== undefined) {
+      const tidy = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      const first = tidy(b.firstName === undefined ? before.first_name : b.firstName);
+      const last = tidy(b.lastName === undefined ? before.last_name : b.lastName);
+      const to = [first, last].filter(Boolean).join(' '), from = [before.first_name, before.last_name].filter(Boolean).join(' ');
+      if (!to) return reply.code(400).send({ error: 'Type a name.', field: 'firstName' });
+      if (b.firstName !== undefined) b.firstName = first || null;
+      if (b.lastName !== undefined) b.lastName = last || null;
+      const may = await nameEdit(cid, before.ro_id, ctx.caps);
+      if (!may.can) return reply.code(may.moved ? 409 : 403).send({ error: may.why });
+      rename = { from, to, file: await nameOnFile(cid, before.ro_id) };
+    }
 
     for (const [k, col] of Object.entries(map)) {
       if (b[k] === undefined) continue;
@@ -894,7 +922,24 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     if (!sets.length) return reply.code(400).send({ error: 'Nothing to change' });
 
     vals.push(id);
-    await texec(cid, `UPDATE leads SET ${sets.join(', ')} WHERE id = ?`, vals);
+    let named: { appointments: number[]; client: boolean } | null = null;
+    await withTenantTx(cid, async c => {
+      await c.query(`UPDATE leads SET ${sets.join(', ')} WHERE id = ?`, vals);
+      if (!rename) return;
+      named = await renameEverywhere(c, id, rename.to, rename.file, ctx.user);
+      if (rename.from !== rename.to) {
+        await c.query(`INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
+          [id, `Customer name changed from ${rename.from || '(blank)'} to ${rename.to}.`, ctx.user.id, ctx.user.name]);
+      }
+    });
+    const did = named as { appointments: number[]; client: boolean } | null;
+    for (const a of did?.appointments ?? []) pushAppointment(cid, a, 'save').catch(() => {});
+    if (rename?.file && did?.client) {
+      await audit(cid, actorFrom(req), {
+        entity: 'client', entityId: rename.file.clientId ?? rename.file.roId, roId: rename.file.roId, action: 'client_renamed_from_lead', area: 'Lead',
+        label: 'Name changed on the lead', changes: [{ field: 'Name', from: rename.file.clientName, to: rename.to }]
+      });
+    }
     if (toFile) {
       await salesToFile(cid, toFile.roId, toFile.owner, toFile.split, ctx.user);
       await reconcile(cid, toFile.roId, `sales changed on the lead by ${ctx.user.name}`).catch(e => req.log.error(e));
@@ -919,7 +964,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       .filter(k => b[k] !== undefined)
       .map(k => ({
         field: FIELD_LABEL[k],
-        from: k === 'state' ? before.state : null,
+        from: k === 'state' ? before.state : k === 'firstName' ? before.first_name : k === 'lastName' ? before.last_name : null,
         to: b[k] == null ? null : String(b[k])
       }));
 

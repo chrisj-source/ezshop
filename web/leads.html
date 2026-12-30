@@ -216,6 +216,7 @@
 <script src="/photos.js?v=6"></script>
 <script src="/lead-photos.js?v=2"></script>
 <script src="/work-order.js?v=2"></script>
+<script src="/lead-name.js?v=1"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc;
@@ -1065,7 +1066,7 @@
           : String(lead.phone || '');
       var h = [];
 
-      h.push('<div class="detname">' + esc(name) + '</div>');
+      h.push('<div class="detname" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' + esc(name) + '<span id="dNameBtn"></span></div><div id="dNameBox"></div>');
       h.push('<div class="detsub">' + esc(lead.vehicle_text || '') + '</div>');
 
       /* The number is the point of a lead — you ring the person. It reads as a
@@ -1386,6 +1387,7 @@
       $('detBody').innerHTML = h.join('');
       if ($('lConfirm')) Appt.box($('lConfirm'), nextAppt.confirm, nextAppt.confirm.phone, true, function () { openLead(lead.id); });
       if ($('lTexts')) Appt.thread($('lTexts'), 'leads', lead.id);
+      LeadName.mount($('dNameBtn'), $('dNameBox'), lead, lead.deleted_at || lead.moved_to_company_id ? null : d.nameEdit, api, load);
       WorkOrder.panel($('leadWork'), { lead: lead.id, from: 'leads' });
       if (d.signedVin && $('convVin')) { $('convVin').value = d.signedVin; $('convRo').value = d.signedVin.slice(-6); }
       LeadPhotos.panel($('leadPhotos'), lead.id, !!ME.caps.manageLeads && !lead.deleted_at && !lead.moved_to_company_id);
