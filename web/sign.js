@@ -4,9 +4,10 @@
   var api = Shell.api, esc = Shell.esc, P = new URLSearchParams(location.search);
   var RO = Number(P.get('ro')) || 0, LEAD = Number(P.get('lead')) || 0, FROM = P.get('from'), NEW = P.get('new') === '1';
   var CAP = null, SHOTS = [], SENT = null, WROTE = null;
-  var D = null, V = {}, BY_HAND = false, inked = false, saving = false, done = false, dirty = false;
-  var KEY = Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(16)), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+  var D = null, V = {}, BY_HAND = false, saving = false, done = false, dirty = false;
   function $(id) { return document.getElementById(id); }
+  var K = SignKit(V, function (k) { dirty = true; if (k === 'promises') bad('promised', ''); if (k === 'vin') vin(); vis(); });
+  var KEY = K.key, fld = K.fld, chips = K.chips, bad = K.bad, go = K.go, usd = K.usd, mdy = K.mdy, tel = K.tel, pad;
   if (NEW) FROM = 'sales';
   var HOME = RO ? '/board.html?ro=' + RO : NEW ? '/board.html' : (FROM === 'leads' ? '/leads.html' : '/crm.html') + '?lead=' + LEAD;
   function home(to) { $('back').href = $('toFile').href = to; }
@@ -23,19 +24,6 @@
   if (!RO && !LEAD && !NEW) { $('car').innerHTML = '<b>Nothing chosen</b><span>Open this from a lead or a file.</span>'; return; }
 
   /* ------------------------------------------------------- staff's screen */
-  function fld(k, label, o) {
-    o = o || {};
-    return '<div class="f" id="w_' + k + '"><label class="lbl" for="f_' + k + '">' + label + (o.opt ? ' <i>(optional)</i>' : '') + '</label>' +
-      (o.area ? '<textarea id="f_' + k + '" data-k="' + k + '" maxlength="1000" aria-describedby="m_' + k + '"></textarea>'
-        : '<input id="f_' + k + '" data-k="' + k + '" type="' + (o.type || 'text') + '" autocomplete="off" aria-describedby="m_' + k + '"' + (o.mode ? ' inputmode="' + o.mode + '"' : '') +
-          (o.max ? ' maxlength="' + o.max + '"' : '') + (o.caps ? ' autocapitalize="characters" spellcheck="false" style="text-transform:uppercase"' : '') + '>') +
-      '<div class="ok" id="o_' + k + '" role="status"></div><div class="m" id="m_' + k + '"></div></div>';
-  }
-  function chips(k, label, list) {
-    return '<div class="f" id="w_' + k + '"><fieldset style="margin:0" aria-describedby="m_' + k + '"><legend class="lbl">' + label + '</legend><div class="ch">' + list.map(function (o) {
-      return '<label><input type="radio" name="r_' + k + '" data-k="' + k + '" value="' + o[0] + '"><span>' + o[1] + '</span></label>';
-    }).join('') + '</div></fieldset><div class="m" id="m_' + k + '"></div></div>';
-  }
   var rent = function (r) { return r === 'Loaner' ? 'Shop rental' : r; };
 
   function draw() {
@@ -56,19 +44,7 @@
       chips('promised', 'Was the customer promised anything?', [['yes', 'Yes'], ['none', 'None']]) +
       '<div id="pt" hidden>' + fld('promises', 'What was promised? One on each line.', { area: 1 }) + '</div>' + fld('dateIn', 'Date in', { opt: 1, type: 'date' });
 
-    Object.keys(D.values).forEach(function (k) {
-      V[k] = D.values[k];
-      var i = $('f_' + k); if (i) i.value = V[k];
-      /* Compared, never put in a selector: a note can hold line breaks and quotes. */
-      Array.prototype.forEach.call(document.getElementsByName('r_' + k), function (r) { r.checked = r.value === String(V[k]); });
-    });
-    $('fields').addEventListener('input', function (e) {
-      var k = e.target.dataset.k; if (!k) return;
-      V[k] = e.target.value; dirty = true; bad(k, '');
-      if (k === 'promises') bad('promised', '');
-      if (k === 'vin') vin();
-      vis();
-    });
+    K.fill($('fields'), D.values);
     vis(); lock(); if (V.vin) vin();
     if (D.drop) { BOOKED = D.drop; DAY = BOOKED.day; TIME = BOOKED.time; }
     if (CAP) more();
@@ -222,11 +198,6 @@
   }
   $('again').addEventListener('click', function () { sendShots(SENT.failed); photoNote(); });
 
-  function bad(k, msg) {
-    var w = $('w_' + k); if (!w) return;
-    w.classList.toggle('bad', !!msg); $('m_' + k).textContent = msg || '';
-    var i = $('f_' + k); if (i) { if (msg) i.setAttribute('aria-invalid', 'true'); else i.removeAttribute('aria-invalid'); }
-  }
 
   /* The year, make and model come from the VIN. They can be typed only when the
      lookup is down or does not know the car. */
@@ -294,7 +265,7 @@
     return api('/api/work-order/draft', { method: 'POST', body: JSON.stringify({ lead: LEAD, answers: answers() }) }).then(book);
   }
   function failed(e) {
-    $('err1').textContent = e.message === 'Failed to fetch' || e.message === 'Load failed' ? 'No connection. Nothing was lost. Try again.' : e.message;
+    $('err1').textContent = K.offline(e, 'Try again.');
     if (e.data && e.data.field) {
       var k = e.data.field;
       if (k === 'dropDay' && CAP) return recount().then(function () { bad(k, e.message); go(k); });
@@ -321,85 +292,45 @@
     if (WROTE && WROTE.textUpdates === 'stopped') lines.push('Text updates are off. This number replied STOP, and only the customer can undo that by texting START.');
     $('staffDone').innerHTML = lines.concat(more || []).join('<br>') + '<div id="photoLine" role="status"></div>';
     $('another').hidden = FROM !== 'sales';
+    $('rental').href = '/rental-sign.html?' + (RO ? 'ro=' + RO : 'lead=' + LEAD) + (FROM ? '&from=' + FROM : '');
     show(3); photoNote();
   }
-  function wants(out) {
-    Array.prototype.forEach.call(document.querySelectorAll('.f.bad'), function (w) { bad(w.id.slice(2), ''); });
-    out.forEach(function (o) { bad(o[0], o[1]); });
-    $('err1').textContent = out.length ? (out.length === 1 ? '1 answer still needs' : out.length + ' answers still need') + ' to be filled in or fixed.' : '';
-    if (out.length) go(out[0][0]);
-    return !out.length;
-  }
+  function wants(out) { return K.clear(out, $('err1')); }
 
   $('toCust').addEventListener('click', function () {
     var b = this, out = missing();
     if (!wants(out)) return;
     b.disabled = true;
     api('/api/work-order/check', { method: 'POST', body: JSON.stringify(answers()) }).then(keep).then(function () {
-      dirty = true; paint(); show(2); sizePad();
+      dirty = true; paint(); show(2); pad.size();
     }).catch(failed).then(function () { b.disabled = false; });
   });
-  function go(k) { var w = $('w_' + k); if (!w) return; w.scrollIntoView({ block: 'center' }); var i = $('f_' + k) || w.querySelector('input,button:not([disabled])'); if (i) i.focus({ preventScroll: true }); }
-
   /* --------------------------------------------------- the customer's screen */
-  function usd(v) { var n = Number(String(v).replace(/[$,\s]/g, '')); return String(v || '').trim() === '' || isNaN(n) ? '' : '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
-  function mdy(v) { return v ? v.slice(5, 7) + '/' + v.slice(8, 10) + '/' + v.slice(0, 4) : ''; }
-  function tel(v) { var d = String(v).replace(/\D/g, '').slice(-10); return '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6); }
   function paint() {
     var f = D.form, ins = V.pay === 'insurance';
-    $('head').innerHTML = (f.logo ? '<img class="logo" src="' + f.logo + '" alt="' + esc(f.name) + '">' : '') + '<h1 tabindex="-1">' + esc(f.title) + '</h1>' +
-      '<p class="sub">' + esc(f.name) + '<br>' + esc(f.address).replace(/\n/g, '<br>') + '<br>' + esc(f.phone) + (f.fed ? '<br>Federal ID ' + esc(f.fed) : '') + '</p>';
+    $('head').innerHTML = K.head(f);
     var rows = [['Date in', mdy(V.dateIn)], ['Customer', V.name], ['Phone', tel(V.phone)], ['Email', V.email], ['Address', V.street + ', ' + V.city + ', ' + V.state.toUpperCase() + ' ' + V.zip],
       ['VIN', V.vin], ['Vehicle', [V.color, V.year, V.make, V.model].join(' ')], ['Mileage', V.miles], ['Plate', String(V.plate || '').toUpperCase()]]
       .concat(ins ? [['Insurance', V.insurer], ['Policy number', V.policy], ['Claim number', V.claim], ['Deductible', usd(V.deductible)], ['Deductible due', usd(V.due)], ['Date of loss', mdy(V.lossDate)]]
         : [['Payment', 'You are paying. No insurance.']])
       .concat([['Rental', [rent(V.rental), V.rental === 'None' ? '' : V.rentalNo].filter(Boolean).join(' ')], ['Rental, per day', usd(V.rentalDay)], ['Rental, maximum', usd(V.rentalMax)],
         ['Damage note', V.note], ['Promises made to you', V.promised === 'none' ? 'None' : V.promises]]);
-    $('kv').innerHTML = rows.filter(function (r) { return String(r[1] || '').trim(); }).map(function (r) { return '<div><dt>' + r[0] + '</dt><dd>' + esc(String(r[1]).trim()) + '</dd></div>'; }).join('');
-    var kept = document.querySelector('[data-ini]') ? document.querySelector('[data-ini]').value : '';
-    $('terms').innerHTML = f.blocks.map(function (b, i) {
-      var t = (b.heading ? '<h2>' + esc(b.heading) + '</h2>' : '') + '<p>' + esc(b.body) + '</p>';
-      return b.kind === 'initial' ? '<div class="ini">' + t + '<label class="lbl" for="ini' + i + '">Your initials</label><input type="text" data-ini="1" id="ini' + i + '" maxlength="8" autocomplete="off" value="' + esc(kept) + '"></div>' : t;
-    }).join('');
+    $('kv').innerHTML = K.rows(rows);
+    $('terms').innerHTML = K.terms(f.blocks, K.kept());
     if (!$('signer').value) $('signer').value = String(V.name).trim();
-    $('tPhone').textContent = tel(V.phone); $('tEmail').textContent = V.email;
-    $('oText').hidden = !D.canText; $('oEmail').hidden = !String(V.email || '').trim();
-    if ($('oText').hidden) $('cText').checked = false;
-    if ($('oEmail').hidden) $('cEmail').checked = false;
+    K.copies(V.phone, V.email, D.canText);
   }
   $('toStaff').addEventListener('click', function () { show(1); });
-  $('cNone').addEventListener('change', function () { if (this.checked) $('cText').checked = $('cEmail').checked = false; });
-  ['cText', 'cEmail'].forEach(function (id) { $(id).addEventListener('change', function () { if (this.checked) $('cNone').checked = false; }); });
-
-  /* A transparent PNG, so the server can tell ink from an empty box. */
-  var c = $('pad'), x = c.getContext('2d'), down = false;
-  function sizePad() {
-    var r = c.getBoundingClientRect(); if (!r.width) return;
-    var k = Math.min(window.devicePixelRatio || 1, 2);
-    c.width = Math.round(r.width * k); c.height = Math.round(r.height * k);
-    x.setTransform(k, 0, 0, k, 0, 0); x.lineWidth = 2.4; x.lineCap = x.lineJoin = 'round'; x.strokeStyle = '#1b1f27'; inked = false;
-  }
-  function pt(e) { var r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
-  c.addEventListener('pointerdown', function (e) { down = true; c.setPointerCapture(e.pointerId); var p = pt(e); x.beginPath(); x.moveTo(p[0], p[1]); x.lineTo(p[0] + 0.1, p[1] + 0.1); x.stroke(); inked = true; e.preventDefault(); });
-  c.addEventListener('pointermove', function (e) { if (!down) return; var p = pt(e); x.lineTo(p[0], p[1]); x.stroke(); });
-  c.addEventListener('pointerup', function () { down = false; });
-  c.addEventListener('pointercancel', function () { down = false; });
-  $('clear').addEventListener('click', function () { x.clearRect(0, 0, c.width, c.height); inked = false; });
-  window.addEventListener('resize', function () { if (!inked) sizePad(); });
+  pad = K.pad($('pad'));
 
   $('finish').addEventListener('click', function () {
     if (saving) return;
-    var b = this, ini = document.querySelectorAll('[data-ini]'), blank = Array.prototype.filter.call(ini, function (i) { return !i.value.trim(); })[0];
-    function stop(msg, el) { $('err2').textContent = msg; if (el) el.focus(); }
-    $('err2').textContent = '';
-    if (blank) return stop('Add your initials in the blue box.', blank);
-    if (ini.length > 1 && Array.prototype.some.call(ini, function (i) { return i.value.trim().toUpperCase() !== ini[0].value.trim().toUpperCase(); })) return stop('The initials are not the same in each box.', ini[0]);
-    if (!/\S+\s+\S+/.test($('signer').value.trim())) return stop('Type your first and last name.', $('signer'));
-    if (!inked) return stop('Please sign in the box.');
-    if (!$('cText').checked && !$('cEmail').checked && !$('cNone').checked) return stop('Pick how you would like your copy.');
+    var b = this, wrong = K.unsigned(pad);
+    $('err2').textContent = wrong ? wrong[0] : '';
+    if (wrong) { if (wrong[1]) wrong[1].focus(); return; }
     saving = true; b.disabled = true; b.textContent = 'Saving…';
     api('/api/work-order', { method: 'POST', body: JSON.stringify({ ro: RO || undefined, lead: RO ? undefined : LEAD, key: KEY, hash: D.form.hash, answers: answers(),
-      initials: ini.length ? ini[0].value : '', signer: $('signer').value, signature: c.toDataURL('image/png'), text: $('cText').checked, email: $('cEmail').checked }) }).then(function (r) {
+      initials: K.initials(), signer: $('signer').value, signature: pad.png(), text: $('cText').checked, email: $('cEmail').checked }) }).then(function (r) {
       done = true;
       var ok = (r.sent || []).filter(function (s) { return s.ok; }).map(function (s) { return s.how === 'text' ? 'text to ' + tel(V.phone) : 'email to ' + V.email; });
       $('sentTo').textContent = ok.length ? 'Your signed copy is on its way by ' + ok.join(' and ') + '.' : 'Your work order is signed.';
@@ -407,7 +338,7 @@
       finish((r.sent || []).filter(function (s) { return !s.ok; }).map(function (s) { return 'The ' + s.how + ' did not go. ' + esc(s.reason || ''); }));
     }).catch(function (e) {
       saving = false; b.disabled = false; b.textContent = 'Sign and finish';
-      $('err2').textContent = e.message === 'Failed to fetch' || e.message === 'Load failed' ? 'No connection. Nothing was lost. Press Sign and finish again.' : e.message;
+      $('err2').textContent = K.offline(e, 'Press Sign and finish again.');
     });
   });
 

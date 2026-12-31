@@ -22,7 +22,7 @@ import { texec, tq } from '../db/tenant';
 export type Area =
   | 'Repair order' | 'Lead' | 'Parts' | 'Money' | 'Documents'
   | 'Void / delete' | 'Permissions' | 'Setup' | 'Messages' | 'Payroll'
-  | 'Access';
+  | 'Access' | 'Rental';
 
 /** Areas that are sensitive whatever the action. */
 const SENSITIVE_AREAS: Area[] = ['Money', 'Void / delete', 'Permissions', 'Payroll', 'Access'];

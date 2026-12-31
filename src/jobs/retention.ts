@@ -138,6 +138,16 @@ export async function purgeExpiredFiles(): Promise<RetentionResult> {
   if (years <= 0) return out;
 
   for (const cid of await tenantIds()) {
+    /* Rental agreements hold a license number, and not every one is on a file, so they go by their own date. */
+    for (const r of await tq<Array<RowDataPacket & { id: number; storage_key: string }>>(cid,
+      `SELECT id, storage_key FROM rentals WHERE back_on IS NOT NULL AND storage_key <> ''
+          AND back_on < DATE_SUB(NOW(), INTERVAL ? YEAR) ORDER BY id LIMIT 200`, [years]).catch(() => [])) {
+      out.documentsGone++;
+      if (out.dryRun) continue;
+      await removeFile(r.storage_key);
+      await texec(cid, "UPDATE rentals SET data = '{}', initials = NULL, signer_name = '', back_note = NULL, storage_key = '' WHERE id = ?", [r.id]);
+    }
+
     const files = await tq<Array<RowDataPacket & { id: number; ro_number: string; client_id: number | null }>>(cid,
       `SELECT id, ro_number, client_id FROM repair_orders
         WHERE closed_at IS NOT NULL AND purged_at IS NULL

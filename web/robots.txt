@@ -44,6 +44,8 @@ Disallow: /set-password.html
 Disallow: /checkin.html
 Disallow: /unsubscribe.html
 Disallow: /a/
+Disallow: /w/
+Disallow: /r/
 
 Disallow: /api/
 

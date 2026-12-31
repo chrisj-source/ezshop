@@ -59,6 +59,9 @@ export async function leadPhotosToFile(cid: number, leadId: number, roId: number
     await texec(cid, `INSERT INTO ro_notes (ro_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
       [roId, `${n} work order photo${n === 1 ? '' : 's'} added from lead ${lead?.lead_number ?? leadId}.`, user.id, user.name]);
   }
+  /* A rental agreement signed on the lead stays on its own row, found through the lead. */
+  await texec(cid, `UPDATE repair_orders SET rental_provider = 'Loaner' WHERE id = ? AND COALESCE(rental_provider, '') = ''
+    AND EXISTS (SELECT 1 FROM rentals WHERE lead_id = ? AND back_on IS NULL)`, [roId, leadId]);
   /* What the customer signed goes onto the file, the latest one only. A file made
      from this lead takes it all; one that already existed has its blanks filled. */
   const last = signed[signed.length - 1];

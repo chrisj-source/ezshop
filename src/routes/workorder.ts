@@ -28,19 +28,20 @@ import fsp from 'node:fs/promises';
  * Built 29 Dec 2026, a0.8.39.
  */
 
-interface Subject { leadId: number | null; roId: number | null; on: 'lead' | 'ro'; lead: RowDataPacket | null; ro: RowDataPacket | null }
+export interface Subject { leadId: number | null; roId: number | null; on: 'lead' | 'ro'; lead: RowDataPacket | null; ro: RowDataPacket | null }
 
-const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const ymdIn = (tz: string, d = new Date()) =>
+const PDF_NAME = 'Signed repair order.pdf';
+export const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+export const ymdIn = (tz: string, d = new Date()) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 
 /** The lead or file being asked about, once the person is allowed near it. */
-async function subject(ctx: Ctx, reply: FastifyReply, q: { lead?: unknown; ro?: unknown }, write: boolean): Promise<Subject | null> {
+export async function subject(ctx: Ctx, reply: FastifyReply, q: { lead?: unknown; ro?: unknown }, write: boolean, what = 'work order'): Promise<Subject | null> {
   const cid = ctx.company!.id;
   const no = (code: number, error: string) => { void reply.code(code).send({ error }); return null; };
   let roId = Number(q.ro) || null, leadId = Number(q.lead) || null;
   const on = roId ? 'ro' : 'lead';
-  if (write && !ctx.caps.signWorkOrders) return no(403, 'Your role cannot have a customer sign a work order.');
+  if (write && !ctx.caps.signWorkOrders) return no(403, `Your role cannot have a customer sign a ${what}.`);
   if (roId) {
     if (!write && !ctx.caps.viewPaperwork && !ctx.caps.signWorkOrders) return no(403, 'Not permitted');
     if (!await mayTouch(ctx, roId)) return no(403, 'Not your file');
@@ -72,7 +73,7 @@ async function subject(ctx: Ctx, reply: FastifyReply, q: { lead?: unknown; ro?: 
 }
 
 /** The other shops in the group where this person is an admin. */
-async function adminLocations(userId: number, cid: number): Promise<Array<{ id: number; name: string }>> {
+export async function adminLocations(userId: number, cid: number): Promise<Array<{ id: number; name: string }>> {
   const g = await groupOf(cid);
   if (!g) return [];
   const out: Array<{ id: number; name: string }> = [];
@@ -82,10 +83,10 @@ async function adminLocations(userId: number, cid: number): Promise<Array<{ id: 
   return out;
 }
 
-const putSetting = (cid: number, k: string, v: string) => texec(cid,
+export const putSetting = (cid: number, k: string, v: string) => texec(cid,
   'INSERT INTO shop_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)', [k, v]);
 
-const smsOn = async (cid: number) => (await companyFeatures(cid)).includes('sms') && await smsReady(cid);
+export const smsOn = async (cid: number) => (await companyFeatures(cid)).includes('sms') && await smsReady(cid);
 
 type Row = RowDataPacket & { id: number; lead_id: number | null; ro_id: number | null; data: string; signer_name: string; signed_at: Date; copy_text: number };
 
@@ -105,7 +106,7 @@ async function toCustomer(cid: number, w: Row, how: 'text' | 'email', asked: boo
       `You can also open it with the button below for ${LINK_DAYS} days.`,
       `Questions? Call ${form.name} at ${form.phone}.`
     ], { label: 'Open the signed copy', url }, unsubscribeUrl(cid, 'email', d.email));
-    out = await mailPdf(cid, w, d.email, `Your signed repair order, ${form.name}`, l, form.name, 'signed work order');
+    out = await mailSigned(cid, await pdfKey(cid, w.id), PDF_NAME, d.email, `Your signed repair order, ${form.name}`, l, form.name, 'signed work order');
   }
   await logSend(cid, w, out.ok
     ? `Signed work order ${how === 'text' ? 'texted' : 'emailed'} to the customer at ${how === 'text' ? phoneText(d.phone) : d.email}.`
@@ -113,12 +114,34 @@ async function toCustomer(cid: number, w: Row, how: 'text' | 'email', asked: boo
   return out;
 }
 
-async function mailPdf(cid: number, w: Row, to: string, subjectLine: string, l: { text: string; html: string }, shopName: string, context: string) {
-  const key = await pdfKey(cid, w.id);
+/** Email somebody a signed PDF. */
+export async function mailSigned(cid: number, key: string | null, filename: string, to: string, subjectLine: string, l: { text: string; html: string }, shopName: string, context: string) {
   if (!key || !await fileExists(key)) return { ok: false, reason: 'The PDF could not be found.' };
   const r = await sendMail({ to, subject: subjectLine, text: l.text, html: l.html, shopName, companyId: cid, context,
-    attachments: [{ filename: 'Signed repair order.pdf', content: await fsp.readFile(absolutePath(key)) }] });
+    attachments: [{ filename, content: await fsp.readFile(absolutePath(key)) }] });
   return { ok: r.ok, reason: r.ok ? null : r.error ?? 'It did not send.' };
+}
+
+/** Show or download a signed PDF. `name` is without the extension. */
+export async function sendSigned(reply: FastifyReply, key: string | null, name: string, download: boolean) {
+  if (!key || !await fileExists(key)) return reply.code(404).send({ error: 'The PDF could not be found.' });
+  reply.header('content-type', 'application/pdf');
+  reply.header('content-disposition', `${download ? 'attachment' : 'inline'}; filename="${name.replace(/[^A-Za-z0-9 .-]/g, '')}.pdf"`);
+  reply.header('cache-control', 'private, no-store');
+  return reply.send(readStream(key));
+}
+
+/** The page behind a customer's link. */
+export const page = (title: string, body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)}</title><style>body{margin:0;background:#fff;color:#1b1f27;font:400 17px/1.5 system-ui,-apple-system,sans-serif}main{max-width:480px;margin:0 auto;padding:32px 20px}
+h1{font-size:23px;line-height:1.3;margin:0 0 10px}p{margin:0 0 14px;color:#4b5363}a.b{display:block;text-align:center;background:#1f4fbf;color:#fff;font-weight:600;text-decoration:none;border-radius:12px;padding:15px;margin:22px 0}
+a{color:#1f4fbf}a:focus-visible{outline:3px solid #1f4fbf;outline-offset:3px}</style></head><body><main>${body}</main></body></html>`;
+
+export async function logoPicture(logo: string): Promise<{ jpeg: Buffer; w: number; h: number } | null> {
+  if (!logo) return null;
+  const jpeg = Buffer.from(logo, 'base64');
+  const m = await sharp(jpeg).metadata().catch(() => null);
+  return m?.width && m.height ? { jpeg, w: m.width, h: m.height } : null;
 }
 
 export async function registerWorkOrders(app: FastifyInstance): Promise<void> {
@@ -253,12 +276,7 @@ export async function registerWorkOrders(app: FastifyInstance): Promise<void> {
     const sig = await signatureJpeg(b.signature);
 
     const tz = ctx.company!.timezone || 'America/Chicago', at = new Date();
-    let logo: { jpeg: Buffer; w: number; h: number } | null = null;
-    if (form.logo) {
-      const jpeg = Buffer.from(form.logo, 'base64');
-      const m = await sharp(jpeg).metadata().catch(() => null);
-      if (m?.width && m.height) logo = { jpeg, w: m.width, h: m.height };
-    }
+    const logo = await logoPicture(form.logo);
     const signedDay = at.toLocaleDateString('en-US', { timeZone: tz, month: '2-digit', day: '2-digit', year: 'numeric' });
     const ref = s.ro ? `RO ${s.ro.ro_number}` : `Lead ${s.lead!.lead_number}`;
     const pdf = buildPdf({ form, d, initials, signer, sig, logo, by: user.name, ref, signedDay,
@@ -373,14 +391,8 @@ export async function registerWorkOrders(app: FastifyInstance): Promise<void> {
     return null;
   }
 
-  const pdfOut = async (reply: FastifyReply, cid: number, w: { id: number; signer_name: string }, download: boolean) => {
-    const key = await pdfKey(cid, w.id);
-    if (!key || !await fileExists(key)) return reply.code(404).send({ error: 'The PDF could not be found.' });
-    reply.header('content-type', 'application/pdf');
-    reply.header('content-disposition', `${download ? 'attachment' : 'inline'}; filename="Signed work order ${w.signer_name.replace(/[^A-Za-z0-9 .-]/g, '')}.pdf"`);
-    reply.header('cache-control', 'private, no-store');
-    return reply.send(readStream(key));
-  };
+  const pdfOut = async (reply: FastifyReply, cid: number, w: { id: number; signer_name: string }, download: boolean) =>
+    sendSigned(reply, await pdfKey(cid, w.id), `Signed work order ${w.signer_name}`, download);
 
   app.get('/api/work-orders/:id/pdf', async (req, reply) => {
     const ctx = requireCompany(req, reply);
@@ -411,7 +423,7 @@ export async function registerWorkOrders(app: FastifyInstance): Promise<void> {
       ...[d.claim && `Claim number: ${d.claim}`, d.policy && `Policy number: ${d.policy}`, d.lossDate && `Date of loss: ${d.lossDate.slice(5, 7)}/${d.lossDate.slice(8)}/${d.lossDate.slice(0, 4)}`].filter(Boolean) as string[],
       `${form.name}, ${form.phone}`
     ], undefined, null, `You are getting this because ${form.name} is repairing this vehicle.`);
-    const r = await mailPdf(cid, w, address, `Signed work order: ${d.name}${d.claim ? `, claim ${d.claim}` : ''}`, l, form.name, 'signed work order to insurer');
+    const r = await mailSigned(cid, await pdfKey(cid, w.id), PDF_NAME, address, `Signed work order: ${d.name}${d.claim ? `, claim ${d.claim}` : ''}`, l, form.name, 'signed work order to insurer');
     await logSend(cid, w, r.ok ? `Signed work order emailed to the insurance company at ${address}.`
       : `The signed work order was not emailed to ${address}. ${r.reason ?? ''}`.trim(), user);
     return r.ok ? { ok: true } : reply.code(409).send({ error: r.reason });
@@ -428,11 +440,6 @@ export async function registerWorkOrders(app: FastifyInstance): Promise<void> {
     const key = await pdfKey(l.cid, w.id);
     return key && await fileExists(key) ? { cid: l.cid, w } : null;
   }
-  const page = (title: string, body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)}</title><style>body{margin:0;background:#fff;color:#1b1f27;font:400 17px/1.5 system-ui,-apple-system,sans-serif}main{max-width:480px;margin:0 auto;padding:32px 20px}
-h1{font-size:23px;line-height:1.3;margin:0 0 10px}p{margin:0 0 14px;color:#4b5363}a.b{display:block;text-align:center;background:#1f4fbf;color:#fff;font-weight:600;text-decoration:none;border-radius:12px;padding:15px;margin:22px 0}
-a{color:#1f4fbf}a:focus-visible{outline:3px solid #1f4fbf;outline-offset:3px}</style></head><body><main>${body}</main></body></html>`;
-
   app.get('/w/:code', async (req, reply) => {
     const code = (req.params as { code: string }).code;
     reply.type('text/html').header('cache-control', 'no-store').header('referrer-policy', 'no-referrer');

@@ -18,6 +18,7 @@ window.Shell = (function () {
     { key: 'leads',    href: '/crm.html',      label: 'Leads',    feature: 'leads',   cap: 'viewLeads' },
     { key: 'clients',  href: '/crm.html#clients', label: 'Clients', feature: 'clients', any: CLIENTS },
     { key: 'schedule', href: '/schedule.html', label: 'Schedule', feature: 'sched' },
+    { key: 'rental',   href: '/rental.html',   label: 'Rental',   feature: 'board',   cap: 'signWorkOrders' },
     { key: 'import',   href: '/import.html',   label: 'Import',   feature: 'ems',     cap: 'acceptImports' },
     { key: 'closed',   href: '/closed.html',   label: 'Closed',   feature: 'board',   cap: 'closeRepairOrders' },
     { key: 'accounting', href: '/accounting.html', label: 'Accounting', feature: 'board', any: ['viewBills', 'enterBills', 'recordPayments'] },
@@ -328,7 +329,7 @@ window.Shell = (function () {
   /** Screens worth staying on after a switch, and the feature each one needs. */
   var STAY = {
     '/checkin.html': 'mcheck', '/schedule.html': 'sched',
-    '/parts.html': 'parts', '/crm.html': 'leads', '/accounting.html': 'board'
+    '/parts.html': 'parts', '/crm.html': 'leads', '/accounting.html': 'board', '/rental.html': 'board'
   };
 
   function otherShops() {

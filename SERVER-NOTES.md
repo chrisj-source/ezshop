@@ -1,3 +1,25 @@
+# a0.8.55 — rental agreements and the Rental tab — 31 Dec 2026
+
+- **Rental** is in the menu, on the desktop and under More on a phone: cars out, who has each one, which are late, which are
+  available, and what has come back. Cars are added, edited and taken off the list there.
+- **The agreement** is filled in by staff and signed by the customer on the phone, like a work order. Name, address, insurance,
+  policy, claim number, deductible, date of loss and rental coverage come from the file, the lead or its work order.
+- It opens from the last screen of a work order, from a lead, from a repair order, and from the Rental tab. A customer with no
+  lead or repair order can have one too. A car can be added while filling it in.
+- **Card:** kind, name, last 4 digits, expiration and ZIP. The full number and the CVV are never asked for, and a full card number
+  typed into a name or note is refused.
+- A car cannot go out on two agreements. **Check in** takes the date, odometer, fuel and notes, and can be undone. The driver's
+  vehicle return screen checks the shop's rental in by itself when the customer hands it back.
+- The customer can have a copy by text or email, with a link that works for 30 days.
+- The wording is saved under Admin, Shop settings, Rental agreement, at each location. The business name, address, phone, Federal
+  ID and logo come from the Work order section.
+- The same people who can have a work order signed can use it. A file or lead moved to another location leaves the rental car and
+  its agreement behind. Agreements are cleared ten years after the car came back, with the rest of retention.
+
+Migration tenant 067. Needs a build, the migration and a restart.
+
+---
+
 # a0.8.54 — a page left open at one location acted on another — 31 Dec 2026
 
 - The session has one location. Switching in one tab, or opening a tag or text notification from another location, moved it for

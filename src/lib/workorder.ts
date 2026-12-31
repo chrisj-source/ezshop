@@ -76,7 +76,7 @@ export async function shownForm(cid: number): Promise<ShownForm> {
 export const RENTALS = ['Enterprise', 'Avis', 'Budget', 'Hertz', 'Loaner', 'None'];
 export const rentalLabel = (r: string) => r === 'Loaner' ? 'Shop rental' : r;
 
-const STATES = new Set(('AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA ' +
+export const STATES = new Set(('AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA ' +
   'PR RI SC SD TN TX UT VT VA VI WA WV WI WY').split(' '));
 
 export interface WorkOrder {
@@ -201,31 +201,30 @@ export function readAnswers(raw: Record<string, unknown>): { ok: WorkOrder } | {
 
 export const usd = (c: number | null) => c === null ? '' : '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const phoneText = (p: string) => p.length === 10 ? `(${p.slice(0, 3)}) ${p.slice(3, 6)}-${p.slice(6)}` : p;
-const mdy = (ymd: string) => ymd ? `${ymd.slice(5, 7)}/${ymd.slice(8, 10)}/${ymd.slice(0, 4)}` : '';
+export const mdy = (ymd: string) => ymd ? `${ymd.slice(5, 7)}/${ymd.slice(8, 10)}/${ymd.slice(0, 4)}` : '';
 export const carOf = (d: WorkOrder) => [d.year, d.make, d.model].filter(Boolean).join(' ');
 
 /* ----------------------------------------------------------------- the PDF */
 
-export function buildPdf(o: {
-  form: ShownForm; d: WorkOrder; initials: string; signer: string; signedText: string; signedDay: string;
-  by: string; ref: string; sig: { jpeg: Buffer; w: number; h: number }; logo: { jpeg: Buffer; w: number; h: number } | null;
-}): { buf: Buffer; pages: number } {
-  const { form, d } = o;
+export interface Picture { jpeg: Buffer; w: number; h: number }
+type Head = { name: string; title: string; address: string; phone: string; fed: string };
+const L = 40, R = 572, W = R - L;
+
+/** The page every signed form starts from: logo, business, title, and `corner` at the top right. */
+export function startSheet(form: Head, logo: Picture | null, corner: string[]) {
   const pdf = new PdfDoc();
-  const L = 40, R = 572, W = R - L;
   const center = (s: string, size: number, font: 'regular' | 'bold') => {
     for (const line of wrap(s, size, W, font)) {
       pdf.text(L + Math.max(0, (W - textWidth(line, size, font)) / 2), pdf.y, line, size, font);
       pdf.y += size * 1.35;
     }
   };
-
   pdf.y = 34;
-  if (d.dateIn) pdf.text(R - 118, pdf.y, `Date In: ${mdy(d.dateIn)}`, 10, 'bold');
-  if (o.logo) {
-    const w = o.logo.w * Math.min(170 / o.logo.w, 60 / o.logo.h);
-    pdf.y += pdf.image(o.logo.jpeg, o.logo.w, o.logo.h, L + (W - w) / 2, pdf.y, 170, 60) + 6;
-  }
+  corner.forEach((t, i) => pdf.text(R - Math.max(118, textWidth(t, 10, 'bold')), pdf.y + i * 14, t, 10, 'bold'));
+  if (logo) {
+    const w = logo.w * Math.min(170 / logo.w, 60 / logo.h);
+    pdf.y += pdf.image(logo.jpeg, logo.w, logo.h, L + (W - w) / 2, pdf.y, 170, 60) + 6;
+  } else if (corner.length > 1) pdf.y += corner.length * 14;
   center(form.name, 15, 'bold');
   center(form.title, 13, 'bold');
   center([form.address.replace(/\s*\n\s*/g, ', '), form.phone && `Phone ${form.phone}`, form.fed && `Federal ID: ${form.fed}`].filter(Boolean).join(' / '), 9, 'regular');
@@ -250,23 +249,17 @@ export function buildPdf(o: {
     }
     pdf.y += h;
   };
-  grid([['Customer:', d.name, 0.6], ['Phone #:', phoneText(d.phone), 0.4]]);
-  grid([['Address:', `${d.street}, ${d.city}, ${d.state} ${d.zip}`, 0.6], ['Email:', d.email, 0.4]]);
-  grid([['Vehicle Color/Yr/Make/Model:', `${d.color} ${carOf(d)}`, 1]]);
-  grid([['VIN:', d.vin, 0.45], ['Plate:', d.plate, 0.25], ['Mileage:', d.miles ? Number(d.miles).toLocaleString('en-US') : '', 0.3]]);
-  if (d.pay === 'insurance') {
-    grid([['Insurance:', d.insurer, 0.6], ['Policy#:', d.policy, 0.4]]);
-    grid([['Claim#:', d.claim, 0.4], ['Deductible:', usd(d.deductible), 0.28], ['Date of Loss:', mdy(d.lossDate), 0.32]]);
-  } else grid([['Insurance:', 'None. The customer is paying.', 1]]);
-  const cover = [d.rentalDay !== null && `${usd(d.rentalDay)} /Day`, d.rentalMax !== null && `${usd(d.rentalMax)} /Max`].filter(Boolean).join('  ');
-  grid([['Rental Coverage:', cover, 0.55], ['Rental#:', [rentalLabel(d.rental), d.rentalNo].filter(Boolean).join(' '), 0.45]]);
-  grid([['Additional/Damage Note:', d.note, 1]]);
-  grid([['Promises:', d.promised === 'none' ? 'None' : d.promises.split('\n').join('; '), 1]]);
+  return { pdf, grid };
+}
+
+/** The wording, then the name, date and signature. `right` is what sits beside the signature. */
+export function endSheet(pdf: PdfDoc, blocks: Block[], o: {
+  initials: string; signer: string; signedText: string; signedDay: string; by: string; ref: string; sig: Picture; right: Array<[string, string]>;
+}): number {
   pdf.rule(L, pdf.y, R, 0.35, 0.6);
   pdf.y += 9;
-
   const size = 8.5;
-  for (const b of form.blocks) {
+  for (const b of blocks) {
     const lines = wrap(b.body, size, W).length;
     /* A heading or a set of initials never sits alone at the foot of a page. */
     if (b.heading || b.kind === 'initial') pdf.room(Math.min(lines + 1, 4) * size * 1.4);
@@ -286,13 +279,34 @@ export function buildPdf(o: {
   pdf.image(o.sig.jpeg, o.sig.w, o.sig.h, L + 60, top, 230, 52);
   pdf.y = top + 44;
   pdf.text(L, pdf.y, 'Signature:', 9.5, 'bold');
-  if (d.pay === 'insurance') {
-    pdf.text(R - 180, pdf.y, 'Deductible Due:', 9.5, 'bold'); pdf.text(R - 96, pdf.y, usd(d.due), 10);
-    pdf.rule(R - 180, pdf.y + 14, R, 0, 0.75);
-  }
+  o.right.forEach(([label, value], i) => {
+    const y = pdf.y - (o.right.length - 1 - i) * 22;
+    pdf.text(R - 180, y, label, 9.5, 'bold'); pdf.text(R - 96, y, value, 10);
+    pdf.rule(R - 180, y + 14, R, 0, 0.75);
+  });
   pdf.y += 14; pdf.rule(L, pdf.y, R - 200, 0, 0.75);
+  return pdf.footer((n, of) => `Signed on screen by ${o.signer}, ${o.signedText}. Presented by ${o.by}. ${o.ref}. Page ${n} of ${of}`, L);
+}
 
-  const pages = pdf.footer((n, of) => `Signed on screen by ${o.signer}, ${o.signedText}. Presented by ${o.by}. ${o.ref}. Page ${n} of ${of}`, L);
+export function buildPdf(o: {
+  form: ShownForm; d: WorkOrder; initials: string; signer: string; signedText: string; signedDay: string;
+  by: string; ref: string; sig: Picture; logo: Picture | null;
+}): { buf: Buffer; pages: number } {
+  const { form, d } = o;
+  const { pdf, grid } = startSheet(form, o.logo, d.dateIn ? [`Date In: ${mdy(d.dateIn)}`] : []);
+  grid([['Customer:', d.name, 0.6], ['Phone #:', phoneText(d.phone), 0.4]]);
+  grid([['Address:', `${d.street}, ${d.city}, ${d.state} ${d.zip}`, 0.6], ['Email:', d.email, 0.4]]);
+  grid([['Vehicle Color/Yr/Make/Model:', `${d.color} ${carOf(d)}`, 1]]);
+  grid([['VIN:', d.vin, 0.45], ['Plate:', d.plate, 0.25], ['Mileage:', d.miles ? Number(d.miles).toLocaleString('en-US') : '', 0.3]]);
+  if (d.pay === 'insurance') {
+    grid([['Insurance:', d.insurer, 0.6], ['Policy#:', d.policy, 0.4]]);
+    grid([['Claim#:', d.claim, 0.4], ['Deductible:', usd(d.deductible), 0.28], ['Date of Loss:', mdy(d.lossDate), 0.32]]);
+  } else grid([['Insurance:', 'None. The customer is paying.', 1]]);
+  const cover = [d.rentalDay !== null && `${usd(d.rentalDay)} /Day`, d.rentalMax !== null && `${usd(d.rentalMax)} /Max`].filter(Boolean).join('  ');
+  grid([['Rental Coverage:', cover, 0.55], ['Rental#:', [rentalLabel(d.rental), d.rentalNo].filter(Boolean).join(' '), 0.45]]);
+  grid([['Additional/Damage Note:', d.note, 1]]);
+  grid([['Promises:', d.promised === 'none' ? 'None' : d.promises.split('\n').join('; '), 1]]);
+  const pages = endSheet(pdf, form.blocks, { ...o, right: d.pay === 'insurance' ? [['Deductible Due:', usd(d.due)]] : [] });
   return { buf: pdf.build({ title: `${form.title} ${o.signer}` }), pages };
 }
 
@@ -300,20 +314,23 @@ export function buildPdf(o: {
 
 export const LINK_DAYS = 30;
 
-const signLink = (cid: number, id: number, until: number) =>
-  crypto.createHmac('sha256', config.cookieSecret).update(`work-order|${cid}|${id}|${until}`).digest('base64url').slice(0, 24);
+/** What a link opens. Part of what is signed, so one kind never opens the other. */
+export type LinkKind = 'work-order' | 'rental';
+
+const signLink = (what: LinkKind, cid: number, id: number, until: number) =>
+  crypto.createHmac('sha256', config.cookieSecret).update(`${what}|${cid}|${id}|${until}`).digest('base64url').slice(0, 24);
 
 /** Signed, not stored: which shop, which work order, and the day it stops. */
-export function customerLink(cid: number, id: number): string {
+export function customerLink(cid: number, id: number, what: LinkKind = 'work-order'): string {
   const until = Math.floor(Date.now() / 86400000) + LINK_DAYS;
-  return `${config.appUrl}/w/${cid.toString(36)}.${id.toString(36)}.${until.toString(36)}.${signLink(cid, id, until)}`;
+  return `${config.appUrl}/${what === 'rental' ? 'r' : 'w'}/${cid.toString(36)}.${id.toString(36)}.${until.toString(36)}.${signLink(what, cid, id, until)}`;
 }
 
-export function readLink(code: string): { cid: number; id: number } | null {
+export function readLink(code: string, what: LinkKind = 'work-order'): { cid: number; id: number } | null {
   const m = /^([0-9a-z]{1,8})\.([0-9a-z]{1,10})\.([0-9a-z]{1,6})\.([A-Za-z0-9_-]{24})$/.exec(code);
   if (!m) return null;
   const [cid, id, until] = [m[1], m[2], m[3]].map(v => parseInt(v, 36));
-  if (!crypto.timingSafeEqual(Buffer.from(m[4]), Buffer.from(signLink(cid, id, until)))) return null;
+  if (!crypto.timingSafeEqual(Buffer.from(m[4]), Buffer.from(signLink(what, cid, id, until)))) return null;
   return Math.floor(Date.now() / 86400000) > until ? null : { cid, id };
 }
 

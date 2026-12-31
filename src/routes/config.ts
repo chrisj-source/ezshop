@@ -1,4 +1,5 @@
 import { FORM_KEY, LOGO_KEY } from '../lib/workorder';
+import { RENTAL_KEY } from '../lib/rental';
 import { FastifyInstance } from 'fastify';
 import { RowDataPacket } from 'mysql2/promise';
 import { texec, tq } from '../db/tenant';
@@ -53,6 +54,7 @@ export async function registerShopConfig(app: FastifyInstance): Promise<void> {
     /* Long, and read only by their own screen. */
     delete settingsMap[FORM_KEY];
     delete settingsMap[LOGO_KEY];
+    delete settingsMap[RENTAL_KEY];
 
     return {
       company: {
@@ -161,6 +163,7 @@ export async function registerShopConfig(app: FastifyInstance): Promise<void> {
     /* It moves everybody's pay, so it has its own route and permission. */
     if (key === 'shop_fee_pct') return 'The shop fee is set on Sales pay.';
     if (key === FORM_KEY || key === LOGO_KEY) return 'The work order is set in its own section.';
+    if (key === RENTAL_KEY) return 'The rental agreement is set in its own section.';
     const rule = SETTING_RULES[key];
     if (!rule) return null;
     const v = String(raw).trim();

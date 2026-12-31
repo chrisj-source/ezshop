@@ -15,7 +15,7 @@ import { Actor, auditActors } from '../lib/audit';
 export async function registerAudit(app: FastifyInstance): Promise<void> {
 
   const AREAS = ['Repair order', 'Lead', 'Parts', 'Money', 'Documents',
-    'Void / delete', 'Permissions', 'Setup', 'Messages', 'Payroll', 'Access'];
+    'Void / delete', 'Permissions', 'Setup', 'Messages', 'Payroll', 'Access', 'Rental'];
 
   /** Today, 7, 30, this year, everything — the reader opens on today. */
   function sinceFor(span: string): string | null {

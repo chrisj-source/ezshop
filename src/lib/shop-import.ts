@@ -130,6 +130,10 @@ function plans(from: string, to: string, src: number, dst: number): Plan[] {
     /* The key that stops a second press belongs to the shop that took the signature. */
     { table: 'work_orders', id: true, set: { sign_key: 'NULL' },
       refs: { ro_id: 'repair_orders', lead_id: 'leads', lead_document_id: 'lead_documents', document_id: 'documents' } },
+    /* Whole shops only: a car stays with the shop that owns it, and so does who has it. See picks(). */
+    { table: 'rental_cars', id: true, match: `SELECT MIN(t.id) FROM ${to}.rental_cars t WHERE t.car_no = s.car_no AND t.plate = s.plate` },
+    { table: 'rentals', id: true, set: { sign_key: 'NULL', storage_key: key('storage_key') },
+      refs: { car_id: 'rental_cars', ro_id: 'repair_orders', lead_id: 'leads' } },
     { table: 'consents', id: true, refs: { funnel_request_id: 'funnel_requests', ro_id: 'repair_orders', lead_id: 'leads', appointment_id: 'appointments' } },
     { table: 'suppression_hits', id: true },
     { table: 'ems_imports', id: true, refs: { matched_ro_id: 'repair_orders' }, set: { storage_key: key('storage_key') } },
@@ -357,7 +361,8 @@ export async function bringFiles(c: Connection, a: Shop, b: Shop, sel?: Selectio
   const keys = (await rows(c, `
     SELECT storage_key AS k FROM ${a.db}.documents ${ro} UNION SELECT thumb_key FROM ${a.db}.documents ${ro}
     UNION SELECT storage_key FROM ${a.db}.lead_documents ${lead} UNION SELECT thumb_key FROM ${a.db}.lead_documents ${lead}
-    UNION SELECT storage_key FROM ${a.db}.ems_imports ${only('matched_ro_id', sel?.ros)}`)).map(r => String(r.k ?? '')).filter(Boolean);
+    UNION SELECT storage_key FROM ${a.db}.ems_imports ${only('matched_ro_id', sel?.ros)}
+    ${sel ? '' : `UNION SELECT storage_key FROM ${a.db}.rentals`}`)).map(r => String(r.k ?? '')).filter(Boolean);
   let missing = 0, next = 0;
   await Promise.all(Array.from({ length: 8 }, async () => {
     while (next < keys.length) {
@@ -402,6 +407,7 @@ function picks(from: string, sel: Selection, c: Connection): Record<string, stri
     sms_messages: `(s.ro_id IN (${ros}) OR (s.ro_id IS NULL AND s.destination IN (${phones})))`,
     consents: `(s.ro_id IN (${ros}) OR s.lead_id IN (${leads}) OR (s.ro_id IS NULL AND s.lead_id IS NULL AND s.channel = 'sms' AND s.destination IN (${phones})))`,
     work_orders: `(s.ro_id IN (${ros}) OR s.lead_id IN (${leads}))`,
+    rental_cars: '0', rentals: '0',
     ems_imports: `s.matched_ro_id IN (${ros})`,
     audit_log: `(s.ro_id IN (${ros}) OR (s.entity IN ('ro', 'repair_order') AND s.entity_id IN (${ros})) OR (s.entity = 'lead' AND s.entity_id IN (${leads}))
       OR (s.entity = 'client' AND s.entity_id IN (${clients})))`

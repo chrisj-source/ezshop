@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1c2740">
+<title>Rental agreement — Easy Shop</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/sign.css?v=1">
+<style>
+  /* The CRM's colors (shell.css) on the same page. Each pair is at least 4.5:1. */
+  :root {
+    color-scheme:dark;
+    --ink:#e7eaf2; --ink2:#aab3c4; --line:#7f8ca4; --soft:#1c2740; --acc:#d9a441; --accsoft:#22304d;
+    --warn:#e5bf68; --warnbg:#22304d; --err:#eba698; --errbg:#2c2433; --paper:#131c2e; --field:#1c2740; --onacc:#131c2e; --hair:#2c3a55; --good:#8fcaa9; --pad:#fff;
+  }
+  /* The signature is drawn dark, the way it prints, so its box stays white. */
+  .pad .x { color:#4b5363; } .pad .line { border-color:#9aa1ad; }
+  .logo { background:#fff; border-radius:8px; padding:8px; }
+  .fuelch .ch { grid-template-columns:repeat(5,1fr); gap:6px; }
+  .fuelch { margin-top:16px; } .row2 { align-items:end; } input::placeholder { color:var(--ink2); opacity:1; }
+  .newcar { border:1px solid var(--line); border-radius:12px; padding:0 14px 16px; margin-top:12px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="top" id="top"><span id="who">Easy Shop</span><a id="back" href="/rental.html">Back</a></div>
+  <div class="car" id="car"><b>Loading…</b><span></span></div>
+
+  <!-- 1 · staff -->
+  <section id="s1" hidden>
+    <h1 tabindex="-1">Rental agreement</h1>
+    <p class="sub">Everything must be filled in unless it says optional. Then hand the phone to the customer.</p>
+    <div id="fields"></div>
+    <div class="err" id="err1" role="alert"></div>
+    <button class="btn" id="toCust">Hand to the customer</button>
+  </section>
+
+  <!-- 2 · the customer -->
+  <section id="s2" hidden>
+    <div class="head" id="head"></div>
+    <dl class="kv" id="kv"></dl>
+    <button class="link" id="toStaff">Something is wrong. Go back and fix it.</button>
+    <div class="terms" id="terms"></div>
+    <label class="lbl" for="signer">First and last name</label>
+    <input type="text" id="signer" autocomplete="off" maxlength="120">
+    <div class="lbl" id="sigL" style="font:600 15px var(--font);margin:20px 0 8px">Signature</div>
+    <div class="pad"><canvas id="pad" role="img" aria-labelledby="sigL"></canvas><div class="line"></div><div class="x" aria-hidden="true">X</div></div>
+    <button class="link" id="clear">Clear signature</button>
+    <fieldset>
+      <legend>How would you like your copy?</legend>
+      <label class="opt" id="oText"><input type="checkbox" id="cText"><span>Text it to <b id="tPhone"></b><small>One text with a link. Message and data rates may apply.</small></span></label>
+      <label class="opt" id="oEmail"><input type="checkbox" id="cEmail"><span class="wide">Email it to <b id="tEmail"></b></span></label>
+      <label class="opt"><input type="checkbox" id="cNone"><span>I do not need a copy sent</span></label>
+    </fieldset>
+    <div class="err" id="err2" role="alert"></div>
+    <button class="btn" id="finish">Sign and finish</button>
+  </section>
+
+  <!-- 3 · done -->
+  <section id="s3" hidden>
+    <div class="done">
+      <div class="tick" aria-hidden="true">&#x2713;</div>
+      <h1 tabindex="-1">Thank you</h1>
+      <p class="sub" id="sentTo"></p>
+      <p class="sub" id="handBack">Please hand the phone back.</p>
+    </div>
+    <div class="driver" id="staffDone"></div>
+    <a class="btn" id="open" target="_blank" rel="noopener">Open the signed copy</a>
+    <a class="btn ghost" id="toFile" href="/rental.html">Done</a>
+    <a class="btn ghost" id="toRental" href="/rental.html">Go to the Rental tab</a>
+    <a class="btn ghost" id="another" href="/sign.html?new=1" hidden>New work order</a>
+  </section>
+</main>
+<script src="/shell.js?v=18"></script>
+<script src="/sign-kit.js?v=1"></script>
+<script src="/rental-sign.js?v=1"></script>
+</body>
+</html>

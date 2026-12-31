@@ -6,99 +6,7 @@
 <meta name="theme-color" content="#ffffff">
 <title>Work order — Easy Shop</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<style>
-  /* The customer holds this phone, so it is held to check-in's standard (WCAG 2.1
-     AA): 4.5:1 on every line of text, 44px targets, labels on every field. Light,
-     because it is read outdoors in a driveway. */
-  :root {
-    --ink:#1b1f27; --ink2:#4b5363; --line:#9aa1ad; --soft:#f3f4f7;
-    --acc:#1f4fbf; --accsoft:#eef3ff; --warn:#5b4300; --warnbg:#fff6e0; --err:#a1251b; --errbg:#fdecea;
-    --font:'Inter',system-ui,-apple-system,sans-serif;
-  }
-  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  html, body { margin:0; background:#fff; color:var(--ink); font:400 16px/1.45 var(--font); }
-  main { max-width:520px; margin:0 auto; padding:16px 18px calc(28px + env(safe-area-inset-bottom,0px)); }
-  :focus-visible { outline:3px solid var(--acc); outline-offset:2px; }
-  .top { display:flex; justify-content:space-between; align-items:center; font-size:14px; color:var(--ink2); margin-bottom:12px; gap:10px; }
-  .top a { color:var(--acc); }
-  .car { background:var(--soft); border-radius:12px; padding:14px 16px; }
-  .car b { display:block; font-size:18px; font-weight:600; }
-  .car span { font-size:14px; color:var(--ink2); }
-  h1 { font:600 22px/1.3 var(--font); margin:22px 0 4px; }
-  h1:focus { outline:none; }
-  .sub { font-size:15px; color:var(--ink2); margin:0 0 12px; }
-  label.lbl, legend { display:block; font:600 15px var(--font); color:var(--ink); margin:20px 0 8px; padding:0; }
-  fieldset { border:0; margin:20px 0 0; padding:0; min-width:0; }
-  fieldset > legend { margin-top:0; }
-  input[type=date], input[type=text], input[type=email], input[type=tel], textarea, select {
-    width:100%; font:16px var(--font); padding:12px; min-height:48px; border:1px solid var(--line); border-radius:10px;
-    color:var(--ink); background:#fff;
-  }
-  textarea { min-height:90px; resize:vertical; }
-  .opt { display:flex; gap:12px; align-items:flex-start; padding:12px 14px; border:1px solid var(--line); border-radius:10px; margin-bottom:8px; cursor:pointer; min-height:52px; }
-  .opt input { width:22px; height:22px; margin:1px 0 0; accent-color:var(--acc); flex:none; }
-  .opt small { display:block; color:var(--ink2); font-size:14px; margin-top:2px; }
-  .opt:has(input:checked) { border-color:var(--acc); background:var(--accsoft); }
-  .note { font-size:15px; padding:12px 14px; border-radius:10px; background:var(--warnbg); color:var(--warn); margin-top:6px; }
-  .row2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-  .scale { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
-  .scale label { position:relative; }
-  .scale input { position:absolute; opacity:0; inset:0; margin:0; width:100%; height:100%; cursor:pointer; }
-  .scale span { display:block; text-align:center; font:600 16px var(--font); padding:13px 0; border:1px solid var(--line); border-radius:10px; }
-  .scale input:checked + span { background:var(--acc); color:#fff; border-color:var(--acc); }
-  .scale input:focus-visible + span { outline:3px solid var(--acc); outline-offset:2px; }
-  .fuel { grid-template-columns:repeat(5,1fr); }
-  .pad { position:relative; border:1px solid var(--line); border-radius:10px; height:170px; background:#fafbfc; touch-action:none; }
-  .pad canvas { width:100%; height:100%; display:block; border-radius:10px; }
-  .pad .line { position:absolute; left:16px; right:16px; bottom:36px; border-top:1px solid var(--line); pointer-events:none; }
-  .pad .x { position:absolute; left:16px; bottom:40px; font-size:15px; color:var(--ink2); pointer-events:none; }
-  .link { font:500 15px var(--font); background:none; border:0; color:var(--acc); padding:10px 0; min-height:44px; cursor:pointer; text-decoration:underline; text-underline-offset:3px; }
-  .btn { display:block; width:100%; font:600 17px var(--font); padding:15px; min-height:52px; border:0; border-radius:12px; background:var(--acc); color:#fff; margin-top:22px; cursor:pointer; text-align:center; text-decoration:none; }
-  .btn.ghost { background:#fff; color:var(--acc); border:1px solid var(--acc); margin-top:10px; }
-  .btn[disabled] { opacity:.6; cursor:default; }
-  .err { margin-top:14px; padding:12px 14px; border-radius:10px; background:var(--errbg); color:var(--err); font-size:15px; }
-  .err:empty { display:none; }
-  .done { text-align:center; padding-top:30px; }
-  .done .tick { width:64px; height:64px; border-radius:50%; background:var(--accsoft); color:var(--acc); display:grid; place-items:center; margin:0 auto; font-size:32px; }
-  .driver { margin-top:26px; padding:14px; border-radius:10px; background:var(--soft); font-size:15px; text-align:left; }
-  [hidden] { display:none !important; }
-  .wide { overflow-wrap:anywhere; }
-  .part { font:600 18px var(--font); border-top:1px solid #d9dce2; padding-top:18px; margin:26px 0 0; }
-  .f .lbl { margin:16px 0 6px; } .f .lbl i { font-style:normal; font-weight:400; color:var(--ink2); }
-  .f .m { color:var(--err); font-size:15px; margin-top:5px; } .f .m:empty, .f .ok:empty { display:none; }
-  .f .ok { color:#1c6b3a; font-size:15px; margin-top:5px; }
-  .f.bad input, .f.bad textarea { border:2px solid var(--err); }
-  .f.bad .ch span { border-color:var(--err); }
-  input[readonly] { background:var(--soft); }
-  .csz { display:grid; grid-template-columns:2fr 1fr 1.5fr; gap:8px; } .csz input { padding:12px 9px; }
-  .ch { display:grid; grid-template-columns:1fr 1fr; gap:8px; } .ch label { position:relative; }
-  .ch input { position:absolute; opacity:0; inset:0; margin:0; width:100%; height:100%; cursor:pointer; }
-  .ch span { display:grid; place-items:center; text-align:center; font:600 15px var(--font); min-height:48px; padding:8px; border:1px solid var(--line); border-radius:10px; }
-  .ch input:checked + span { background:var(--acc); color:#fff; border-color:var(--acc); }
-  .ch input:focus-visible + span { outline:3px solid var(--acc); outline-offset:2px; }
-  select { appearance:auto; }
-  .part i { font:400 14px var(--font); color:var(--ink2); }
-  .calh { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:4px 0 8px; } .calh b { font:600 16px var(--font); }
-  .calh button { min-width:52px; min-height:44px; border:1px solid var(--line); border-radius:10px; background:none; color:var(--acc); font:600 18px var(--font); cursor:pointer; } .calh button:disabled { opacity:.35; cursor:default; }
-  .cal { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; }
-  .cal i { font:500 12px var(--font); color:var(--ink2); text-align:center; padding:4px 0; }
-  .cal button, .cal .no { min-height:52px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; border-radius:8px; padding:0; }
-  .cal button { border:1px solid var(--acc); background:none; color:var(--ink); cursor:pointer; } .cal .no { color:var(--ink2); background:var(--soft); }
-  .cal b { font:600 16px/1 var(--font); } .cal .no b { font-weight:400; } .cal small { font:400 11px/1.1 var(--font); white-space:nowrap; }
-  .cal button[aria-pressed=true] { background:var(--acc); color:#fff; }
-  .shots { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin:0 0 12px; } .shots div { position:relative; aspect-ratio:1; }
-  .shots img { width:100%; height:100%; object-fit:cover; border-radius:10px; display:block; }
-  .shots button { position:absolute; top:-8px; right:-8px; width:44px; height:44px; border:0; background:none; padding:0; display:grid; place-items:center; cursor:pointer; }
-  .shots button span { width:26px; height:26px; border-radius:50%; background:var(--ink); color:#fff; font:600 15px/26px var(--font); }
-  .add { position:relative; display:grid; place-items:center; min-height:52px; border:1px dashed var(--acc); border-radius:10px; color:var(--acc); font:600 15px var(--font); cursor:pointer; }
-  .add input { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; } .add:focus-within { outline:3px solid var(--acc); outline-offset:2px; }
-  .logo { display:block; max-width:240px; max-height:84px; margin:4px auto 10px; }
-  .head { text-align:center; } .head h1 { margin-top:0; }
-  .kv { margin:14px 0 0; } .kv div { display:grid; grid-template-columns:38% minmax(0,1fr); gap:10px; padding:8px 0; border-bottom:1px solid #e3e5ea; }
-  .kv dt { color:var(--ink2); } .kv dd { margin:0; overflow-wrap:anywhere; white-space:pre-line; }
-  .terms { margin-top:22px; } .terms h2 { font:600 17px var(--font); margin:20px 0 4px; } .terms p { margin:0 0 13px; line-height:1.5; }
-  .ini { border:2px solid var(--acc); border-radius:12px; padding:14px; margin:16px 0; background:var(--accsoft); } .ini input { max-width:140px; text-transform:uppercase; font-weight:600; background:#fff; }
-</style>
+<link rel="stylesheet" href="/sign.css?v=1">
 </head>
 <body>
 <main>
@@ -151,12 +59,14 @@
     <div class="err" id="err3" role="alert"></div>
     <button class="btn" id="again" hidden>Send the photos again</button>
     <a class="btn" id="open" target="_blank" rel="noopener">Open the signed copy</a>
+    <a class="btn ghost" id="rental">Rental agreement</a>
     <a class="btn ghost" id="toFile" href="/board.html">Done</a>
     <a class="btn ghost" id="another" href="/sign.html?new=1" hidden>Write another</a>
   </section>
 </main>
-<script src="/shell.js?v=17"></script>
+<script src="/shell.js?v=18"></script>
 <script src="/photos.js?v=6"></script>
-<script src="/sign.js?v=4"></script>
+<script src="/sign-kit.js?v=1"></script>
+<script src="/sign.js?v=5"></script>
 </body>
 </html>

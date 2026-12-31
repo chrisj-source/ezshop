@@ -1,3 +1,4 @@
+import { FUEL, loanerBack } from '../lib/rental';
 import { FastifyInstance } from 'fastify';
 import { RowDataPacket } from 'mysql2/promise';
 import { signatureJpeg } from '../lib/signature';
@@ -37,7 +38,6 @@ import { config } from '../config';
 
 /** A rental or loaner the transporter takes back. Enterprise and Hertz we cannot. */
 export const PICKUP_PROVIDERS = ['Avis', 'Budget', 'Loaner'];
-const FUEL = ['E', '1/4', '1/2', '3/4', 'F'];
 const SCORES = ['good', 'okay', 'poor'];
 const SCORE_LABEL: Record<string, string> = { good: 'Good', okay: 'Okay', poor: 'Poor' };
 const QUESTIONS: Array<{ key: 'clean' | 'comm' | 'repair'; label: string }> = [
@@ -259,6 +259,10 @@ export async function registerReturns(app: FastifyInstance): Promise<void> {
     await texec(cid, `INSERT INTO ro_notes (ro_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
       [id, `Vehicle returned to the customer on ${longDate(on)}.${loanerPart} Signed by ${signer}.${differs}`,
        ctx.user.id, ctx.user.name]);
+
+    if (pickedUp && rental === 'Loaner') {
+      await loanerBack(cid, id, { on, miles: miles!, fuel: fuel! }, { id: ctx.user.id, name: ctx.user.name }).catch(e => req.log.error({ err: e }, 'loaner back'));
+    }
 
     /* ---- Picked Up, unless the file is already there or past it. */
     const current = await tqOne<MoveFrom>(cid, `

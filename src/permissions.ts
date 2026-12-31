@@ -94,7 +94,7 @@ export const CAP_DEFS: CapDef[] = [
   { key: 'vehicle_return', label: 'Return a vehicle to the customer', section: 'Files', see: 'returnVehicles' },
 
   /* Hands the phone to a customer to sign the shop's work order, and sends the copy. */
-  { key: 'sign_work_order', label: 'Have a customer sign a work order', section: 'Files', see: 'signWorkOrders' },
+  { key: 'sign_work_order', label: 'Have a customer sign a work order or rental agreement, and check rentals in', section: 'Files', see: 'signWorkOrders' },
 
   { key: 'wholesale_clients', label: 'Create and edit wholesale accounts', section: 'Clients', see: 'manageWholesaleClients' },
 

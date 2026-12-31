@@ -2,7 +2,7 @@
 
 ## Version
 
-The build is at **a0.8.54**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
+The build is at **a0.8.55**. Format is `a<major>.<minor>.<patch>` — `a` for alpha.
 Use this in delivery notes and anywhere a version is shown **inside the CRM**.
 The public marketing pages (`Landing Page.dc.html`, `About.dc.html`,
 `SMS Terms.dc.html`, `Privacy Policy.dc.html`) carry **no build version** —
@@ -56,6 +56,18 @@ are queued separately and must not be waited on.
   nothing on the form, nothing to the customer.
 - `f.js` must keep surviving WordPress and HighLevel: moved script tag, missing
   target at run time, double include, late injection, one global only.
+
+## Rental agreements
+
+Built 31 Dec 2026, a0.8.55. `src/lib/rental.ts`, `src/routes/rentals.ts`, `web/rental.html`, `web/rental-sign.html`.
+
+- **No full card number and no CVV, anywhere.** Chris's decision. The card is run on the card machine and the
+  agreement keeps the kind, name, last 4, expiration and ZIP. Do not add a field for either.
+- **A car is out while a `rentals` row on it has no `back_on`.** One car, one open row, checked under a lock.
+- **The agreement is its own record, not a lead or file document.** It holds a license number, so only people who
+  can have one signed can open it. It is found on the file through the lead.
+- **Cars and agreements stay at the location that owns the car** when a file or lead is moved.
+- `sign.html` and `rental-sign.html` share `sign.css` and `sign-kit.js`. Both are held to WCAG 2.1 AA.
 
 ## TCPA consent
 

@@ -1,5 +1,5 @@
-/* Signed work orders on a lead or a file: have the customer sign, open or download
-   the signed copy, send it again, email it to the insurance company.
+/* Signed work orders and rental agreements on a lead or a file: have the customer sign,
+   open or download the signed copy, send it again, email it to the insurance company.
 
    WorkOrder.panel(el, { lead: id, from: 'crm' } | { ro: id }) */
 window.WorkOrder = (function () {
@@ -15,6 +15,38 @@ window.WorkOrder = (function () {
 
   function panel(el, who) {
     if (!el) return;
+    el.innerHTML = '<div></div><div></div>';
+    orders(el.children[0], who); rentals(el.children[1], who);
+  }
+
+  function mdy(v) { return v ? v.slice(5, 7) + '/' + v.slice(8, 10) + '/' + v.slice(0, 4) : ''; }
+  function rentals(el, who) {
+    var q = who.ro ? 'ro=' + who.ro : 'lead=' + who.lead;
+    api('/api/rentals?' + q).then(function (d) {
+      if (!d.canSign && !d.rentals.length) return;
+      css(); el.style.marginTop = '14px';
+      el.innerHTML = '<div class="wk"><div class="wk-h">Rental agreement</div>' + d.rentals.map(function (r) {
+        var url = '/api/rentals/' + r.id + '/pdf';
+        return '<div class="wk-i" data-ra="' + r.id + '"><div>Rental ' + esc(r.carNo) + (r.vehicle ? ', ' + esc(r.vehicle) : '') + '. Signed by ' + esc(r.by) + ', ' + esc(when(r.at)) + '</div>' +
+          '<div class="wk-m">' + (r.backOn ? 'Out ' + mdy(r.outOn) + ', back ' + mdy(r.backOn) : 'Out since ' + mdy(r.outOn) + (r.dueOn ? ', expected back ' + mdy(r.dueOn) : '')) + '</div>' +
+          (d.canSend && r.hasPdf ? '<div class="wk-r"><a class="wk-a" href="' + url + '" target="_blank" rel="noopener">Open</a><a class="wk-a" href="' + url + '?download=1">Download</a>' +
+            (d.canText && r.phone ? '<button type="button" class="wk-a" data-to="text" data-ask="Text the signed copy to ' + esc(r.phone) + '?">Text to customer</button>' : '') +
+            (r.email ? '<button type="button" class="wk-a" data-to="email" data-ask="Email the signed copy to ' + esc(r.email) + '?">Email to customer</button>' : '') +
+            (r.backOn ? '' : '<a class="wk-a" href="/rental.html">Check in</a>') + '</div>' : '') + '<div class="wk-m" data-say role="status"></div></div>';
+      }).join('') + (d.canSign ? '<a class="wk-go" href="/rental-sign.html?' + q + (who.from ? '&from=' + who.from : '') + '">' + (d.rentals.length ? 'New rental agreement' : 'Have the customer sign a rental agreement') + '</a>' : '') + '</div>';
+      Array.prototype.forEach.call(el.querySelectorAll('[data-to]'), function (b) {
+        var box = b.closest('[data-ra]'), msg = box.querySelector('[data-say]');
+        b.addEventListener('click', function () {
+          if (b.disabled || !window.confirm(b.dataset.ask)) return;
+          b.disabled = true; msg.className = 'wk-m'; msg.textContent = 'Sending…';
+          api('/api/rentals/' + box.dataset.ra + '/send', { method: 'POST', body: JSON.stringify({ to: b.dataset.to }) }).then(function () { msg.textContent = 'Sent.'; },
+            function (e) { msg.className = 'wk-m err'; msg.textContent = e.message; }).then(function () { b.disabled = false; });
+        });
+      });
+    }).catch(function () { el.innerHTML = ''; });
+  }
+
+  function orders(el, who) {
     var q = who.ro ? 'ro=' + who.ro : 'lead=' + who.lead;
     api('/api/work-orders?' + q).then(function (d) {
       if (!d.canSign && !d.signed.length && !d.waiting) { el.innerHTML = ''; return; }

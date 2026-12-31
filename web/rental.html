@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1c2740">
+<title>Rental — Easy Shop</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/shell.css?v=10">
+<style>
+  .titlerow { display:flex; align-items:flex-end; gap:12px 18px; padding:16px 18px 12px; flex:none; flex-wrap:wrap; }
+  .titlerow h1 { font:500 18px var(--font); margin:0; }
+  .titlemeta { font:400 11.5px var(--font); color:var(--dim); margin-top:4px; }
+  .ctrls { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-left:auto; }
+  #main { flex:1; min-height:0; overflow-y:auto; padding:0 18px calc(90px + var(--safe-b)); }
+  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr)); gap:12px; }
+  .rc { background:var(--surf); border:1px solid var(--line); border-radius:6px; padding:13px 14px; min-width:0; }
+  .rc.late { border-color:var(--stopped); }
+  .rc h3 { font:500 13.5px var(--font); margin:0; overflow-wrap:anywhere; }
+  .rc p { font:400 12px/1.6 var(--font); color:var(--muted); margin:4px 0 0; overflow-wrap:anywhere; }
+  .acts { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; margin-top:10px; }
+  .acts a, .lk { font:500 12px var(--font); color:var(--acc); background:none; border:0; padding:6px 0; text-decoration:underline; text-underline-offset:3px; }
+  .red { color:var(--stopped) !important; }
+  .in { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:5px; font:400 13px var(--font); padding:9px; color-scheme:dark; }
+  .fl { display:block; font:400 11px var(--font); color:var(--muted); margin-top:10px; } .fl .in { margin-top:4px; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:0 10px; }
+  .hit { display:block; width:100%; text-align:left; background:none; border:0; border-top:1px solid var(--line); padding:10px 2px; color:var(--text); font:500 13px var(--font); }
+  a.hit { color:var(--text); } .hit:hover { color:var(--acc2); } .hit span { display:block; font:400 11.5px var(--font); color:var(--dim); margin-top:2px; }
+  .none { font:400 12.5px/1.6 var(--font); color:var(--dim); }
+  .sech { display:flex; align-items:center; gap:14px; flex-wrap:wrap; } .sech .sec { flex:1; }
+  [hidden] { display:none !important; }
+  @media (max-width:760px) { .in { font-size:16px; } .acts a, .lk { padding:11px 0; } .btn { min-height:44px; } .ctrls { margin-left:0; } }
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="brand"><div class="mark">ES</div><div class="word">Easy Shop</div></div>
+  <div class="vr"></div>
+  <div class="co" id="coName">—</div>
+  <div id="nav"></div>
+  <div class="spacer"></div>
+  <div id="bell"></div>
+  <div class="who" id="who">—</div>
+  <button class="ghostbtn" id="signout">Sign out</button>
+</div>
+<div class="hairline"></div>
+<div class="titlerow">
+  <div><h1>Rental</h1><div class="titlemeta" id="meta">Loading…</div></div>
+  <div class="ctrls" id="ctrls" hidden><button class="btn btn-solid" id="newBtn" aria-expanded="false" aria-controls="who4">New rental agreement</button></div>
+</div>
+<div id="main">
+  <div class="msg" id="say" role="status"></div>
+  <div class="rc" id="who4" style="max-width:560px;margin-bottom:6px" hidden>
+    <h3>Who is it for?</h3>
+    <label class="fl">Name, phone number, repair order or lead number<input class="in" id="find" autocomplete="off"></label>
+    <div id="hits" style="margin-top:8px"></div>
+    <a class="lk" style="display:inline-block;margin-top:6px" href="/rental-sign.html?new=1&from=rental">Not a lead or a repair order. Start with a blank one.</a>
+  </div>
+  <div id="body"></div>
+</div>
+
+<script src="/shell.js?v=18"></script>
+<script>
+(function () {
+  var api = Shell.api, esc = Shell.esc, D = null, OPEN = null, EDIT = null, FIND = '', RETIRED = false;
+  function $(id) { return document.getElementById(id); }
+  function all(q, fn) { Array.prototype.forEach.call(document.querySelectorAll(q), fn); }
+  function say(m, bad) { $('say').className = 'msg' + (m ? bad ? ' err' : ' ok' : ''); $('say').textContent = m || ''; if (m) $('main').scrollTop = 0; }
+  function mdy(v) { return v ? new Date(v + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''; }
+  function fuel(f) { return f === 'E' ? 'empty' : f === 'F' ? 'full' : f; }
+  function num(n) { return Number(n).toLocaleString('en-US'); }
+  function days(a, b) { return Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000); }
+  function refLink(r) { return !r.ref ? '' : r.roId ? '<a href="/board.html?ro=' + r.roId + '">' + esc(r.ref) + '</a>' : r.leadId ? '<a href="/crm.html?lead=' + r.leadId + '">' + esc(r.ref) + '</a>' : esc(r.ref); }
+  function fin(label, id, v, o) { return '<label class="fl">' + label + '<input class="in" id="' + id + '" value="' + esc(v == null ? '' : v) + '" ' + (o || '') + '></label>'; }
+
+  function backForm(r) {
+    return '<form data-back="' + r.id + '"><div class="two">' + fin('Check in date', 'bOn', D.today, 'type="date" required max="' + D.today + '" min="' + r.outOn + '"') +
+      fin('Odometer, went out at ' + num(r.miles), 'bMiles', '', 'inputmode="numeric" required') + '</div>' +
+      '<label class="fl">Fuel, went out ' + fuel(r.fuel) + '<select class="in" id="bFuel" required><option value="">Pick one</option>' + D.fuel.map(function (f) { return '<option value="' + f + '">' + (f === 'E' ? 'Empty' : f === 'F' ? 'Full' : f) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="fl">Notes<textarea class="in" id="bNote" rows="2" maxlength="1000"></textarea></label><div class="msg" id="bMsg" role="alert"></div>' +
+      '<div class="acts"><button class="btn btn-solid">Check in</button><button type="button" class="lk" data-shut="1">Cancel</button></div></form>';
+  }
+  function carForm(c) {
+    return '<form data-carform="' + (c.id || 0) + '"><div class="two">' + fin('Rental number', 'cNo', c.carNo, 'maxlength="32" required') + fin('Plate', 'cPlate', c.plate, 'maxlength="16" required') + '</div>' +
+      fin('Year, make, model and color', 'cVehicle', c.vehicle, 'maxlength="120"') + fin('VIN', 'cVin', c.vin, 'maxlength="17"') + '<div class="msg" id="cMsg" role="alert"></div>' +
+      '<div class="acts"><button class="btn btn-solid">Save</button><button type="button" class="lk" data-shut="1">Cancel</button></div></form>';
+  }
+  function paper(r) {
+    return r.hasPdf ? '<a href="/api/rentals/' + r.id + '/pdf" target="_blank" rel="noopener">Open agreement</a>' : '';
+  }
+  function outCard(r) {
+    var late = r.dueOn && r.dueOn < D.today, n = days(r.outOn, D.today);
+    return '<div class="rc' + (late ? ' late' : '') + '"><h3>' + esc(r.carNo) + (r.vehicle ? ' \u00b7 ' + esc(r.vehicle) : '') + '</h3><p>' + esc(r.name) + (r.phone ? ', <a href="tel:' + esc(r.phone.replace(/\D/g, '')) + '">' + esc(r.phone) + '</a>' : '') +
+      '<br>' + (r.ref ? refLink(r) + '<br>' : '') + 'Plate ' + esc(r.plate) + '<br>Out ' + mdy(r.outOn) + ', ' + (n === 0 ? 'today' : n + (n === 1 ? ' day' : ' days')) + '<br>' +
+      (r.dueOn ? '<span class="' + (late ? 'red' : '') + '">' + (late ? 'Late. Was expected ' : 'Expected back ') + mdy(r.dueOn) + '</span>' : 'No expected day') + '</p>' +
+      (OPEN === r.id ? backForm(r) : '<div class="acts"><button class="btn" data-in="' + r.id + '">Check in</button>' + paper(r) + '</div>') + '</div>';
+  }
+  function carCard(c) {
+    if (EDIT === c.id) return '<div class="rc">' + carForm(c) + '</div>';
+    return '<div class="rc"><h3>' + esc(c.carNo) + (c.vehicle ? ' \u00b7 ' + esc(c.vehicle) : '') + '</h3><p>Plate ' + esc(c.plate) + (c.vin ? '<br>VIN ' + esc(c.vin) : '<br>No VIN yet') +
+      (c.miles != null ? '<br>' + num(c.miles) + ' miles' + (c.fuel ? ', fuel ' + fuel(c.fuel) : '') : '') + '</p><div class="acts"><button class="lk" data-edit="' + c.id + '">Edit</button>' +
+      (Number(c.retired) ? '<button class="lk" data-ret="' + c.id + '" data-on="0">Put back on the list</button>' : c.outId ? '' : '<button class="lk" data-ret="' + c.id + '" data-on="1">Take off the list</button>') + '</div></div>';
+  }
+  function backCard(r) {
+    return '<div class="rc"><h3>' + esc([r.name || 'No longer kept', r.carNo].filter(Boolean).join(' \u00b7 ')) + '</h3><p>' + (r.ref ? refLink(r) + '<br>' : '') + mdy(r.outOn) + ' to ' + mdy(r.backOn) +
+      (r.backMiles != null && r.miles != null ? '<br>' + num(r.backMiles - r.miles) + ' miles driven' : '') + (r.backFuel && r.hasPdf ? '<br>Fuel out ' + fuel(r.fuel) + ', back ' + fuel(r.backFuel) : '') + (r.backNote ? '<br>' + esc(r.backNote) : '') + (r.backBy ? '<br>Checked in by ' + esc(r.backBy) : '') +
+      '</p><div class="acts">' + paper(r) + (r.hasPdf ? '<button class="lk" data-undo="' + r.id + '">Checked in by mistake</button>' : '') + '</div></div>';
+  }
+  function sec(t, n, extra) { return '<div class="sech"><div class="sec">' + t + (n == null ? '' : ' (' + n + ')') + '</div>' + (extra || '') + '</div>'; }
+  function grid(list, none) { return list.length ? '<div class="cards">' + list.join('') + '</div>' : '<div class="none">' + none + '</div>'; }
+
+  function pastHtml() {
+    var q = FIND.trim().toLowerCase(), past = D.back.filter(function (r) { return !q || [r.name, r.phone, r.carNo, r.vehicle, r.plate, r.ref, r.claim].join(' ').toLowerCase().indexOf(q) >= 0; });
+    return grid(past.map(backCard), q ? 'Nothing matches.' : 'No car has been checked back in yet.');
+  }
+  function render() {
+    var on = D.cars.filter(function (c) { return !Number(c.retired); }), off = D.cars.filter(function (c) { return Number(c.retired); }), free = on.filter(function (c) { return !c.outId; });
+    var out = D.out.slice().sort(function (a, b) { return (a.dueOn || '9') < (b.dueOn || '9') ? -1 : (a.dueOn || '9') > (b.dueOn || '9') ? 1 : 0; });
+    var late = out.filter(function (r) { return r.dueOn && r.dueOn < D.today; }).length;
+    $('meta').textContent = out.length + ' out' + (late ? ', ' + late + ' late' : '') + ' \u00b7 ' + free.length + ' available';
+    $('body').innerHTML = (D.problem ? '<div class="msg err">' + esc(D.problem) + '</div>' : '') +
+      sec('Out now', out.length) + grid(out.map(outCard), 'No rental cars are out.') +
+      sec('Available', free.length, '<button class="btn" data-edit="0">Add a car</button>') + (EDIT === 0 ? '<div class="rc" style="max-width:420px;margin-bottom:12px">' + carForm({}) + '</div>' : '') +
+      grid(free.map(carCard), on.length ? 'Every car is out.' : 'No cars on the list yet. Add one here, or while filling in an agreement.') +
+      sec('Returned', null, '<label class="fl" style="margin:0;min-width:220px">Search returned rentals<input class="in" id="q" value="' + esc(FIND) + '"></label>') + '<div id="past">' + pastHtml() + '</div>' +
+      (off.length ? '<div style="margin-top:18px"><button class="lk" id="retBtn" aria-expanded="' + RETIRED + '">' + (RETIRED ? 'Hide' : 'Show') + ' cars taken off the list (' + off.length + ')</button></div>' + (RETIRED ? grid(off.map(carCard), '') : '') : '');
+    wire();
+  }
+  function send(url, method, body, ok, box) {
+    return api(url, { method: method, body: JSON.stringify(body) }).then(function () { OPEN = EDIT = null; say(ok); return load(); })
+      .catch(function (e) { var m = box && $(box); if (m) { m.className = 'msg err'; m.textContent = e.message; } else say(e.message, true); });
+  }
+  function undo() {
+    all('[data-undo]', function (b) { b.addEventListener('click', function () {
+      if (window.confirm('Put this car back to out? The check in details are removed.')) send('/api/rentals/' + b.dataset.undo + '/out-again', 'POST', {}, 'The car is out again.'); }); });
+  }
+  function wire() {
+    all('[data-in]', function (b) { b.addEventListener('click', function () { OPEN = Number(b.dataset.in); EDIT = null; render(); $('bMiles').focus(); }); });
+    all('[data-edit]', function (b) { b.addEventListener('click', function () { EDIT = Number(b.dataset.edit); OPEN = null; render(); $('cNo').focus(); }); });
+    all('[data-shut]', function (b) { b.addEventListener('click', function () { OPEN = EDIT = null; render(); }); });
+    all('[data-ret]', function (b) { b.addEventListener('click', function () { var on = b.dataset.on === '1'; send('/api/rental-cars/' + b.dataset.ret, 'PUT', { retired: on }, on ? 'Taken off the list. Its agreements are kept.' : 'Back on the list.'); }); });
+    undo();
+    all('[data-back]', function (f) { f.addEventListener('submit', function (e) { e.preventDefault();
+      send('/api/rentals/' + f.dataset.back + '/back', 'POST', { on: $('bOn').value, miles: $('bMiles').value, fuel: $('bFuel').value, note: $('bNote').value }, 'Checked in.', 'bMsg'); }); });
+    all('[data-carform]', function (f) { f.addEventListener('submit', function (e) { e.preventDefault(); var id = Number(f.dataset.carform);
+      send('/api/rental-cars' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', { carNo: $('cNo').value, vehicle: $('cVehicle').value, plate: $('cPlate').value, vin: $('cVin').value }, 'Car saved.', 'cMsg'); }); });
+    $('q').addEventListener('input', function () { FIND = this.value; $('past').innerHTML = pastHtml(); undo(); });
+    if ($('retBtn')) $('retBtn').addEventListener('click', function () { RETIRED = !RETIRED; render(); });
+  }
+  function load() { return api('/api/rentals').then(function (d) { D = d; $('ctrls').hidden = !!d.problem; render(); }); }
+
+  $('newBtn').addEventListener('click', function () { var w = $('who4'); w.hidden = !w.hidden; this.setAttribute('aria-expanded', String(!w.hidden)); if (!w.hidden) { $('main').scrollTop = 0; $('find').focus(); } });
+  var turn = 0, wait;
+  $('find').addEventListener('input', function () {
+    var q = this.value.trim(), me = ++turn; clearTimeout(wait);
+    if (q.length < 2) { $('hits').innerHTML = ''; return; }
+    wait = setTimeout(function () {
+      api('/api/rentals/find?q=' + encodeURIComponent(q)).then(function (d) {
+        if (me !== turn) return;
+        $('hits').innerHTML = d.found.map(function (h) { return '<a class="hit" href="/rental-sign.html?' + (h.ro ? 'ro=' + h.ro : 'lead=' + h.lead) + '&from=rental">' + esc(h.name) + '<span>' + esc(h.about) + '</span></a>'; }).join('') || '<div class="none">No open repair order or lead matches.</div>';
+      }).catch(function (e) { if (me === turn) $('hits').innerHTML = '<div class="none red">' + esc(e.message) + '</div>'; });
+    }, 250);
+  });
+
+  api('/api/me').then(function (me) {
+    Shell.mount({ me: me, active: 'rental' });
+    return load();
+  }).catch(function (e) { if (e.message !== 'signed out') { $('meta').textContent = ''; $('body').innerHTML = '<div class="msg err">' + esc(e.message) + '</div>'; } });
+})();
+</script>
+</body>
+</html>
