@@ -4,9 +4,10 @@ import { RowDataPacket } from 'mysql2/promise';
 import { tq, texec, tqOne } from '../db/tenant';
 import { requireCompany, requireFeature } from '../middleware/context';
 import {
-  DOC_TYPES, extAllowed, extOfKey, extensionOf, isMoneyDoc, readStream, removeFile,
+  DOC_TYPES, extAllowed, extOfKey, extensionOf, isMoneyDoc, removeFile,
   serveAs, storageKey, writeStream
 } from '../lib/storage';
+import { DOC_MARK, sendStored } from '../lib/docsend';
 import { mediaTools, pdfPageCount, renderPdfPage, EDGES } from '../lib/media';
 import { enqueueDerivative, queueHealthy } from '../queue';
 import { makeDerivatives } from '../jobs/derivatives';
@@ -242,8 +243,8 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
   /**
    * Serve a document. `variant=thumb` gives the small version for grids;
    * `page=N` gives a rendered page of a PDF; `download=1` forces a save rather
-   * than a preview. Storage keys are random and never reused, so the response
-   * can be cached forever.
+   * than a preview. The id is only unique inside one shop, so the browser asks
+   * before it reuses a copy; see lib/docsend.ts.
    */
   app.get('/api/documents/:id', async (req, reply) => {
     const ctx = requireCompany(req, reply);
@@ -274,8 +275,7 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
       const key = await pageKey(ctx.company!.id, id, doc.storage_key, pageNo, doc.page_count);
       if (!key) return reply.code(503).send({ error: 'Cannot render PDF pages on this server.' });
       reply.header('content-type', 'image/jpeg');
-      reply.header('cache-control', 'private, max-age=86400');
-      return reply.send(readStream(key));
+      return sendStored(req, reply, key);
     }
 
     const wantThumb = q.variant === 'thumb' && doc.thumb_key;
@@ -292,9 +292,8 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
     reply.header('content-type', served.type);
     reply.header('content-disposition',
       `${served.disposition}; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
-    reply.header('cache-control', 'private, max-age=31536000, immutable');
     reply.header('x-content-type-options', 'nosniff');
-    return reply.send(readStream(key));
+    return sendStored(req, reply, key);
   });
 
   /**
@@ -353,7 +352,7 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
     const rows = await tq<RowDataPacket[]>(ctx.company!.id, `
       SELECT id, doc_type, label, width, height, rotation, page_count, size_bytes,
              mime_type, source_mime, is_image, is_pdf, thumb_state,
-             thumb_key IS NOT NULL AS has_thumb, uploaded_name, created_at
+             thumb_key IS NOT NULL AS has_thumb, ${DOC_MARK}, uploaded_name, created_at
       FROM documents
       WHERE ro_id = ? AND deleted_at IS NULL
         AND thumb_state <> 'pending'
@@ -379,7 +378,7 @@ export async function registerDocuments(app: FastifyInstance): Promise<void> {
 
     const rows = await tq<RowDataPacket[]>(ctx.company!.id, `
       SELECT id, doc_type, label, width, height, rotation, size_bytes,
-             thumb_key IS NOT NULL AS has_thumb, uploaded_name, created_at
+             thumb_key IS NOT NULL AS has_thumb, ${DOC_MARK}, uploaded_name, created_at
       FROM documents
       WHERE ro_id = ? AND deleted_at IS NULL AND is_image = 1 AND thumb_state <> 'pending'
         ${ctx.caps.money ? '' : 'AND is_money_doc = 0'}

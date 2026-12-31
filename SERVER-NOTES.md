@@ -1,3 +1,16 @@
+# a0.8.53 — thumbnails showing another location's photo — 31 Dec 2026
+
+- Each location numbers its own documents, and the picture's address was only that number. Browsers were told to keep it for a
+  year without asking, so after switching location the thumbnail could be the other location's picture with the same number.
+- Photos, thumbnails, PDF pages and lead photos now have an address that belongs to the one file, so copies saved before this
+  are not used. Nobody has to clear their browser.
+- The browser asks the server before it reuses a copy, and sign-in and permission are checked each time. An unchanged picture
+  is not sent again (`src/lib/docsend.ts`).
+
+No migration. Needs a build and a restart.
+
+---
+
 # a0.8.52 — opt a customer into texts on a lead, and a work order that would not open — 30 Dec 2026
 
 - A lead whose damage note had a line break or a quote mark in it stopped the work order from opening, with a

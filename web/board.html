@@ -4281,8 +4281,7 @@
           'title="' + esc(p.label) + '">' +
           (failed
             ? '<span class="glyph">' + esc(extOf(p)) + '</span>'
-            : '<img loading="lazy" src="/api/documents/' + p.id +
-              (p.has_thumb ? '?variant=thumb' : '') + '" alt=""' +
+            : '<img loading="lazy" src="' + docUrl(p, p.has_thumb ? 'variant=thumb' : '') + '" alt=""' +
               (p.rotation ? ' style="transform:rotate(' + p.rotation + 'deg)"' : '') + '>') +
           (p.is_pdf ? '<span class="kind">PDF</span>' : '') +
           (p.is_pdf && p.page_count > 1 ? '<span class="pages">' + p.page_count + 'pp</span>' : '') +
@@ -4301,7 +4300,7 @@
         '<div style="flex:1;min-width:0"><div class="log-b">' + esc(doc.label) + '</div>' +
         '<div class="log-m">' + esc(doc.uploaded_name || '') + ' · ' + when(doc.created_at) +
         ' · ' + Photos.bytes(doc.size_bytes) + '</div></div>' +
-        '<a class="btn btn-ghost" href="/api/documents/' + doc.id + '?download=1" ' +
+        '<a class="btn btn-ghost" href="' + docUrl(doc, 'download=1') + '" ' +
         'style="padding:4px 9px;font-size:10px">Download</a>' +
         (ME.caps.deleteDocuments
           ? '<button class="btn btn-danger" data-del="' + doc.id +
@@ -4310,6 +4309,12 @@
     });
 
     return h;
+  }
+
+  /* Each location numbers its own documents, so the number alone is not enough:
+     `v` marks the file itself and keeps another location's saved copy away. */
+  function docUrl(d, q) {
+    return '/api/documents/' + d.id + '?v=' + encodeURIComponent(d.v || '') + (q ? '&' + q : '');
   }
 
   /** The extension, for a tile we could not render. */
@@ -4336,8 +4341,8 @@
     $('lightbox').classList.remove('zoom');
     $('lbImg').style.transform = (!pdf && m.rotation) ? 'rotate(' + m.rotation + 'deg)' : '';
     $('lbImg').src = pdf
-      ? '/api/documents/' + m.id + '?page=' + LBPAGE
-      : '/api/documents/' + m.id;
+      ? docUrl(m, 'page=' + LBPAGE)
+      : docUrl(m);
 
     $('lbMeta').textContent = (LBAT + 1) + ' of ' + MEDIA.length + ' · ' + m.label +
       (pdf
@@ -4358,9 +4363,9 @@
     $('lbDelete').hidden = !ME.caps.deleteDocuments || m.doc_type === 'vehicle_return';
     $('lbDelete').disabled = false;
 
-    $('lbDownload').href = '/api/documents/' + m.id + '?download=1';
+    $('lbDownload').href = docUrl(m, 'download=1');
     $('lbDownload').setAttribute('download', m.label || (pdf ? 'document.pdf' : 'photo.jpg'));
-    $('lbTab').href = '/api/documents/' + m.id;
+    $('lbTab').href = docUrl(m);
 
     $('lbBack').disabled = MEDIA.length < 2;
     $('lbFwd').disabled = MEDIA.length < 2;

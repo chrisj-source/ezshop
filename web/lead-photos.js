@@ -69,9 +69,9 @@ window.LeadPhotos = (function () {
       if (!el.isConnected || (!d.documents.length && !canAdd)) return;
       el.innerHTML = '<div class="lp"><div class="lp-h">Work order photos</div>' +
         (d.documents.length ? '<div class="lp-g">' + d.documents.map(function (p) {
-          var u = '/api/lead-documents/' + p.id;
+          var u = '/api/lead-documents/' + p.id + '?v=' + encodeURIComponent(p.v || '');
           return '<div class="lp-t"><a href="' + u + '" target="_blank" rel="noopener" title="' + esc((p.uploaded_name ? 'Added by ' + p.uploaded_name + ' · ' : '') + p.label) + '">' +
-            (Number(p.has_thumb) || /^(jpe?g|png|gif)$/.test(p.kind) ? '<img src="' + u + '?variant=thumb" alt="' + esc(p.label) + '">' : p.kind === 'pdf' ? 'PDF' : 'Photo') + '</a>' +
+            (Number(p.has_thumb) || /^(jpe?g|png|gif)$/.test(p.kind) ? '<img src="' + u + '&variant=thumb" alt="' + esc(p.label) + '">' : p.kind === 'pdf' ? 'PDF' : 'Photo') + '</a>' +
             (canAdd && p.canRemove ? '<button type="button" class="lp-x" data-del="' + p.id + '" aria-label="Remove ' + esc(p.label) + '">&times;</button>' : '') + '</div>';
         }).join('') + '</div>' : '') + (canAdd ? add(d.documents.length ? 'Add another photo' : 'Add a work order photo') : '') +
         '<div class="lp-m" role="status"></div></div>';

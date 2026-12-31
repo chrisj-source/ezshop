@@ -1,3 +1,4 @@
+import { DOC_MARK } from '../lib/docsend';
 import { feesFor } from '../lib/endfees';
 import { FastifyInstance } from 'fastify';
 import { PoolConnection, RowDataPacket, ResultSetHeader } from 'mysql2/promise';
@@ -103,7 +104,7 @@ export async function registerRepairOrders(app: FastifyInstance): Promise<void> 
                                        v.name AS vendor_name
                                 FROM parts_lines p LEFT JOIN vendors v ON v.id = p.vendor_id
                                 WHERE p.ro_id = ? ORDER BY p.id`, [id]),
-      tq<RowDataPacket[]>(cid, `SELECT id, doc_type, label, mime_type, size_bytes, is_money_doc,
+      tq<RowDataPacket[]>(cid, `SELECT id, doc_type, label, ${DOC_MARK}, mime_type, size_bytes, is_money_doc,
                                        is_image, is_pdf, thumb_state, rotation, page_count,
                                        width, height, thumb_key IS NOT NULL AS has_thumb,
                                        uploaded_name, created_at

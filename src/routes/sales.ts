@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { tq, texec, tqOne, withTenantTx } from '../db/tenant';
 import { requireCompany, requireFeature } from '../middleware/context';
+import { DOC_MARK, sendStored } from '../lib/docsend';
 import { extAllowed, extOfKey, extensionOf, removeFile, serveAs, storageKey, writeBuffer, writeStream } from '../lib/storage';
 import { EDGES, heicToJpeg, imageSize, resizeToKey } from '../lib/media';
 import { leadPhotosToFile } from '../lib/leaddocs';
@@ -533,7 +534,7 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
     const id = Number((req.params as { id: string }).id);
 
     const rows = await tq<RowDataPacket[]>(ctx.company!.id, `
-      SELECT id, label, width, height, size_bytes, thumb_key IS NOT NULL AS has_thumb,
+      SELECT id, label, width, height, size_bytes, thumb_key IS NOT NULL AS has_thumb, ${DOC_MARK},
              storage_key, uploaded_by, uploaded_name, created_at
       FROM lead_documents d WHERE lead_id = ? AND deleted_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM work_orders w WHERE w.lead_document_id = d.id) ORDER BY id`, [id]);
@@ -558,7 +559,6 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
       [id]);
     if (!doc) return reply.code(404).send({ error: 'No such document' });
 
-    const { readStream } = await import('../lib/storage');
     const wantThumb = q.variant === 'thumb' && doc.thumb_key;
 
     /* Off the extension this server assigned, never mime_type: that is whatever
@@ -571,8 +571,7 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
     reply.header('x-content-type-options', 'nosniff');
     reply.header('content-disposition',
       `${served.disposition}; filename="${doc.label.replace(/[^\w .-]/g, '_')}"`);
-    reply.header('cache-control', 'private, max-age=31536000, immutable');
-    return reply.send(readStream(wantThumb ? doc.thumb_key! : doc.storage_key));
+    return sendStored(req, reply, wantThumb ? doc.thumb_key! : doc.storage_key);
   });
 }
 
