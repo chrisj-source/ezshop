@@ -235,6 +235,9 @@ const LIMITS = {
 } as const;
 
 function bucketFor(req: FastifyRequest): keyof typeof LIMITS {
+  /* Changing location needs a signed-in session and tries no password. Counted as a
+     sign-in, twenty of them locked everybody at one address out for 15 minutes. */
+  if (/^\/api\/auth\/switch-company(\?|$)/.test(req.url)) return 'write';
   if (req.url.startsWith('/api/auth/')) return 'auth';
   if (req.url.startsWith('/api/f/')) return 'funnel';
   return WRITE_METHODS.has(req.method) ? 'write' : 'read';

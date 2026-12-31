@@ -1,3 +1,19 @@
+# a0.8.54 — a page left open at one location acted on another — 31 Dec 2026
+
+- The session has one location. Switching in one tab, or opening a tag or text notification from another location, moved it for
+  every open page. Numbers repeat between locations, so an old page could act on the record with the same number at the other
+  one. Sending a text said "That appointment no longer exists", or sent it to a different customer when the number existed.
+- Every answer now says which location it came from (`x-shop`), the page sends that back with each request, and the server
+  refuses one that does not match before any route runs (`src/middleware/context.ts`).
+- The page in use then returns the session to its own location and asks again, so the person sees nothing. A page in the
+  background does not. It is in `web/shell.js`, around `fetch`, so uploads are covered too.
+- Changing location no longer counts toward the sign-in limit of 20 in 15 minutes for one internet address.
+- A page opened before this update is not covered until it is refreshed.
+
+No migration. Needs a build and a restart.
+
+---
+
 # a0.8.53 — thumbnails showing another location's photo — 31 Dec 2026
 
 - Each location numbers its own documents, and the picture's address was only that number. Browsers were told to keep it for a

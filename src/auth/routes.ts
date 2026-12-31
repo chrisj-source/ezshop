@@ -203,6 +203,7 @@ export async function registerAuth(app: FastifyInstance): Promise<void> {
     if (!mem && !ctx.isPlatformOwner) return reply.code(403).send({ error: 'No access to that company' });
 
     await switchSessionCompany(ctx.sessionId, companyId, !mem && ctx.isPlatformOwner);
+    reply.header('x-shop', String(Number(companyId)));
     return { ok: true, companyId, features: await companyFeatures(companyId) };
   });
 

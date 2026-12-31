@@ -45,6 +45,58 @@ window.Shell = (function () {
    * and never let a failure return quietly — a rejected promise with a real
    * message is what the screens show the user.
    */
+  /**
+   * This page's shop. The session has only one, and it moves when somebody
+   * switches in another tab or opens a message from another location. Every
+   * request says which shop this page is from; the server refuses one that does
+   * not match, and the page being used moves the session back and asks again.
+   * It wraps fetch because the photo and check-in uploads do not use api().
+   */
+  var SHOP = null, SWITCHING = 0, BACK = null, rawFetch = window.fetch.bind(window);
+  var SWITCH = '/api/auth/switch-company';
+
+  function goBack() {
+    if (!BACK) {
+      BACK = rawFetch(SWITCH, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ companyId: SHOP }) })
+        .then(function (r) { return r.ok; }, function () { return false; })
+        .then(function (ok) { BACK = null; return ok; });
+    }
+    return BACK;
+  }
+
+  window.fetch = function (url, opts) {
+    if (typeof url !== 'string' || url.indexOf('/api/') !== 0) return rawFetch(url, opts);
+    var own = url === SWITCH, tries = 0;
+    if (own) SWITCHING++;
+    function go() {
+      var o = Object.assign({}, opts || {}), sent = SHOP;
+      o.headers = new Headers(o.headers || {});
+      if (sent && !own) o.headers.set('x-shop', sent);
+      return rawFetch(url, o).then(function (r) {
+        var at = r.headers.get('x-shop');
+        if (own ? r.ok && at : !SHOP && at) SHOP = at;
+        /* A page in the background only polls. It must not pull the session away from the one in use. */
+        var inUse = document.hasFocus() || (o.method && o.method !== 'GET');
+        if (r.status !== 409 || !r.headers.get('x-wrong-shop') || sent !== SHOP || SWITCHING || !inUse || ++tries > 3) return r;
+        return goBack().then(function (ok) { return ok ? go() : r; });
+      });
+    }
+    var p = go();
+    if (own) p.then(function () { SWITCHING--; }, function () { SWITCHING--; });
+    return p;
+  };
+
+  /* Coming back to this page: links and pictures go by the session, so put it right before anything is clicked. */
+  function returned() {
+    if (!SHOP || SWITCHING || document.hidden || !ME || !(otherShops().length || ME.isPlatformOwner)) return;
+    rawFetch('/api/inbox/count', { headers: { 'x-shop': SHOP } }).then(function (r) {
+      if (r.headers.get('x-wrong-shop') && !SWITCHING) return goBack().then(refreshCount);
+    }).catch(function () {});
+  }
+  window.addEventListener('focus', returned);
+  document.addEventListener('visibilitychange', returned);
+  window.addEventListener('pageshow', function (e) { if (e.persisted) returned(); });
+
   /* A link from a message names its shop, because ids repeat between shops. Everything the
      page asks for waits until the session is at that shop; if it cannot be, the page is left. */
   var TO_SHOP = (function () {

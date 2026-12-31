@@ -313,5 +313,21 @@ export async function registerContext(app: FastifyInstance): Promise<void> {
         && !/^\/api\/(me|auth\/(change-password|logout|login|forgot|reset))(\?|$)/.test(req.url)) {
       return reply.code(403).send({ error: 'Set a new password first.', mustChangePassword: true });
     }
+
+    /* The session has one shop, and a browser can have pages open from two. Ids
+       repeat between shops, so a page left open at one shop would act on whatever
+       has that number at the other: a text went to a different customer. Every
+       answer says which shop it came from, the page sends that back, and a
+       request meant for another shop is refused before any route runs.
+       web/shell.js then returns the session to the page's shop and asks again. */
+    if (!req.ctx || !req.url.startsWith('/api/')) return;
+    const here = req.ctx.company?.id ?? null;
+    if (here) reply.header('x-shop', String(here));
+    const meant = Number(req.headers['x-shop'] ?? 0);
+    if (meant && meant !== here && !/^\/api\/auth\/(switch-company|logout)(\?|$)/.test(req.url)) {
+      return reply.code(409).header('x-wrong-shop', '1').send({
+        error: `You are signed in at ${req.ctx.company?.name ?? 'another shop'} now, and this page is from another location. Nothing was saved or sent. Click on this page and try again.`
+      });
+    }
   });
 }
