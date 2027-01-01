@@ -49,7 +49,7 @@ window.WorkOrder = (function () {
   function orders(el, who) {
     var q = who.ro ? 'ro=' + who.ro : 'lead=' + who.lead;
     api('/api/work-orders?' + q).then(function (d) {
-      if (!d.canSign && !d.signed.length && !d.waiting) { el.innerHTML = ''; return; }
+      if (!d.canSign && !d.signed.length && !d.waiting && !d.canAdd) { el.innerHTML = ''; return; }
       css();
       el.innerHTML = '<div class="wk"><div class="wk-h">Signed work order</div>' +
         (d.waiting ? '<div class="wk-i">Filled in' + (d.waiting.staff ? ' by ' + esc(d.waiting.staff) : '') + ', not signed yet.</div>' : '') + d.signed.map(function (s) {
@@ -62,7 +62,8 @@ window.WorkOrder = (function () {
           '<form class="wk-f" hidden><input type="email" required aria-label="Insurance company email" placeholder="' + esc(s.insurer ? s.insurer + ' email address' : 'Insurance company email address') + '">' +
           '<button class="wk-a">Send</button></form><div class="wk-m" role="status"></div></div>';
       }).join('') + (d.canSign ? '<a class="wk-go" href="/sign.html?' + q + (who.from ? '&from=' + who.from : '') + '">' +
-        (d.signed.length ? 'Sign a new work order' : 'Have the customer sign the work order') + '</a>' : '') + '</div>';
+        (d.signed.length ? 'Sign a new work order' : 'Have the customer sign the work order') + '</a>' : '') +
+        (d.canAdd ? '<a class="wk-a" style="align-self:flex-start" href="/sign.html?new=1&like=' + who.lead + '">Add another vehicle for this customer</a>' : '') + '</div>';
 
       Array.prototype.forEach.call(el.querySelectorAll('[data-wo]'), function (box) {
         var msg = box.querySelector('.wk-m'), form = box.querySelector('form'), busy = false;

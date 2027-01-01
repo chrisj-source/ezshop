@@ -198,10 +198,10 @@ async function canOpen(companyId: number, roId: number, userId: number): Promise
  */
 export async function tagOnLead(opts: {
   companyId: number; leadId: number; noteId: number; body: string; byUserId: number; byUserName: string;
-}): Promise<{ tagged: string[]; notTagged: string[] }> {
-  const out = { tagged: [] as string[], notTagged: [] as string[] };
-  const named = findMentions(opts.body, await taggablePeople(opts.companyId)).filter(p => p.id !== opts.byUserId);
+}): Promise<{ tagged: string[]; notTagged: string[]; ids: number[] }> {
   const ids: number[] = [];
+  const out = { tagged: [] as string[], notTagged: [] as string[], ids };
+  const named = findMentions(opts.body, await taggablePeople(opts.companyId)).filter(p => p.id !== opts.byUserId);
   for (const p of named) {
     const may = mayReadLeads(await capsAt(p.id, opts.companyId));
     (may ? out.tagged : out.notTagged).push(p.name);

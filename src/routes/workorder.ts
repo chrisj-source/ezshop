@@ -7,6 +7,7 @@ import { mayReadLeads } from '../permissions';
 import { mayTouch } from './ro';
 import { actorFrom } from './audit';
 import { audit } from '../lib/audit';
+import { taggablePeople } from '../lib/mentions';
 import { groupOf, shopsInGroup } from '../lib/locations';
 import { reconcile } from '../lib/pay';
 import { signatureJpeg } from '../lib/signature';
@@ -153,9 +154,10 @@ export async function registerWorkOrders(app: FastifyInstance): Promise<void> {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
     const cid = ctx.company!.id;
-    const fresh = (req.query as { new?: string }).new === '1';
+    const fresh = (req.query as { new?: string }).new === '1', like = fresh ? Number((req.query as { like?: string }).like) || 0 : 0;
     if (fresh && (!ctx.caps.signWorkOrders || !ctx.caps.manageLeads)) return reply.code(403).send({ error: 'Your role cannot write up a new customer.' });
-    const s: Subject | null = fresh ? { leadId: null, roId: null, on: 'lead', lead: null, ro: null }
+    /* Another vehicle for a customer already on a lead: who they are and who insures them, and nothing about the car. */
+    const s: Subject | null = like ? await subject(ctx, reply, { lead: like }, false) : fresh ? { leadId: null, roId: null, on: 'lead', lead: null, ro: null }
       : await subject(ctx, reply, req.query as { lead?: string; ro?: string }, true);
     if (!s) return reply;
     const form = await shownForm(cid);
@@ -168,23 +170,24 @@ export async function registerWorkOrders(app: FastifyInstance): Promise<void> {
     const { lead: l, ro: r } = s;
     const money = (c: unknown) => c === null || c === undefined ? '' : (Number(c) / 100).toFixed(2);
     /* Filled in and not signed yet beats what was signed before it. Only that one keeps its promises answer. */
-    const kept = s.leadId ? await tqOne<RowDataPacket>(cid, 'SELECT data FROM work_order_drafts WHERE lead_id = ? AND data IS NOT NULL', [s.leadId]) : null;
-    const draft = kept ? JSON.parse(String(kept.data)) as Record<string, string> : null;
+    const kept = s.leadId ? await tqOne<RowDataPacket>(cid, 'SELECT data, started FROM work_order_drafts WHERE lead_id = ? AND data IS NOT NULL', [s.leadId]) : null;
+    const draft = kept ? JSON.parse(String(kept.data)) as Record<string, string> : null, begun = !!kept && Number(kept.started) === 1;
     const was = past.length ? JSON.parse(past[0].data) as Partial<WorkOrder> : null;
     const old: Record<string, unknown> | null = draft ?? (was && { ...was, deductible: money(was.deductible), due: money(was.due), rentalDay: money(was.rentalDay), rentalMax: money(was.rentalMax) });
     const first = (...v: unknown[]) => String(v.find(x => x !== null && x !== undefined && String(x).trim() !== '') ?? '');
     const retail = r && r.kind !== 'wholesale' ? r : null;
     const promises = s.roId ? await tq<RowDataPacket[]>(cid, 'SELECT body FROM ro_promises WHERE ro_id = ? ORDER BY id', [s.roId]) : [];
     /* A lead can have its drop-off booked or moved from here. A file's is on the schedule. */
-    const canBook = !s.roId && ctx.caps.manageLeads;
-    const drop = canBook && s.leadId ? await tqOne<RowDataPacket>(cid, `
+    const canBook = (fresh || !s.roId) && ctx.caps.manageLeads;
+    const drop = canBook && s.leadId && !like ? await tqOne<RowDataPacket>(cid, `
       SELECT id, DATE_FORMAT(starts_at, '%Y-%m-%d') AS day, DATE_FORMAT(starts_at, '%H:%i') AS time FROM appointments
        WHERE lead_id = ? AND kind = 'drop' AND cancelled_at IS NULL AND starts_at >= CURDATE() ORDER BY starts_at LIMIT 1`, [s.leadId]) : null;
     /* The file first, because it is what the shop has been correcting. */
-    return {
-      canBook, drop,
-      on: s.on, leadId: s.leadId, roId: s.roId,
-      ref: r ? `RO ${r.ro_number}` : l ? `Lead ${l.lead_number}` : 'New customer', shop: ctx.company!.name, leads: ctx.features.has('leads') && ctx.caps.viewLeads,
+    const out = {
+      canBook, drop, dropTbd: !like && !!Number(l?.drop_tbd), taggable: canBook ? await taggablePeople(cid) : [],
+      canAdd: ctx.caps.signWorkOrders && ctx.caps.manageLeads && ctx.features.has('msales'), like: like || null,
+      on: s.on, leadId: fresh ? null : s.leadId, roId: fresh ? null : s.roId,
+      ref: fresh ? 'New customer' : r ? `RO ${r.ro_number}` : l ? `Lead ${l.lead_number}` : 'New customer', shop: ctx.company!.name, leads: ctx.features.has('leads') && ctx.caps.viewLeads,
       staff: ctx.user.name, canText: await smsOn(cid), rentals: RENTALS,
       earlier: past.map(p => ({ by: p.signer_name, at: p.signed_at })),
       form: { title: form.title, name: form.name, fed: form.fed, address: form.address, phone: form.phone, logo: form.logo ? `data:image/jpeg;base64,${form.logo}` : '', blocks: form.blocks, hash: form.hash },
@@ -202,10 +205,16 @@ export async function registerWorkOrders(app: FastifyInstance): Promise<void> {
         lossDate: first(r?.date_of_loss, old?.lossDate),
         deductible: first(Number(r?.deductible_cents) ? money(r!.deductible_cents) : '', old?.deductible), due: first(old?.due),
         rental: first(r?.rental_provider, old?.rental), rentalNo: first(old?.rentalNo), rentalDay: first(old?.rentalDay), rentalMax: first(old?.rentalMax),
-        note: first(old?.note, l?.damage_note), dateIn: fresh ? '' : first(old?.dateIn, draft ? '' : ymdIn(ctx.company!.timezone || 'America/Chicago')),
+        note: first(old?.note, l?.damage_note), dateIn: fresh ? '' : first(old?.dateIn, begun ? '' : ymdIn(ctx.company!.timezone || 'America/Chicago')),
         promised: promises.length ? 'yes' : first(draft?.promised), promises: promises.length ? promises.map(p => p.body).join('\n') : first(draft?.promises)
       }
     };
+    if (like) {
+      out.earlier = [];
+      const keep = ['name', 'phone', 'email', 'street', 'city', 'state', 'zip', 'pay', 'insurer', 'policy'], v = out.values as Record<string, string>;
+      for (const k of Object.keys(v)) if (!keep.includes(k)) v[k] = '';
+    }
+    return out;
   });
 
   /** Staff finish their part: every answer is checked here before the phone is handed over. */
@@ -221,22 +230,22 @@ export async function registerWorkOrders(app: FastifyInstance): Promise<void> {
   app.post('/api/work-order/draft', async (req, reply) => {
     const ctx = requireCompany(req, reply);
     if (!ctx) return;
-    const b = (req.body ?? {}) as { lead?: number; answers?: Record<string, unknown> };
+    const b = (req.body ?? {}) as { lead?: number; answers?: Record<string, unknown>; dropTbd?: boolean };
     const s = await subject(ctx, reply, { lead: b.lead }, true);
     if (!s) return reply;
     const d = readDraft(b.answers ?? {});
     const space = (d.name ?? '').lastIndexOf(' ');
     const phone = (d.phone ?? '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
     await withTenantTx(ctx.company!.id, async c => {
-      await c.query('INSERT INTO work_order_drafts (lead_id, data, user_name) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE data = VALUES(data), user_name = VALUES(user_name)',
+      await c.query('INSERT INTO work_order_drafts (lead_id, data, user_name) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE data = VALUES(data), user_name = VALUES(user_name), started = 1',
         [s.leadId, JSON.stringify(d), ctx.user.name]);
       /* A corrected name, phone or address is the lead's own. Something half typed is not taken. */
       await c.query(`UPDATE leads SET first_name = COALESCE(?, first_name), last_name = COALESCE(?, last_name), phone = COALESCE(?, phone), email = COALESCE(?, email),
-          address = COALESCE(?, address), city = COALESCE(?, city), addr_state = COALESCE(?, addr_state), zip = COALESCE(?, zip), vehicle_text = COALESCE(?, vehicle_text) WHERE id = ?`,
+          address = COALESCE(?, address), city = COALESCE(?, city), addr_state = COALESCE(?, addr_state), zip = COALESCE(?, zip), vehicle_text = COALESCE(?, vehicle_text), drop_tbd = COALESCE(?, drop_tbd) WHERE id = ?`,
         [space > 0 ? d.name.slice(0, space).slice(0, 80) : null, space > 0 ? d.name.slice(space + 1).slice(0, 80) : null, phone.length === 10 ? phone : null,
          d.email && emailOk(d.email) ? d.email : null, d.street?.slice(0, 190) ?? null, d.city?.slice(0, 90) ?? null,
          d.state?.length === 2 ? d.state.toUpperCase() : null, /^\d{5}(-\d{4})?$/.test(d.zip ?? '') ? d.zip : null,
-         d.year && d.make && d.model ? `${d.year} ${d.make} ${d.model}`.slice(0, 160) : null, s.leadId]);
+         d.year && d.make && d.model ? `${d.year} ${d.make} ${d.model}`.slice(0, 160) : null, typeof b.dropTbd === 'boolean' ? Number(b.dropTbd) : null, s.leadId]);
     });
     return { ok: true };
   });
@@ -360,8 +369,9 @@ export async function registerWorkOrders(app: FastifyInstance): Promise<void> {
     const rows = await tq<Row[]>(cid, `SELECT id, data, signer_name, signed_at, user_name FROM work_orders WHERE ${s.on === 'ro' ? 'ro_id' : 'lead_id'} = ? ORDER BY id DESC`,
       [s.on === 'ro' ? s.roId : s.leadId]);
     const open = !(s.on === 'lead' ? s.lead!.moved_to_company_id || s.lead!.deleted_at : s.ro!.moved_to_company_id);
-    const waiting = s.leadId ? await tqOne<RowDataPacket>(cid, 'SELECT user_name FROM work_order_drafts WHERE lead_id = ? AND data IS NOT NULL', [s.leadId]) : null;
+    const waiting = s.leadId ? await tqOne<RowDataPacket>(cid, 'SELECT user_name FROM work_order_drafts WHERE lead_id = ? AND data IS NOT NULL AND started = 1', [s.leadId]) : null;
     return {
+      canAdd: s.on === 'lead' && open && ctx.caps.signWorkOrders && ctx.caps.manageLeads && ctx.features.has('msales'),
       waiting: waiting ? { staff: waiting.user_name } : null,
       canSign: ctx.caps.signWorkOrders && open && !s.ro?.voided_at && !s.ro?.closed_at,
       canSend: ctx.caps.signWorkOrders && open, canText: await smsOn(cid),

@@ -56,7 +56,7 @@
       var cbs = [['2h', 'In 2 hours'], ['tom', 'Tomorrow 9 AM'], ['2d', 'In 2 days'], ['', 'None']];
       comp = '<div style="display:flex;flex-direction:column;gap:8px;padding:12px;background:var(--bg);border:1px solid var(--line);border-radius:6px">' +
         '<span style="' + LAB + '">' + title + '</span>' +
-        '<div style="position:relative"><textarea id="lcText" aria-label="' + title + '" autocomplete="off" rows="3" placeholder="' + (L.comp === 'call' ? 'What was said' : L.comp === 'email' ? 'What was sent or received' : 'Type @ to tag somebody. Start with # and a space for an internal note') + '" style="background:var(--surf);border:1px solid var(--line);border-radius:4px;color:var(--text);font:400 12px/1.45 var(--font);padding:8px 10px;resize:vertical;width:100%;box-sizing:border-box"></textarea><div id="lcTags" class="taglist" role="listbox" aria-label="People you can tag" hidden></div></div>' +
+        '<div style="position:relative"><textarea id="lcText" maxlength="480" aria-label="' + title + '" autocomplete="off" rows="3" placeholder="' + (L.comp === 'call' ? 'What was said. Type @ to tag somebody' : L.comp === 'email' ? 'What was sent or received. Type @ to tag somebody' : 'Type @ to tag somebody. Start with # and a space for an internal note') + '" style="background:var(--surf);border:1px solid var(--line);border-radius:4px;color:var(--text);font:400 12px/1.45 var(--font);padding:8px 10px;resize:vertical;width:100%;box-sizing:border-box"></textarea><div id="lcTags" class="taglist" role="listbox" aria-label="People you can tag" hidden></div></div>' +
         '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span style="font:400 11px var(--font);color:var(--dim)">Callback</span>' + cbs.map(function (c) {
           var on = (L.cb || '') === c[0];
           return '<span data-cb="' + c[0] + '" style="font:400 11px var(--font);padding:4px 9px;border-radius:4px;cursor:pointer;border:1px solid ' + (on ? 'var(--acc)' : 'var(--line)') + ';color:' + (on ? 'var(--acc)' : 'var(--muted)') + '">' + c[1] + '</span>';
@@ -76,12 +76,13 @@
       '<span style="color:var(--dim)">Email</span><span style="overflow:hidden;text-overflow:ellipsis">' + C.esc(l.email || '—') + '</span>' +
       '<span style="color:var(--dim)">Vehicle</span><span>' + C.esc(l.vehicle_text || '—') + '</span>' +
       '<span style="color:var(--dim)">What</span><span>' + C.esc(l.damage_note || '—') + '</span>' +
+      LeadInfo.rows(d).map(function (r) { return '<span style="color:var(--dim)">' + C.esc(r[0]) + '</span><span style="overflow-wrap:anywhere">' + C.esc(r[1]) + '</span>'; }).join('') +
       '<span style="color:var(--dim)">RO</span><span>' + (l.ro_id ? '<a href="/board.html?ro=' + l.ro_id + '" style="color:var(--acc);text-decoration:underline;text-underline-offset:3px">' + C.esc(l.ro_number) + '</a>' : '—') + '</span></div>';
     var extra = '';
     if (appt) extra += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:6px;font:400 12px var(--font)"><span style="' + LAB + '">' + ({ drop: 'Drop-off', estimate: 'Eval', pickup: 'Pick up' }[appt.kind] || C.esc(appt.kind)) + '</span><span>' + C.esc(C.when(C.wall(appt.starts_at))) + '</span>' +
       '<span data-cancel="' + appt.id + '" style="margin-left:auto;font:500 11px var(--font);color:var(--stopped);cursor:pointer">Cancel appointment</span>' +
       (appt.note ? '<span style="flex-basis:100%;color:var(--muted);overflow-wrap:anywhere">' + C.esc(appt.note) + '</span>' : '') + '</div><div id="lConfirm"></div>';
-    if (cb) extra += '<div style="font:400 12px var(--font);color:' + (new Date(cb.due_at) < new Date() ? 'var(--stopped)' : 'var(--acc)') + '">Callback ' + C.esc(C.when(new Date(cb.due_at))) + (cb.note ? ' · ' + C.esc(cb.note) : '') + '</div>';
+    if (cb) extra += '<div style="font:400 12px var(--font);color:' + (new Date(cb.due_at) < new Date() ? 'var(--stopped)' : 'var(--acc)') + '">Callback ' + C.esc(C.when(new Date(cb.due_at))) + (L.d.taggable || []).filter(function (p) { return Number(p.id) === Number(cb.user_id); }).map(function (p) { return ' · ' + C.esc(p.name); }).join('') + (cb.note ? ' · ' + C.esc(cb.note) : '') + '</div>';
     if (lost) extra += '<div style="font:400 12px var(--font);color:var(--stopped)">Lost: ' + C.esc(l.lost_reason || '—') + '</div>';
     extra += '<div><div style="' + LAB + ';margin-bottom:8px">Texts with the customer</div><div id="lTexts"></div></div><div id="lWork"></div><div id="lPhotos"></div><div id="tfLead"></div>';
     var lad = ln.ladderMin || [60, 240, 1440], q = Number(l.quiet_hours || 0) * 60, stopped = !!appt || !!l.ro_id || lost || (C.meta.closed || []).indexOf(st.key) >= 0;
@@ -116,7 +117,7 @@
     var cols = L.full ? '440px minmax(0,1fr)' : 'minmax(0,1fr)';
     host().innerHTML = shell(
       '<div style="flex:none;padding:14px 20px;border-bottom:1px solid var(--line);display:flex;align-items:flex-start;gap:12px"><div style="display:flex;flex-direction:column;gap:5px;min-width:0">' +
-      '<div style="display:flex;align-items:center;gap:10px"><span style="font:500 18px var(--font)">' + C.esc(name) + '</span>' + C.code(st) + '<span id="lNameBtn"></span></div>' +
+      '<div style="display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap"><span style="font:500 18px var(--font)">' + C.esc(name) + '</span>' + C.code(st) + '<span id="lNameBtn"></span></div>' +
       '<span style="font:400 11.5px var(--font);color:var(--muted)">' + C.esc(ln.label + ' · ' + detail) + '</span></div>' +
       '<div style="margin-left:auto;display:flex;gap:6px;flex:none"><span data-act="full" style="font:500 11px var(--font);color:var(--dim);border:1px solid var(--line);border-radius:4px;padding:5px 10px;cursor:pointer">' + (L.full ? 'Dock' : 'Full page') + '</span>' +
       '<span data-act="close" style="font:500 13px var(--font);color:var(--dim);border:1px solid var(--line);border-radius:4px;padding:3px 9px;cursor:pointer">×</span></div></div>' +
@@ -130,7 +131,7 @@
     var el = host(), l = L.d.lead;
     var booked = (L.d.appointments || []).filter(function (a) { return !a.cancelled_at && C.wall(a.starts_at) >= new Date(); })[0];
     if (booked) Appt.box(el.querySelector('#lConfirm'), booked.confirm, booked.confirm && booked.confirm.phone, true, function () { after(); });
-    LeadName.mount(el.querySelector('#lNameBtn'), el.querySelector('#lNameBox'), l, L.d.nameEdit, C.api, after);
+    LeadInfo.mount(el.querySelector('#lNameBtn'), el.querySelector('#lNameBox'), L.d, C.api, after, C.sources);
     Appt.thread(el.querySelector('#lTexts'), 'leads', L.id, el.querySelector('#lAgree'));
     WorkOrder.panel(el.querySelector('#lWork'), { lead: L.id, from: 'crm' });
     LeadPhotos.panel(el.querySelector('#lPhotos'), L.id, !!C.me.caps.manageLeads && !l.moved_to_company_id && !l.deleted_at, after);
@@ -218,7 +219,8 @@
     C.each(m, '[data-close]', function (b) { b.addEventListener('click', C.closeModal); });
     return m;
   }
-  C.closeModal = function () { document.getElementById('crmModal').innerHTML = ''; };
+  C.closeModal = function () {
+    if (window.VinScan) VinScan.stop(); document.getElementById('crmModal').innerHTML = ''; };
 
   function lostModal(d) {
     var l = d.lead, name = [l.first_name, l.last_name].filter(Boolean).join(' ') || l.lead_number;
@@ -240,11 +242,12 @@
     var l = d.lead;
     var m = modal('420px', '<span style="font:500 17px var(--font)">Open an RO</span>' +
       '<span style="font:400 12px var(--font);color:var(--muted)">The RO number is the last six of the VIN.</span>' +
-      '<label style="' + FLD + '">VIN<input id="cVin" style="' + INP + ';text-transform:uppercase;letter-spacing:.04em" maxlength="17"></label>' +
+      '<label style="' + FLD + '">VIN<input id="cVin" style="' + INP + ';text-transform:uppercase;letter-spacing:.04em" maxlength="17"></label><div id="cScan"></div>' +
       '<label style="' + FLD + '">RO number<input id="cRo" style="' + INP + '"></label>' +
       '<div style="display:flex;gap:8px;justify-content:flex-end"><span data-close="1" style="font:500 11px var(--font);color:var(--dim);padding:7px 10px;cursor:pointer">Cancel</span><span id="cGo" style="font:500 11px var(--font);color:var(--bg);background:var(--acc);border-radius:4px;padding:7px 14px;cursor:pointer">Open RO</span></div>');
     var vin = m.querySelector('#cVin'), ro = m.querySelector('#cRo');
     vin.addEventListener('input', function () { var v = vin.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); vin.value = v; if (v.length >= 6) ro.value = v.slice(-6); });
+    LeadInfo.vin(vin, m.querySelector('#cScan'));
     if (d.signedVin) { vin.value = d.signedVin; ro.value = d.signedVin.slice(-6); }
     m.querySelector('#cGo').addEventListener('click', function () {
       if (!ro.value.trim()) return C.toast('An RO number is required.');
@@ -358,10 +361,10 @@
      referral, and where it goes. Matching on phone/email against referrers and
      clients happens when a new referrer is typed. */
   C.newLead = function () {
-    var N = { src: 'phone', ref: '', newRef: false, texts: false }, pics = LeadPhotos.picker(), busy = false;
+    var N = { src: 'phone', ref: '', newRef: false, texts: false, tbd: false }, pics = LeadPhotos.picker(), busy = false, tag = LeadInfo.tagBox(C.api), car = null, crew = [];
     var SRC = [['website', 'Internet'], ['walk-in', 'Walk-in'], ['phone', 'Phone'], ['referral', 'Referral'], ['sales app', 'Field sales']];
-    C.api('/api/referrers').then(function (rd) {
-      var refs = rd.referrers;
+    Promise.all([C.api('/api/referrers'), C.api('/api/leads/taggable').catch(function () { return { people: [] }; })]).then(function (rd) {
+      var refs = rd[0].referrers; crew = rd[1].people;
       var render = function () {
         var keep = {}; var mm = document.getElementById('crmModal');
         ['nName', 'nPhone', 'nEmail', 'nVeh', 'nVin', 'nNote', 'nCamp', 'nFee', 'nPayee', 'rName', 'rPhone', 'rEmail', 'rCompany', 'rKind', 'nRep', 'nRep2', 'nPct2'].forEach(function (k) { var e = mm.querySelector('#' + k); if (e) keep[k] = e.value; });
@@ -371,7 +374,7 @@
           '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">' +
           '<label style="' + FLD + '">Name<input id="nName" style="' + INP + '"></label><label style="' + FLD + '">Phone<input id="nPhone" style="' + INP + '"></label>' +
           '<label style="' + FLD + '">Email<input id="nEmail" style="' + INP + '"></label><label style="' + FLD + '">Vehicle<input id="nVeh" placeholder="2021 Honda CR-V" style="' + INP + '"></label>' +
-          '<label style="' + FLD + '">VIN, if you have it<input id="nVin" style="' + INP + ';text-transform:uppercase"></label>' +
+          '<label style="' + FLD + '">VIN, if you have it<input id="nVin" maxlength="17" style="' + INP + ';text-transform:uppercase"></label><div id="nScan" style="align-self:end"></div>' +
           (N.src === 'website' ? '<label style="' + FLD + '">Campaign<input id="nCamp" placeholder="Google Ads · Hail, Plano" style="' + INP + '"></label>' : '') +
           '</div><div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 84px;gap:12px">' +
           '<label style="' + FLD + '">Salesperson 1<select id="nRep" style="' + INP + '">' + people(C.staff || [], N.src === 'sales app' ? C.me.id : 0, 'Automatic') + '</select></label>' +
@@ -389,12 +392,16 @@
             '<label style="' + FLD + '">Their email<input id="rEmail" style="' + INP + '"></label><label style="' + FLD + ';grid-column:1/-1">Company / agency<input id="rCompany" style="' + INP + '"></label>' +
             '<div id="rMatch" style="grid-column:1/-1"></div></div>';
         }
-        h += '<label style="' + FLD + '">Note<textarea id="nNote" rows="2" maxlength="2000" style="' + INP + ';resize:vertical"></textarea></label>' + Appt.agree('nTexts', C.meta.consentWording) + '<div id="nPhotos"></div>' +
+        h += '<label style="' + FLD + '">Note<textarea id="nNote" rows="2" maxlength="2000" style="' + INP + ';resize:vertical"></textarea></label><div id="nTag"></div>' +
+          '<label style="display:flex;gap:8px;align-items:flex-start;font:400 12px/1.45 var(--font)"><input type="checkbox" id="nTbd"' + (N.tbd ? ' checked' : '') + '> Drop-off date is not set yet (TBD)</label>' + Appt.agree('nTexts', C.meta.consentWording) + '<div id="nPhotos"></div>' +
           '<div style="display:flex;align-items:center;gap:12px;padding-top:4px;border-top:1px solid var(--line)"><span id="nGoes" style="font:400 11.5px var(--font);color:var(--muted);padding-top:12px">Goes to ' + C.esc(N.src === 'sales app' ? 'the rep who wrote it' : (lane.route || 'sales managers, round robin').toLowerCase()) + '</span>' +
           '<span id="nGo" style="margin-left:auto;margin-top:12px;font:500 11.5px var(--font);color:var(--bg);background:var(--acc);border-radius:4px;padding:8px 16px;cursor:pointer">Create lead</span></div>';
         var m = modal('620px', h);
         Object.keys(keep).forEach(function (k) { var e = m.querySelector('#' + k); if (e) e.value = keep[k]; });
         var tx = m.querySelector('#nTexts'); if (tx) { tx.checked = N.texts; tx.addEventListener('change', function () { N.texts = tx.checked; }); }
+        m.querySelector('#nTbd').addEventListener('change', function (e) { N.tbd = e.target.checked; });
+        tag.mount(m.querySelector('#nTag'), crew);
+        LeadInfo.vin(m.querySelector('#nVin'), m.querySelector('#nScan'), function (c) { car = c; var t = [c.year, c.make, c.model].filter(Boolean).join(' '); if (t) m.querySelector('#nVeh').value = t; });
         pics.mount(m.querySelector('#nPhotos'));
         var goes = m.querySelector('#nGoes').textContent, r1 = m.querySelector('#nRep'), r2 = m.querySelector('#nRep2');
         var seeReps = function () {
@@ -428,9 +435,10 @@
           if (busy) return;
           var nm = m.querySelector('#nName').value.trim().split(/\s+/), first = nm.length > 1 ? nm.slice(0, -1).join(' ') : '', last = nm[nm.length - 1] || '';
           var body = { firstName: first || undefined, lastName: last || undefined, phone: m.querySelector('#nPhone').value.trim() || undefined, email: m.querySelector('#nEmail').value.trim() || undefined,
-            vehicleText: [m.querySelector('#nVeh').value.trim(), m.querySelector('#nVin').value.trim().toUpperCase()].filter(Boolean).join(' · ') || undefined,
+            vehicleText: m.querySelector('#nVeh').value.trim() || undefined, vin: m.querySelector('#nVin').value.trim() || undefined, dropTbd: N.tbd || undefined,
             damageNote: m.querySelector('#nNote').value.trim() || undefined, source: N.src,
             campaign: m.querySelector('#nCamp') ? m.querySelector('#nCamp').value.trim() || undefined : undefined };
+          if (car && car.vin === body.vin) { body.year = car.year; body.make = car.make; body.model = car.model; }
           if (N.texts) body.textsOk = true;
           if (r1.value) body.ownerUserId = Number(r1.value);
           if (r2.value) {
@@ -447,9 +455,9 @@
           busy = true;
           var go = m.querySelector('#nGo'); go.textContent = pics.count() ? 'Saving the photos…' : 'Saving…';
           C.api('/api/leads', { method: 'POST', body: JSON.stringify(body) }).then(function (r) {
-            return pics.send(r.id).then(function (bad) {
-              C.closeModal(); C.refresh(); C.openLead(r.id);
-              C.toast(bad ? 'Lead created, but the photo was not saved: ' + bad + ' Add it again on the lead.' : 'Lead created.');
+            return Promise.all([pics.send(r.id), tag.send(r.id)]).then(function (x) {
+              var bad = x[0]; C.closeModal(); C.refresh(); C.openLead(r.id);
+              C.toast(bad ? 'Lead created, but the photo was not saved: ' + bad + ' Add it again on the lead.' : 'Lead created. ' + x[1]);
             });
           }).catch(function (e) { busy = false; go.textContent = 'Create lead'; C.fail(e); });
         });

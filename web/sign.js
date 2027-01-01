@@ -45,7 +45,8 @@
       '<div id="pt" hidden>' + fld('promises', 'What was promised? One on each line.', { area: 1 }) + '</div>' + fld('dateIn', 'Date in', { opt: 1, type: 'date' });
 
     K.fill($('fields'), D.values);
-    vis(); lock(); if (V.vin) vin();
+    vis(); lock(); K.scan('vin'); if (V.vin) vin();
+    TBD = !!D.dropTbd;
     if (D.drop) { BOOKED = D.drop; DAY = BOOKED.day; TIME = BOOKED.time; }
     if (CAP) more();
   }
@@ -54,20 +55,25 @@
   }
   /* The drop-off, for a new customer or a lead, from the days the shop has room.
      A new customer also gets text updates and photos, which go with the lead. */
-  var DAY = '', TIME = '', DRIVE = false, BOOKED = null, TOLD = false, UNSURE = false, MONTH = null;
+  var DAY = '', TIME = '', DRIVE = false, TBD = false, TAG = LeadInfo.tagBox(api), TAGGED = '', BOOKED = null, TOLD = false, UNSURE = false, MONTH = null;
   function more() {
     var fresh = NEW && !WROTE, t = CAP.texts || {}, tx = $('cUpdates') && $('cUpdates').checked;
     $('more').innerHTML = '<h2 class="part">Drop-off' + (fresh && CAP.rules.drop ? '' : ' <i>(optional)</i>') + '</h2>' +
       '<p class="sub" style="margin-top:8px" id="dropNow"></p><div class="f" id="w_dropDay"><div id="cal"></div><div class="m" id="m_dropDay" role="alert"></div></div>' +
       (fresh ? '<label class="opt" style="margin-top:12px"><input type="checkbox" id="cSelf"' + (DRIVE ? ' checked' : '') + '><span>I will bring it in myself<small>No drop-off spot is used.</small></span></label>' : '') +
+      (BOOKED ? '' : '<label class="opt" style="margin-top:' + (fresh ? 8 : 12) + 'px"><input type="checkbox" id="cTbd"' + (TBD ? ' checked' : '') + '><span>The date is not set yet (TBD)<small>The lead shows it until a drop-off is booked.</small></span></label>') +
       '<div class="f" id="w_dropTime" hidden><label class="lbl" for="f_dropTime">Drop-off time</label><select id="f_dropTime" aria-describedby="m_dropTime"></select><div class="m" id="m_dropTime"></div></div>' +
       (fresh && t.ready ? '<h2 class="part">Text updates</h2><div class="f" id="w_textUpdates" style="margin-top:14px"><label class="opt"><input type="checkbox" id="cUpdates"' + (tx ? ' checked' : '') + '><span>The customer agreed to get texts about this repair' +
         '<small>Read them this: ' + esc(t.wording) + '</small></span></label><div class="m" id="m_textUpdates"></div></div>' : '') +
+      (TAGGED ? '' : '<h2 class="part">Follow up</h2><div id="tagBox"></div>') +
       (fresh ? '<h2 class="part">Photos</h2><p class="sub" style="margin-top:8px">Optional. The car, or paperwork.</p><div id="shots"></div>' : '');
-    if ($('cSelf')) $('cSelf').addEventListener('change', function () { DRIVE = this.checked; if (DRIVE) DAY = ''; dirty = true; bad('dropDay', ''); cal(); });
+    if ($('cSelf')) $('cSelf').addEventListener('change', function () { DRIVE = this.checked; if (DRIVE) { DAY = ''; untbd(); } dirty = true; bad('dropDay', ''); cal(); });
+    if ($('cTbd')) $('cTbd').addEventListener('change', function () { TBD = this.checked; if (TBD) { DAY = ''; DRIVE = false; if ($('cSelf')) $('cSelf').checked = false; } dirty = true; bad('dropDay', ''); cal(); });
+    if ($('tagBox')) { TAG.text(); TAG.mount($('tagBox'), D.taggable, true); }
     $('f_dropTime').addEventListener('change', function () { TIME = this.value; dirty = true; bad('dropTime', ''); now(); });
     cal(); shots();
   }
+  function untbd() { TBD = false; if ($('cTbd')) $('cTbd').checked = false; }
   function room(d) { return !d.closed && (!(CAP.capacity > 0) || d.open > 0 || (BOOKED && BOOKED.day === d.day)) && (times(d).length > 0 || !!(BOOKED && BOOKED.day === d.day)); }
   /* One month at a time. A day with no room cannot be picked. */
   function cal(focus) {
@@ -92,7 +98,7 @@
     Array.prototype.forEach.call($('cal').querySelectorAll('[data-day]'), function (b) { b.addEventListener('click', function () {
       var same = DAY === b.dataset.day;
       /* A booked drop-off can be moved here but not taken away. */
-      DAY = same && !BOOKED ? '' : b.dataset.day; DRIVE = false; if ($('cSelf')) $('cSelf').checked = false;
+      DAY = same && !BOOKED ? '' : b.dataset.day; DRIVE = false; if ($('cSelf')) $('cSelf').checked = false; if (DAY) untbd();
       dirty = true; bad('dropDay', ''); $('err1').textContent = ''; cal('[data-day="' + b.dataset.day + '"]'); }); });
     if (focus) { var f = $('cal').querySelector(focus); if (f && !f.disabled) f.focus(); }
     var ts = DAY ? times(dayOf(DAY)) : [];
@@ -105,7 +111,7 @@
   function moved() { return !!DAY && (!BOOKED || BOOKED.day !== DAY || BOOKED.time !== TIME); }
   function now() {
     $('dropNow').textContent = BOOKED ? 'Booked for ' + dayOf(BOOKED.day).label + ' at ' + clock(BOOKED.time) + '.' + (moved() ? ' It will move to ' + dayOf(DAY).label + ' at ' + clock(TIME) + '.' : ' Pick another day or time to move it.')
-      : DAY ? dayOf(DAY).label + ' at ' + clock(TIME) + '. It is booked when you hand over the phone or save.' : 'Pick a day the shop has room.';
+      : DAY ? dayOf(DAY).label + ' at ' + clock(TIME) + '. It is booked when you hand over the phone or save.' : TBD ? 'The date is not set yet.' : 'Pick a day the shop has room.';
     /* The day it is dropped off is the date in on the work order. */
     if (DAY) V.dateIn = DAY; else if (!$('w_dateIn').hidden) V.dateIn = $('f_dateIn').value; else V.dateIn = $('f_dateIn').value = '';
     $('w_dateIn').hidden = !!DAY;
@@ -166,7 +172,7 @@
   function write() {
     var on = $('cUpdates') && $('cUpdates').checked, name = String(V.name || '').replace(/\s+/g, ' ').trim(), sp = name.lastIndexOf(' '), fd = new FormData();
     var put = { firstName: sp > 0 ? name.slice(0, sp) : name, lastName: sp > 0 ? name.slice(sp + 1) : '', phone: V.phone, email: V.email, address: V.street, city: V.city, addrState: String(V.state || '').toUpperCase(), zip: V.zip,
-      vehicleText: [V.year, V.make, V.model].filter(Boolean).join(' '), note: V.note, dropDay: DAY, dropTime: DAY ? TIME : '', selfDeliver: DRIVE ? '1' : '', textUpdates: on ? '1' : '',
+      vehicleText: [V.year, V.make, V.model].filter(Boolean).join(' '), note: V.note, dropDay: DAY, dropTime: DAY ? TIME : '', selfDeliver: DRIVE ? '1' : '', dropTbd: TBD ? '1' : '', like: D.like || '', textUpdates: on ? '1' : '',
       key: KEY, draft: JSON.stringify(answers()) };
     Object.keys(put).forEach(function (k) { if (String(put[k] || '').trim()) fd.append(k, String(put[k]).trim()); });
     return Photos.settled().then(function () {
@@ -251,7 +257,7 @@
     }
     need('rental', !t('rental'), 'Pick the rental, or None.');
     need('promised', !t('promised'), 'Pick None, or Yes and write what was promised.');
-    if (NEW && !WROTE) need('dropDay', CAP.rules.drop && !DAY && !DRIVE, 'Pick a day, or tick that you will bring it in yourself.');
+    if (NEW && !WROTE) need('dropDay', CAP.rules.drop && !DAY && !DRIVE && !TBD, 'Pick a day, or tick that you will bring it in yourself or that the date is not set yet.');
     need('promises', V.promised === 'yes' && !t('promises'), 'Write what was promised.');
     return out;
   }
@@ -260,9 +266,13 @@
   /* What a lead needs when nobody signs. The VIN and the rest can wait. */
   var ENOUGH = ['name', 'phone', 'street', 'city', 'state', 'zip', 'email', 'dropDay'];
   function keep() {
-    if (NEW && !WROTE) return write();
+    if (NEW && !WROTE) return write().then(tell);
     if (RO) return Promise.resolve();
-    return api('/api/work-order/draft', { method: 'POST', body: JSON.stringify({ lead: LEAD, answers: answers() }) }).then(book);
+    return api('/api/work-order/draft', { method: 'POST', body: JSON.stringify({ lead: LEAD, answers: answers(), dropTbd: CAP && !BOOKED ? TBD : undefined }) }).then(book).then(tell);
+  }
+  /** The follow up note, once the lead is saved. It is sent one time. */
+  function tell() {
+    return TAGGED || !CAP ? null : TAG.send(LEAD).then(function (said) { if (said) { TAGGED = said; more(); } });
   }
   function failed(e) {
     $('err1').textContent = K.offline(e, 'Try again.');
@@ -288,10 +298,13 @@
   function finish(more) {
     var lines = ['For the shop: saved to ' + esc(D.ref) + '.'];
     if (TOLD && BOOKED) lines.push('Drop-off booked for ' + esc(dayOf(BOOKED.day).label) + ' at ' + clock(BOOKED.time) + '.');
+    if (!BOOKED && TBD) lines.push('The drop-off date is not set yet. Book it on the lead when it is known.');
+    if (TAGGED) lines.push(esc(TAGGED));
     if (WROTE && WROTE.textUpdates === 'on') lines.push('Text updates are on.');
     if (WROTE && WROTE.textUpdates === 'stopped') lines.push('Text updates are off. This number replied STOP, and only the customer can undo that by texting START.');
     $('staffDone').innerHTML = lines.concat(more || []).join('<br>') + '<div id="photoLine" role="status"></div>';
     $('another').hidden = FROM !== 'sales';
+    $('moreCar').hidden = RO || !D.canAdd; $('moreCar').href = '/sign.html?new=1&like=' + LEAD;
     $('rental').href = '/rental-sign.html?' + (RO ? 'ro=' + RO : 'lead=' + LEAD) + (FROM ? '&from=' + FROM : '');
     show(3); photoNote();
   }
@@ -342,7 +355,7 @@
     });
   });
 
-  Promise.all([api('/api/work-order/start?' + (NEW ? 'new=1' : RO ? 'ro=' + RO : 'lead=' + LEAD)), NEW ? api('/api/sales/capacity?days=90') : RO ? null : api('/api/sales/capacity?days=90').catch(function () { return null; })]).then(function (got) {
+  Promise.all([api('/api/work-order/start?' + (NEW ? 'new=1' + (Number(P.get('like')) ? '&like=' + Number(P.get('like')) : '') : RO ? 'ro=' + RO : 'lead=' + LEAD)), NEW ? api('/api/sales/capacity?days=90') : RO ? null : api('/api/sales/capacity?days=90').catch(function () { return null; })]).then(function (got) {
     var d = D = got[0]; CAP = d.canBook ? got[1] : null;
     if (NEW && d.leads) home('/crm.html');
     $('later').hidden = !!RO; $('laterNote').hidden = !NEW;
@@ -351,7 +364,7 @@
       $('laterNote').textContent = 'For a customer who is not ready to sign. It needs the ' + needs.join(', ') + ' and ' + end + '. The rest can be added later.';
     }
     $('who').textContent = d.shop + ' \u00b7 ' + d.staff;
-    $('car').innerHTML = '<b>' + esc(d.values.name || (NEW ? 'New customer' : 'Work order')) + '</b><span>' + esc(NEW ? 'Nothing is saved yet' : d.ref) + '</span>';
+    $('car').innerHTML = '<b>' + esc(d.values.name || (NEW ? 'New customer' : 'Work order')) + '</b><span>' + esc(NEW ? (d.like ? 'Another vehicle. Nothing is saved yet' : 'Nothing is saved yet') : d.ref) + '</span>';
     if (d.earlier.length) {
       $('earlier').hidden = false;
       $('earlier').textContent = 'Already signed by ' + d.earlier[0].by + ' on ' + new Date(d.earlier[0].at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) + '. This makes a new one. Both are kept.';

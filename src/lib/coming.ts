@@ -13,21 +13,44 @@ export const SCHEDULED_SLOT = 'intake.scheduled';
 
 const TEN = (col: string) => `RIGHT(REGEXP_REPLACE(COALESCE(${col}, ''), '[^0-9]', ''), 10)`;
 
-/** When a file was last opened for each of these phone numbers. */
-export async function openedFor(cid: number, tens: string[]): Promise<Map<string, number>> {
-  const phones = [...new Set(tens.filter(p => p.length === 10))];
-  const here = phones.length ? await tq<RowDataPacket[]>(cid, `
-    SELECT ${TEN('c.phone')} AS ten, MAX(r.opened_at) AS opened
-      FROM repair_orders r JOIN clients c ON c.id = r.client_id
+/**
+ * Which of these phone numbers' drop-offs are already here: a file was opened for
+ * the same number after the drop-off was booked. One file accounts for one
+ * drop-off, so a customer bringing three cars is still expected for the other
+ * two. The file's model picks which one; otherwise it is the earliest.
+ */
+export async function alreadyHere(cid: number, tens: string[]): Promise<Set<number>> {
+  const phones = [...new Set(tens.filter(p => p.length === 10))], out = new Set<number>();
+  if (!phones.length) return out;
+  /* A file that came from a lead has its own drop-off, or had none. */
+  const files = await tq<RowDataPacket[]>(cid, `
+    SELECT ${TEN('c.phone')} AS ten, r.opened_at, v.model
+      FROM repair_orders r JOIN clients c ON c.id = r.client_id LEFT JOIN vehicles v ON v.id = r.vehicle_id
      WHERE r.voided_at IS NULL AND c.kind = 'retail' AND r.opened_at > DATE_SUB(NOW(), INTERVAL 120 DAY) AND ${TEN('c.phone')} IN (?)
-     GROUP BY ten`, [phones]) : [];
-  return new Map(here.map(h => [String(h.ten), new Date(h.opened as Date).getTime()]));
+       AND NOT EXISTS (SELECT 1 FROM leads l WHERE l.ro_id = r.id)
+       AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.ro_id = r.id AND a.kind = 'drop' AND a.cancelled_at IS NULL)
+     ORDER BY r.opened_at`, [phones]);
+  if (!files.length) return out;
+  const P = "COALESCE(NULLIF(a.phone, ''), l.phone)";
+  const drops = await tq<RowDataPacket[]>(cid, `
+    SELECT a.id, ${TEN(P)} AS ten, a.created_at, CONCAT_WS(' ', a.vehicle_text, l.vehicle_text) AS car
+      FROM appointments a LEFT JOIN leads l ON l.id = a.lead_id
+     WHERE a.kind = 'drop' AND a.cancelled_at IS NULL AND a.ro_id IS NULL AND (l.id IS NULL OR l.ro_id IS NULL)
+       AND a.starts_at > DATE_SUB(NOW(), INTERVAL 30 DAY) AND ${TEN(P)} IN (?)
+     ORDER BY a.starts_at, a.id`, [phones]);
+  for (const f of files) {
+    const mine = drops.filter(d => d.ten === f.ten && !out.has(Number(d.id)) && new Date(f.opened_at as Date) > new Date(d.created_at as Date));
+    const model = String(f.model ?? '').trim().toLowerCase();
+    const hit = (model && mine.find(d => String(d.car).toLowerCase().includes(model))) || mine[0];
+    if (hit) out.add(Number(hit.id));
+  }
+  return out;
 }
 
 export async function comingIn(cid: number, tz: string) {
   const rows = await tq<RowDataPacket[]>(cid, `
     SELECT a.id, DATE_FORMAT(a.starts_at, '%Y-%m-%d %H:%i') AS at, a.customer_name, a.vehicle_text, a.phone,
-           ${TEN('a.phone')} AS ten, a.created_at, a.lead_id, l.lead_number, l.vehicle_text AS lead_vehicle, l.owner_user_id, s.display_name AS rep
+           ${TEN("COALESCE(NULLIF(a.phone, ''), l.phone)")} AS ten, a.lead_id, l.lead_number, l.vehicle_text AS lead_vehicle, l.owner_user_id, s.display_name AS rep
       FROM appointments a
       LEFT JOIN leads l ON l.id = a.lead_id
       LEFT JOIN staff s ON s.user_id = l.owner_user_id
@@ -36,10 +59,10 @@ export async function comingIn(cid: number, tz: string) {
        AND (l.id IS NULL OR (l.ro_id IS NULL AND l.deleted_at IS NULL AND l.state <> 'lost'))
      ORDER BY a.starts_at, a.id LIMIT 200`);
 
-  const opened = await openedFor(cid, rows.map(r => String(r.ten)));
+  const here = await alreadyHere(cid, rows.map(r => String(r.ten)));
 
   const now = Date.now();
-  return rows.filter(r => !((opened.get(String(r.ten)) ?? 0) > new Date(r.created_at as Date).getTime())).map(r => {
+  return rows.filter(r => !here.has(Number(r.id))).map(r => {
     const t = atShopWallClock(String(r.at), tz);
     return {
       id: Number(r.id), at: String(r.at), late: !!t && t.getTime() < now,
@@ -47,6 +70,18 @@ export async function comingIn(cid: number, tz: string) {
       phone: (r.phone ?? null) as string | null, leadNumber: (r.lead_number ?? null) as string | null, rep: (r.rep ?? null) as string | null
     };
   });
+}
+
+/** Leads whose drop-off date staff marked as not set yet, and nothing is booked. */
+export async function noDateYet(cid: number) {
+  const rows = await tq<RowDataPacket[]>(cid, `
+    SELECT l.id, l.lead_number, TRIM(CONCAT_WS(' ', l.first_name, l.last_name)) AS customer, l.vehicle_text, l.phone, s.display_name AS rep
+      FROM leads l LEFT JOIN staff s ON s.user_id = l.owner_user_id
+     WHERE l.drop_tbd = 1 AND l.ro_id IS NULL AND l.deleted_at IS NULL AND l.state NOT IN ('won','lost')
+       AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.lead_id = l.id AND a.kind = 'drop' AND a.cancelled_at IS NULL)
+     ORDER BY l.received_at LIMIT 100`);
+  return rows.map(r => ({ id: null, leadId: Number(r.id), at: null, late: false, customer: (r.customer || r.lead_number) as string, vehicle: (r.vehicle_text ?? null) as string | null,
+    phone: (r.phone ?? null) as string | null, leadNumber: r.lead_number as string, rep: (r.rep ?? null) as string | null, confirm: null }));
 }
 
 /**

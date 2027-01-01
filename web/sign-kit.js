@@ -39,6 +39,11 @@ window.SignKit = function (V, changed) {
       var i = $('f_' + k); if (i) { if (msg) i.setAttribute('aria-invalid', 'true'); else i.removeAttribute('aria-invalid'); }
     },
     go: function (k) { var w = $('w_' + k); if (!w) return; w.scrollIntoView({ block: 'center' }); var i = $('f_' + k) || w.querySelector('input,button:not([disabled])'); if (i) i.focus({ preventScroll: true }); },
+    /** The camera button under a VIN. What it reads goes in as if it was typed. */
+    scan: function (k) {
+      var w = $('w_' + k), h = document.createElement('div'); w.insertBefore(h, $('o_' + k));
+      VinScan.button(h, { cls: 'btn ghost', solid: 'btn', ghost: 'btn ghost', onVin: function (v) { var i = $('f_' + k); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); } });
+    },
     /** Mark every answer that is wrong, go to the first, and say if there were none. */
     clear: function (out, err) {
       Array.prototype.forEach.call(document.querySelectorAll('.f.bad'), function (w) { K.bad(w.id.slice(2), ''); });

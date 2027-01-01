@@ -381,13 +381,42 @@ export async function registerLeadOps(app: FastifyInstance): Promise<void> {
     if (isNaN(due.getTime())) return reply.code(400).send({ error: 'Pick when to call back.' });
     const lead = await tqOne<RowDataPacket>(cid, 'SELECT owner_user_id FROM leads WHERE id = ?', [id]);
     if (!lead) return reply.code(404).send({ error: 'No such lead' });
-    await texec(cid, 'INSERT INTO lead_callbacks (lead_id, user_id, due_at, note, created_by) VALUES (?, ?, ?, ?, ?)',
-      [id, lead.owner_user_id ?? ctx.user.id, due, String(b.note ?? '').slice(0, 255) || null, ctx.user.id]);
     await touched(cid, id);
     const ev = await texec(cid, `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'note', ?, ?, ?)`,
       [id, `${b.how ? b.how + '. ' : ''}Callback booked for ${due.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}${b.note ? ': ' + b.note : ''}.`, ctx.user.id, ctx.user.name]);
     const tags = b.note ? await tagOnLead({ companyId: cid, leadId: id, noteId: ev.insertId, body: String(b.note).trim(),
-      byUserId: ctx.user.id, byUserName: ctx.user.name }).catch(e => { req.log.error(e); return {}; }) : {};
+      byUserId: ctx.user.id, byUserName: ctx.user.name }).catch(e => { req.log.error(e); return null; }) : null;
+    /* Somebody tagged is who it is for. Otherwise it is the salesperson's. */
+    for (const who of tags?.ids.length ? tags.ids : [lead.owner_user_id ?? ctx.user.id]) {
+      await texec(cid, 'INSERT INTO lead_callbacks (lead_id, user_id, due_at, note, created_by) VALUES (?, ?, ?, ?, ?)',
+        [id, who, due, String(b.note ?? '').slice(0, 255) || null, ctx.user.id]);
+    }
+    return { ok: true, ...tags };
+  });
+
+  /**
+   * A note written as the lead is made, tagging whoever follows it up. Each of
+   * them gets the message, and a callback task when a time was picked. It is not
+   * contact with the customer, so the clocks on the lead keep running.
+   */
+  app.post('/api/leads/:id/hand-to', async (req, reply) => {
+    const ctx = requireCompany(req, reply);
+    if (!ctx) return;
+    if (!ctx.caps.manageLeads) return reply.code(403).send({ error: 'Not permitted' });
+    const cid = ctx.company!.id, id = Number((req.params as { id: string }).id);
+    const b = (req.body ?? {}) as { body?: string; dueAt?: string | null };
+    const body = String(b.body ?? '').trim(), due = b.dueAt ? new Date(String(b.dueAt)) : null;
+    if (!body) return reply.code(400).send({ error: 'The note is empty.' });
+    if (body.length > 500) return reply.code(400).send({ error: 'The note is too long. Keep it under 500 characters.' });
+    if (due && isNaN(due.getTime())) return reply.code(400).send({ error: 'Pick when to follow up.' });
+    const lead = await tqOne<RowDataPacket>(cid, 'SELECT id FROM leads WHERE id = ? AND deleted_at IS NULL AND moved_to_company_id IS NULL', [id]);
+    if (!lead) return reply.code(404).send({ error: 'No such lead' });
+    const ev = await texec(cid, "INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'note', ?, ?, ?)", [id, body, ctx.user.id, ctx.user.name]);
+    const tags = await tagOnLead({ companyId: cid, leadId: id, noteId: ev.insertId, body, byUserId: ctx.user.id, byUserName: ctx.user.name })
+      .catch(e => { req.log.error(e); return null; });
+    if (due) for (const who of tags?.ids ?? []) {
+      await texec(cid, 'INSERT INTO lead_callbacks (lead_id, user_id, due_at, note, created_by) VALUES (?, ?, ?, ?, ?)', [id, who, due, body.slice(0, 255), ctx.user.id]);
+    }
     return { ok: true, ...tags };
   });
 

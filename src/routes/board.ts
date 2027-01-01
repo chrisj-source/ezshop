@@ -1,5 +1,5 @@
 import { confirmations, nextBy } from '../lib/confirm';
-import { comingIn, SCHEDULED_SLOT } from '../lib/coming';
+import { comingIn, noDateYet, SCHEDULED_SLOT } from '../lib/coming';
 import { FastifyInstance } from 'fastify';
 import { RowDataPacket } from 'mysql2/promise';
 import { tq } from '../db/tenant';
@@ -356,10 +356,11 @@ export async function registerBoard(app: FastifyInstance): Promise<void> {
     if (!requireFeature(ctx, 'board', reply)) return;
     if (!ctx.features.has('sched') || !ctx.caps.seesAllRepairOrders) return { items: [] };
     const said = await confirmations(ctx.company!.id, ctx.company!.timezone);
-    const items = (await comingIn(ctx.company!.id, ctx.company!.timezone)).map(i => {
+    const dated = (await comingIn(ctx.company!.id, ctx.company!.timezone)).map(i => {
       const c = said.find(s => s.id === i.id);
       return { ...i, confirm: c ? { state: c.state, label: c.label, note: c.note, flagged: c.flagged } : null };
     });
+    const items = [...dated, ...(ctx.caps.viewLeads ? await noDateYet(ctx.company!.id) : [])];
     return { items: ctx.caps.viewCustomerContact ? items : items.map(i => ({ ...i, phone: null })) };
   });
 

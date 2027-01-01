@@ -5,6 +5,7 @@ import { NewReferrer, referralFor, mayEditFee } from '../lib/referrals';
 import { LeadRef, leadIntake, touched } from '../lib/leadops';
 import { leadPhotosOffFile, leadPhotosToFile } from '../lib/leaddocs';
 import { nameOnFile, renameEverywhere } from '../lib/leadname';
+import { leadInfo, leadInfoToFile, saveLeadInfo, startInfo, vinProblem } from '../lib/leadinfo';
 import { reconcile } from '../lib/pay';
 import { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { mq } from '../db/master';
@@ -396,8 +397,10 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     const shown = scrubLead({ ...lead } as Record<string, unknown>, ctx.caps, ctx.user.id);
     await leadSales(cid, [shown], ctx.caps.commissionMoney);
 
+    const mayContact = onLead(lead, ctx.user.id) || ctx.caps.viewCustomerContact, info = await leadInfo(cid, id, mayContact);
     return {
-      lead: shown,
+      lead: shown, info,
+      mayEdit: ctx.caps.manageLeads && !lead.deleted_at && !lead.moved_to_company_id, mayContact,
       /* With a file, this changes who is paid, so it is held to what the board asks. */
       salesCanEdit: ctx.caps.manageLeads && (!lead.ro_id || (maySetFileSales(ctx.caps) && !await salesPaid(cid, Number(lead.ro_id)))),
       nameEdit: await nameEdit(cid, lead.ro_id, ctx.caps),
@@ -405,8 +408,8 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       referral: await referralFor(cid, 'lead', id, ctx.caps).catch(() => null),
       mayEditFee: mayEditFee(ctx.caps),
       /* The VIN the customer signed for, so opening the RO does not ask for it again. */
-      signedVin: (await tqOne<RowDataPacket>(cid, "SELECT JSON_UNQUOTE(JSON_EXTRACT(data, '$.vin')) AS vin FROM work_orders WHERE lead_id = ? ORDER BY id DESC LIMIT 1", [id]).catch(() => null))?.vin ?? null,
-      callbacks: await tq<RowDataPacket[]>(cid, 'SELECT id, due_at, note FROM lead_callbacks WHERE lead_id = ? AND done_at IS NULL ORDER BY due_at', [id]).catch(() => []),
+      signedVin: info.vin ?? (await tqOne<RowDataPacket>(cid, "SELECT JSON_UNQUOTE(JSON_EXTRACT(data, '$.vin')) AS vin FROM work_orders WHERE lead_id = ? ORDER BY id DESC LIMIT 1", [id]).catch(() => null))?.vin ?? null,
+      callbacks: await tq<RowDataPacket[]>(cid, 'SELECT id, due_at, note, user_id FROM lead_callbacks WHERE lead_id = ? AND done_at IS NULL ORDER BY due_at', [id]).catch(() => []),
       ownerName: shown.owner_name ?? null
     };
   });
@@ -634,6 +637,8 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       /* addrState, not state: on a lead, state is the status enum. */
       address?: string; city?: string; addrState?: string; zip?: string;
       vehicleText?: string; damageNote?: string; source?: string; payer?: string;
+      /** From a VIN that was typed or scanned. */
+      vin?: string; year?: string; make?: string; model?: string; dropTbd?: boolean;
       ownerUserId?: number | null; receivedAt?: string; campaign?: string;
       textsOk?: boolean;
       split?: SplitInput;
@@ -649,6 +654,9 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     /* Typed at the counter, so it is refused here the same way it would be on a
        client record — this is the desk entering an address, not the customer
        giving one. */
+    const vin = String(b.vin ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const badVin = vin ? vinProblem(vin) : null;
+    if (badVin) return reply.code(400).send({ error: badVin + ' Fix it, or leave it blank.', field: 'vin' });
     const refused = await refuseEmail(cid, b.email, 'new lead');
     if (refused) return reply.code(409).send({ error: refused, field: 'email' });
     const noTexts = b.textsOk ? await agreedProblem(cid, b.phone) : null;
@@ -696,6 +704,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
         const cols = splitColumns('owner_pct', b.split);
         await c.query(`UPDATE leads SET ${cols.map(([k]) => k + ' = ?').join(', ')} WHERE id = ?`, [...cols.map(([, v]) => v), r.insertId]);
       }
+      if (b.dropTbd === true) await c.query('UPDATE leads SET drop_tbd = 1 WHERE id = ?', [r.insertId]);
       if (b.campaign) await c.query('UPDATE leads SET campaign = ? WHERE id = ?', [String(b.campaign).slice(0, 60), r.insertId]);
       if (ref) {
         await c.query('UPDATE leads SET referrer_id = ?, referral_no_fee = ?, referral_fee_cents = ?, referral_payee = ? WHERE id = ?',
@@ -709,6 +718,11 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       await warnNoPlan(cid, [owner1, b.split.sales2UserId, b.split.sales3UserId].filter(Boolean).map(Number),
         { leadId: id, label: 'a new lead' }, ctx.user.id);
       await tellAdded(cid, [b.split.sales2UserId, b.split.sales3UserId].filter(Boolean).map(Number), { leadId: id, label: 'a new lead' }, ctx.user);
+    }
+    if (vin) {
+      const t = (v: unknown, n: number) => String(v ?? '').trim().slice(0, n);
+      const d = { vin, year: t(b.year, 4), make: t(b.make, 64), model: t(b.model, 96) };
+      await startInfo(cid, id, Object.fromEntries(Object.entries(d).filter(([, v]) => v)), ctx.user);
     }
     if (b.textsOk) await recordAgreed(cid, b.phone, { leadId: id }, ctx.user, req.ip, 'new lead');
     return { ok: true, id };
@@ -779,6 +793,31 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       [id, ctx.user.id, ctx.user.name]);
 
     return { ok: true };
+  });
+
+  /** Who can be tagged in a note on a new lead. */
+  app.get('/api/leads/taggable', async (req, reply) => {
+    const ctx = requireCompany(req, reply);
+    if (!ctx) return;
+    if (!ctx.caps.manageLeads) return reply.code(403).send({ error: 'Not permitted' });
+    return { people: await taggablePeople(ctx.company!.id) };
+  });
+
+  /** Everything staff know about the customer, the vehicle and the claim. See lib/leadinfo. */
+  app.put('/api/leads/:id/info', async (req, reply) => {
+    const ctx = requireCompany(req, reply);
+    if (!ctx) return;
+    if (!ctx.caps.manageLeads) return reply.code(403).send({ error: 'Not permitted' });
+    const id = Number((req.params as { id: string }).id), cid = ctx.company!.id;
+    const own = await tqOne<RowDataPacket>(cid, 'SELECT owner_user_id, sales2_user_id, sales3_user_id FROM leads WHERE id = ?', [id]);
+    const r = await saveLeadInfo(cid, id, (req.body ?? {}) as Record<string, unknown>, {
+      caps: ctx.caps, mayContact: ctx.caps.viewCustomerContact || (!!own && onLead(own, ctx.user.id)), sources: SOURCES, user: { id: ctx.user.id, name: ctx.user.name } });
+    if ('error' in r) return reply.code(r.code).send({ error: r.error, field: r.field });
+    for (const a of r.appointments) pushAppointment(cid, a, 'save').catch(() => {});
+    if (r.changed.length) {
+      await audit(cid, actorFrom(req), { entity: 'lead', entityId: id, roId: r.roId ?? undefined, action: 'lead_edit', area: 'Lead', label: 'Lead information changed', changes: r.changed });
+    }
+    return { ok: true, changed: r.changed.map(c => c.field), kept: r.kept };
   });
 
   app.patch('/api/leads/:id', async (req, reply) => {
@@ -925,6 +964,10 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     let named: { appointments: number[]; client: boolean } | null = null;
     await withTenantTx(cid, async c => {
       await c.query(`UPDATE leads SET ${sets.join(', ')} WHERE id = ?`, vals);
+      /* The work order starts from the answer last given. */
+      if (b.payer !== undefined && b.payer !== before.payer) {
+        await c.query("UPDATE work_order_drafts SET data = JSON_SET(data, '$.pay', ?) WHERE lead_id = ? AND data IS NOT NULL", [b.payer === 'insurance' ? 'insurance' : 'customer', id]);
+      }
       if (!rename) return;
       named = await renameEverywhere(c, id, rename.to, rename.file, ctx.user);
       if (rename.from !== rename.to) {
@@ -1110,6 +1153,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     if (wantRo) {
       await consentToFile(cid, id, wantRo);
       await leadPhotosToFile(cid, id, wantRo, ctx.user);
+      await leadInfoToFile(cid, id, wantRo, ctx.user);
     }
 
     const body = (file
@@ -1183,6 +1227,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       WHERE id = ?`, [roId, ctx.user.id, id]);
     await consentToFile(cid, id, roId);
     await leadPhotosToFile(cid, id, roId, ctx.user);
+    await leadInfoToFile(cid, id, roId, ctx.user);
 
     if (rename) {
       await texec(cid, 'UPDATE clients SET name = ? WHERE id = ?', [rename.to, rename.clientId]);
@@ -1351,6 +1396,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       return r.insertId;
     });
     await leadPhotosToFile(cid, id, roId, ctx.user);
+    await leadInfoToFile(cid, id, roId, ctx.user);
 
     await notify({
       companyId: cid, event: 'assign.file', roId,

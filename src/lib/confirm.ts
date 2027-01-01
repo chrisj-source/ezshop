@@ -17,7 +17,7 @@ import { mq, mqOne } from '../db/master';
 import { texec, tq, tqOne } from '../db/tenant';
 import { companyFeatures } from '../middleware/context';
 import { notify } from '../notify';
-import { openedFor, SCHEDULED_SLOT } from './coming';
+import { alreadyHere, SCHEDULED_SLOT } from './coming';
 import { ConsentScope, mayContact, normalise } from './consent';
 import { letter, sendMail } from './mail';
 import { atShopWallClock } from './shophours';
@@ -78,8 +78,8 @@ async function notHere(cid: number, rows: Appt[]): Promise<Appt[]> {
   const ten = (r: Appt) => String(r.phone_to ?? '').replace(/\D/g, '').slice(-10);
   const open = rows.filter(r => r.kind === 'drop' && !r.ro_id);
   if (!open.length) return rows;
-  const opened = await openedFor(cid, open.map(ten));
-  return rows.filter(r => r.kind !== 'drop' || r.ro_id || !((opened.get(ten(r)) ?? 0) > new Date(r.created_at).getTime()));
+  const here = await alreadyHere(cid, open.map(ten));
+  return rows.filter(r => !here.has(Number(r.id)));
 }
 
 async function upcoming(cid: number, tz: string, now: Date): Promise<Appt[]> {

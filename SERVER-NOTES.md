@@ -1,3 +1,31 @@
+# a0.8.56 — edit a lead, tag for follow up, TBD drop-off, scan the VIN — 1 Jan 2027
+
+- **Edit information** is next to the name on every lead, whatever made it. It changes the name, phone, email, address, VIN,
+  vehicle, color, plate, mileage, who pays, insurance company, policy, claim, date of loss, deductible, source and damage note.
+  Only what was changed is saved, and the lead's history and the audit log record it (`src/lib/leadinfo.ts`).
+- The claim and the vehicle are kept with the unsigned work order, so the work order and the rental agreement start with them. A
+  signed work order is never changed. Name, phone, email and vehicle also change on appointments still to come, unless the
+  appointment had been given something different.
+- When the lead gets a repair order, the claim, insurance, deductible and vehicle go onto it. An existing file has only its blanks
+  filled. After that the vehicle and claim are changed on the repair order. Phone and address changes on the lead still go to the
+  retail customer on the file when the file had the same thing; otherwise the screen says what was not changed.
+- **Tag for follow up:** the new lead forms and the work order in the sales menu have a note with the @ list and a time. Each
+  person tagged gets the message and a task for that time. It does not count as contacting the customer. A callback on a lead that
+  tags somebody now goes to that person instead of the salesperson.
+- **TBD:** a drop-off date can be marked as not set yet, on the new lead forms, the work order and Edit information. It shows on the
+  lead, the pipeline and the board's Drop-off Scheduled list until a drop-off is booked. It is accepted where a drop-off day is
+  required.
+- **Add another vehicle for this customer** is on the work order's last screen and on the lead. It starts a new lead with the
+  customer, insurance company and policy filled in. Each lead's history names the other.
+- The Drop-off Scheduled list and the confirmations hid every later drop-off for a customer once one of their cars was checked in.
+  Now one file accounts for one drop-off.
+- **Scan the VIN barcode** is on the work order, both new lead forms, Edit information, Open RO, and the rental car forms, on phones
+  and tablets. It is the same scanner check-in uses, moved to `web/vin-scan.js`. A bad VIN is refused when a lead is made.
+
+Migration tenant 068. Needs a build, the migration and a restart.
+
+---
+
 # a0.8.55 — rental agreements and the Rental tab — 31 Dec 2026
 
 - **Rental** is in the menu, on the desktop and under More on a phone: cars out, who has each one, which are late, which are

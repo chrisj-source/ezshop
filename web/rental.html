@@ -60,6 +60,7 @@
 </div>
 
 <script src="/shell.js?v=18"></script>
+<script src="/vin-scan.js?v=1"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc, D = null, OPEN = null, EDIT = null, FIND = '', RETIRED = false;
@@ -82,7 +83,7 @@
   }
   function carForm(c) {
     return '<form data-carform="' + (c.id || 0) + '"><div class="two">' + fin('Rental number', 'cNo', c.carNo, 'maxlength="32" required') + fin('Plate', 'cPlate', c.plate, 'maxlength="16" required') + '</div>' +
-      fin('Year, make, model and color', 'cVehicle', c.vehicle, 'maxlength="120"') + fin('VIN', 'cVin', c.vin, 'maxlength="17"') + '<div class="msg" id="cMsg" role="alert"></div>' +
+      fin('Year, make, model and color', 'cVehicle', c.vehicle, 'maxlength="120"') + fin('VIN', 'cVin', c.vin, 'maxlength="17"') + '<div id="cScan"></div><div class="msg" id="cMsg" role="alert"></div>' +
       '<div class="acts"><button class="btn btn-solid">Save</button><button type="button" class="lk" data-shut="1">Cancel</button></div></form>';
   }
   function paper(r) {
@@ -142,6 +143,7 @@
     undo();
     all('[data-back]', function (f) { f.addEventListener('submit', function (e) { e.preventDefault();
       send('/api/rentals/' + f.dataset.back + '/back', 'POST', { on: $('bOn').value, miles: $('bMiles').value, fuel: $('bFuel').value, note: $('bNote').value }, 'Checked in.', 'bMsg'); }); });
+    VinScan.button($('cScan'), { cls: 'btn', solid: 'btn btn-solid', ghost: 'btn', onVin: function (v) { $('cVin').value = v; } });
     all('[data-carform]', function (f) { f.addEventListener('submit', function (e) { e.preventDefault(); var id = Number(f.dataset.carform);
       send('/api/rental-cars' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', { carNo: $('cNo').value, vehicle: $('cVehicle').value, plate: $('cPlate').value, vin: $('cVin').value }, 'Car saved.', 'cMsg'); }); });
     $('q').addEventListener('input', function () { FIND = this.value; $('past').innerHTML = pastHtml(); undo(); });

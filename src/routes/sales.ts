@@ -178,7 +178,7 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
     if (!phone) return reply.code(400).send({ error: 'A phone number is required.' });
 
     const dropDay = (fields.dropDay ?? '').trim();
-    const selfDeliver = fields.selfDeliver === '1';
+    const selfDeliver = fields.selfDeliver === '1', dropTbd = fields.dropTbd === '1' && !dropDay && !selfDeliver;
     /* A phone still on the old screen sends no time, and gets the 9:00 it always did. */
     const dropTime = (fields.dropTime ?? '').trim() || '09:00';
     if (dropDay && !selfDeliver) {
@@ -223,9 +223,9 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
     /* A drop, or an explicit "they are bringing it themselves". Silence is the
        thing being refused — "I'll bring it sometime" is how a sold job becomes
        a lost one. */
-    if (rule.sales_require_drop !== '0' && !dropDay && !selfDeliver) {
+    if (rule.sales_require_drop !== '0' && !dropDay && !selfDeliver && !dropTbd) {
       return reply.code(400).send({
-        error: 'Book a drop-off day, or mark that the customer is delivering it ' +
+        error: 'Book a drop-off day, mark that the date is not set yet, or mark that the customer is delivering it ' +
                'themselves. The shop can switch that off under Settings.',
         field: 'dropDay'
       });
@@ -290,12 +290,22 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
         await c.query('INSERT INTO work_order_drafts (lead_id, data, write_key, user_name) VALUES (?, ?, ?, ?)',
           [leadId, draft && JSON.stringify(draft), writeKey, ctx.user.name]);
       }
+      if (dropTbd) await c.query('UPDATE leads SET drop_tbd = 1 WHERE id = ?', [leadId]);
       if (draft?.pay === 'insurance') await c.query("UPDATE leads SET payer = 'insurance' WHERE id = ?", [leadId]);
 
       await c.query(
         `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
         [leadId, `Written on the road by ${ctx.user.name}${shots.length || Number(fields.photoCount) > 0 ? ' with a contract photo' : ''}.`,
          ctx.user.id, ctx.user.name]);
+
+      const auto = (id: number, body: string) => c.query(
+        "INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)", [id, body, ctx.user.id, ctx.user.name]);
+      if (dropTbd) await auto(leadId, 'The drop-off date is not set yet.');
+      /* Another vehicle for the same customer. Each lead names the other. */
+      if (Number(fields.like)) {
+        const [[o]] = await c.query<RowDataPacket[]>('SELECT id, lead_number FROM leads WHERE id = ?', [Number(fields.like)]);
+        if (o) { await auto(leadId, `Same customer as lead ${o.lead_number}, another vehicle.`); await auto(Number(o.id), `Another vehicle for this customer is on lead ${num}.`); }
+      }
 
       let appointmentId: number | null = null;
 
@@ -393,7 +403,7 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
       leadId: result.leadId,
       title: `New opportunity — ${[first, last].filter(Boolean).join(' ')}`,
       body: `${ctx.user.name} wrote ${result.leadNumber}` +
-        (result.appointmentId ? `, dropping ${dropDay}.` : selfDeliver ? ', bringing it in themselves.' : '.'),
+        (result.appointmentId ? `, dropping ${dropDay}.` : selfDeliver ? ', bringing it in themselves.' : dropTbd ? '. The drop-off date is not set yet.' : '.'),
       actorUserId: ctx.user.id,
       dedupeKey: `opp:${result.leadId}`
     }).catch(() => {});

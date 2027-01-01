@@ -6,6 +6,8 @@
   --ink:#1b1f27; --ink2:#4b5363; --line:#9aa1ad; --soft:#f3f4f7;
   --acc:#1f4fbf; --accsoft:#eef3ff; --warn:#5b4300; --warnbg:#fff6e0; --err:#a1251b; --errbg:#fdecea;
   --paper:#fff; --field:#fff; --onacc:#fff; --hair:#d9dce2; --good:#1c6b3a; --pad:#fafbfc;
+  /* The @ picker and the camera box use the dark screens' names. */
+  --surf:#fff; --chip:#eef3ff; --acc2:#1f4fbf; --dim:#4b5363;
   --font:'Inter',system-ui,-apple-system,sans-serif;
 }
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
@@ -91,3 +93,6 @@ select { appearance:auto; }
 .kv dt { color:var(--ink2); } .kv dd { margin:0; overflow-wrap:anywhere; white-space:pre-line; }
 .terms { margin-top:22px; } .terms h2 { font:600 17px var(--font); margin:20px 0 4px; } .terms p { margin:0 0 13px; line-height:1.5; }
 .ini { border:2px solid var(--acc); border-radius:12px; padding:14px; margin:16px 0; background:var(--accsoft); } .ini input { max-width:140px; text-transform:uppercase; font-weight:600; background:var(--field); }
+.taglist .tagopt { font-size:16px; min-height:44px; padding:11px 14px; }
+.scanbar .btn { width:auto; flex:1; margin-top:0; font-size:15px; min-height:48px; padding:12px; }
+#scanHint { font-size:15px; color:var(--ink2); }

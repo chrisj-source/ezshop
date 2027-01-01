@@ -351,9 +351,13 @@ export async function pdfKey(cid: number, id: number): Promise<string | null> {
  * for this very file, or the file was made from the lead: what they signed wins.
  * Otherwise (a lead linked to a file that already existed) only blanks are filled.
  * Returns true when the money on the file changed, so the caller re-settles pay.
+ *
+ * `from` is 'lead' for what staff typed on the lead and nobody signed: its rental
+ * and promises are left alone, and a note is written only if something differs.
  */
 export async function answersToFile(c: PoolConnection, roId: number, d: WorkOrder, correct: boolean,
-  user: { id: number; name: string }): Promise<boolean> {
+  user: { id: number; name: string }, from: 'signed' | 'lead' = 'signed'): Promise<boolean> {
+  const src = from === 'lead' ? 'the lead' : 'the work order', filled: string[] = [];
   const [[r]] = await c.query<RowDataPacket[]>(`
     SELECT r.client_id, r.vehicle_id, r.insurer_client_id, r.claim_number, r.policy_number, DATE_FORMAT(r.date_of_loss, '%Y-%m-%d') AS date_of_loss,
            r.rental_provider, r.deductible_cents, r.closed_at,
@@ -373,8 +377,8 @@ export async function answersToFile(c: PoolConnection, roId: number, d: WorkOrde
     for (const [col, label, now, signed, phone] of rows) {
       if (!signed || (phone ? digits(now) === signed : same(now, signed))) continue;
       const blank = now === null || now === undefined || String(now).trim() === '';
-      if (!blank && !correct) { said.push(`The file\u2019s ${label} is ${String(now)}; the work order says ${signed}`); continue; }
-      cols.push(col); vals.push(signed);
+      if (!blank && !correct) { said.push(`The file\u2019s ${label} is ${String(now)}; ${src} says ${signed}`); continue; }
+      cols.push(col); vals.push(signed); if (blank) filled.push(label);
       if (!blank) said.push(`${label[0].toUpperCase() + label.slice(1)} changed from ${String(now)} to ${signed}`);
     }
     return { cols, vals };
@@ -394,7 +398,7 @@ export async function answersToFile(c: PoolConnection, roId: number, d: WorkOrde
     const cl: Parameters<typeof pick>[0] = [['phone', 'phone', r.phone, d.phone, true], ['email', 'email', r.email, d.email],
       ['address', 'address', r.address, d.street], ['city', 'city', r.city, d.city], ['state', 'state', r.state, d.state], ['zip', 'ZIP', r.zip, d.zip]];
     /* Renaming a customer with other files would rename them there too. */
-    if (Number(r.others) > 0) { if (!same(r.name, d.name)) said.push(`The file\u2019s customer is ${r.name}; the work order says ${d.name}`); }
+    if (Number(r.others) > 0) { if (!same(r.name, d.name)) said.push(`The file\u2019s customer is ${r.name}; ${src} says ${d.name}`); }
     else cl.unshift(['name', 'customer', r.name, d.name]);
     await write('clients', Number(r.client_id), pick(cl));
   }
@@ -411,15 +415,16 @@ export async function answersToFile(c: PoolConnection, roId: number, d: WorkOrde
   const ro = pick([['policy_number', 'policy number', r.policy_number, d.policy], ['claim_number', 'claim number', r.claim_number, d.claim],
     ['date_of_loss', 'date of loss', r.date_of_loss, d.lossDate]]);
   if (d.insurer && !same(r.insurer, d.insurer)) {
-    if (r.insurer_client_id) said.push(`The file\u2019s insurance company is ${r.insurer}; the work order says ${d.insurer}`);
+    if (r.insurer_client_id) said.push(`The file\u2019s insurance company is ${r.insurer}; ${src} says ${d.insurer}`);
     else {
       const [hit] = await c.query<RowDataPacket[]>("SELECT id FROM clients WHERE kind = 'insurance' AND name = ? LIMIT 1", [d.insurer]);
       const id = hit.length ? Number(hit[0].id)
         : (await c.query<ResultSetHeader>("INSERT INTO clients (kind, name) VALUES ('insurance', ?)", [d.insurer]))[0].insertId;
-      ro.cols.push('insurer_client_id'); ro.vals.push(id);
+      ro.cols.push('insurer_client_id'); ro.vals.push(id); filled.push('insurance company');
     }
   }
-  if (d.rental !== 'None') {
+  if (from === 'lead') { /* Nothing was asked about a rental. */ }
+  else if (d.rental !== 'None') {
     if (!r.rental_provider) { ro.cols.push('rental_provider'); ro.vals.push(d.rental); }
     else if (r.rental_provider !== d.rental) said.push(`The file\u2019s rental is ${rentalLabel(String(r.rental_provider))}; the work order says ${rentalLabel(d.rental)}`);
   } else if (r.rental_provider) said.push(`The file\u2019s rental is ${rentalLabel(String(r.rental_provider))}; the work order says none`);
@@ -431,9 +436,9 @@ export async function answersToFile(c: PoolConnection, roId: number, d: WorkOrde
     const owed = Math.max(d.deductible ?? 0, d.due ?? 0);
     if (owed && !Number(r.deductible_cents) && !r.closed_at) {
       ro.cols.push('deductible_cents', 'deductible_collect', 'deductible_charge_cents'); ro.vals.push(owed, d.due ? 1 : 0, d.due ?? 0);
-      money = true;
+      money = true; filled.push('deductible');
     } else if (owed && Number(r.deductible_cents) !== owed) {
-      said.push(`The file\u2019s deductible is ${usd(Number(r.deductible_cents))}; the work order says ${usd(owed)}`);
+      said.push(`The file\u2019s deductible is ${usd(Number(r.deductible_cents))}; ${src} says ${usd(owed)}`);
     }
   }
   await write('repair_orders', roId, ro);
@@ -443,6 +448,11 @@ export async function answersToFile(c: PoolConnection, roId: number, d: WorkOrde
     if (!had.length) await c.query('INSERT INTO ro_promises (ro_id, body, created_by) VALUES (?, ?, ?)', [roId, p, user.id]);
   }
 
+  if (from === 'lead') {
+    const all = [...(filled.length ? [`From the lead: ${filled.join(', ')}`] : []), ...said];
+    if (all.length) await c.query("INSERT INTO ro_notes (ro_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)", [roId, all.map(s => s + '.').join(' '), user.id, user.name]);
+    return money;
+  }
   const line = [`Work order signed by ${d.name}.`,
     d.pay === 'insurance' ? `Deductible due ${usd(d.due)}.` : 'The customer is paying.',
     `Rental: ${[rentalLabel(d.rental), d.rentalNo].filter(Boolean).join(' ')}.`,

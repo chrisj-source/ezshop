@@ -38,7 +38,7 @@ export async function registerPipeline(app: FastifyInstance): Promise<void> {
     const rows = await tq<RowDataPacket[]>(cid, `
       SELECT l.id, l.lead_number, TRIM(CONCAT_WS(' ', l.first_name, l.last_name)) AS name, l.phone, l.vehicle_text,
              l.source, l.campaign, l.state, l.pipe_status, l.owner_user_id, l.sales2_user_id, l.sales3_user_id,
-             l.received_at, r.ro_number, l.ro_id, l.estimate_written_at, l.esc_step,
+             l.received_at, r.ro_number, l.ro_id, l.drop_tbd, l.estimate_written_at, l.esc_step,
              TIMESTAMPDIFF(MINUTE, l.received_at, NOW()) AS age_min,
              TIMESTAMPDIFF(MINUTE, GREATEST(l.received_at, COALESCE(l.last_followup_at, l.received_at)), NOW()) AS quiet_min,
              (SELECT MIN(a.starts_at) FROM appointments a WHERE a.lead_id = l.id AND a.cancelled_at IS NULL AND a.starts_at >= NOW()) AS next_appt

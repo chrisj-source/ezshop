@@ -2139,6 +2139,7 @@
   var COMING_ALL = false;
 
   function dropLabel(at) {
+    if (!at) return 'Date TBD';
     return new Date(at.replace(' ', 'T')).toLocaleString('en-US',
       { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   }
@@ -2152,14 +2153,14 @@
     });
     box.hidden = !list.length;
     if (!list.length) { box.innerHTML = ''; return 0; }
-    var late = list.filter(function (c) { return c.late; }).length;
+    var late = list.filter(function (c) { return c.late; }).length, open = list.filter(function (c) { return !c.at; }).length;
     var few = window.matchMedia('(max-width:760px)').matches ? 2 : 5;
     var shown = COMING_ALL || q ? list : list.slice(0, few);
     box.innerHTML = '<div class="lanehead"><div class="lanename">Drop-off Scheduled</div>' +
-      '<div class="sub">' + list.length + ' not here yet</div>' +
+      '<div class="sub">' + list.length + ' not here yet' + (open ? ', ' + open + ' with no date' : '') + '</div>' +
       (late ? '<div class="sub" style="margin-left:auto;color:var(--stopped)">' + late + ' past the drop-off time</div>' : '') + '</div>' +
       shown.map(function (c) {
-        return '<a class="comerow" href="/schedule.html?day=' + c.at.slice(0, 10) + '&appt=' + c.id + '">' +
+        return '<a class="comerow" href="' + (c.at ? '/schedule.html?day=' + c.at.slice(0, 10) + '&appt=' + c.id : '/crm.html?lead=' + c.leadId) + '">' +
           '<span class="comewhen"' + (c.late ? ' style="color:var(--stopped)" title="The drop-off time has passed"' : '') + '>' + esc(dropLabel(c.at)) + '</span>' +
           '<span class="comewho">' + esc(c.customer) + '</span>' +
           '<span class="comeveh">' + esc(c.vehicle || 'No vehicle given') + '</span>' +

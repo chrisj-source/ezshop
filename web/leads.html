@@ -215,8 +215,10 @@
 <script src="/appt.js?v=2"></script>
 <script src="/photos.js?v=6"></script>
 <script src="/lead-photos.js?v=3"></script>
-<script src="/work-order.js?v=3"></script>
-<script src="/lead-name.js?v=1"></script>
+<script src="/work-order.js?v=4"></script>
+<script src="/tags.js?v=1"></script>
+<script src="/vin-scan.js?v=1"></script>
+<script src="/lead-info.js?v=1"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc;
@@ -307,6 +309,7 @@
       return '<span class="ftag due" title="Quiet for ' + quietFor(l) +
         ' and nothing on the calendar">Follow up</span>';
     }
+    if (Number(l.drop_tbd) && !l.next_appointment && !l.ro_id) return '<span class="ftag held">Drop-off TBD</span>';
     if (l.confirm && l.confirm.state !== 'booked') return Appt.chip(l.confirm);
     if (l.followup_reason === 'booked') {
       return '<span class="ftag booked" title="Booked ' + stamp(l.next_appointment) +
@@ -757,7 +760,7 @@
               '<span style="grid-row:span 2;align-self:start;margin-top:2px;font:600 10px var(--font);letter-spacing:.04em;color:' + s.tone + ';border:1px solid ' + s.tone + ';border-radius:3px;padding:2px 6px;min-width:44px;text-align:center">' + esc(s.code) + '</span>' +
               '<span style="font:500 13.5px var(--font);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(l.name || l.lead_number) + '</span>' +
               '<span></span>' +
-              '<span style="font:400 12px var(--font);color:' + (l.owner_user_id ? 'var(--muted)' : 'var(--acc)') + ';overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(salesNames(l) || 'Unassigned') + (l.confirm ? ' ' + Appt.chip(l.confirm) : '') + '</span>' +
+              '<span style="font:400 12px var(--font);color:' + (l.owner_user_id ? 'var(--muted)' : 'var(--acc)') + ';overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(salesNames(l) || 'Unassigned') + (l.confirm ? ' ' + Appt.chip(l.confirm) : Number(l.drop_tbd) && !l.next_appt && !l.ro_id ? ' \u00b7 Drop-off TBD' : '') + '</span>' +
               '<span style="font:500 12px var(--font);color:' + fc + ';white-space:nowrap;text-align:right">' + esc(flag) + '</span></div>';
           }).join('') : '<div style="font:400 11.5px var(--font);color:var(--dim);padding:14px 12px">Nothing here.</div>') + '</div></div>';
       }).join('') + '</div>';
@@ -1089,7 +1092,7 @@
        ['first reply', lead.first_reply_at ? stamp(lead.first_reply_at) : 'no reply yet'],
        ['age', ageText(lead.age_days)],
        ['last chased', lead.last_followup_at ? stamp(lead.last_followup_at) : 'never']
-      ].forEach(function (r) {
+      ].concat(LeadInfo.rows(d).filter(function (r) { return r[0] !== 'Pays'; }).map(function (r) { return [r[0].toLowerCase(), r[1]]; })).forEach(function (r) {
         h.push('<div class="detrow"><div class="detk">' + esc(r[0]) + '</div>' +
           '<div class="detv">' + esc(r[1]) + '</div></div>');
       });
@@ -1322,7 +1325,7 @@
         if (ME.caps.editRepairOrders) {
           h.push('<div style="margin-top:14px"><div class="detlbl">Convert</div>' +
             '<input id="convRo" placeholder="RO number" class="detsel" style="margin-bottom:8px">' +
-            '<input id="convVin" placeholder="VIN — optional" class="detsel">' +
+            '<input id="convVin" placeholder="VIN — optional" class="detsel" maxlength="17"><div id="convScan" style="margin:6px 0"></div>' +
             '<button class="winbtn" id="convert">Convert to repair order</button></div>');
         }
 
@@ -1354,8 +1357,8 @@
       h.push('<div id="leadWork" style="margin-top:16px"></div>');
       h.push('<div id="leadPhotos" style="margin-top:16px"></div>');
       h.push('<div style="margin-top:16px"><div class="detlbl">Activity</div>');
-      h.push('<div style="display:flex;gap:7px;margin-bottom:8px">' +
-        '<input id="noteBody" placeholder="Called, left a voicemail" class="detsel" style="flex:1">' +
+      h.push('<div style="display:flex;gap:7px;margin-bottom:8px;position:relative">' +
+        '<input id="noteBody" maxlength="500" autocomplete="off" aria-label="Note" placeholder="Called, left a voicemail. Type @ to tag somebody" class="detsel" style="flex:1;min-width:0"><div id="noteTags" class="taglist" role="listbox" aria-label="People you can tag" hidden></div>' +
         '<button class="btn btn-ghost" id="addNote" style="white-space:nowrap">Log</button></div>');
 
       if (!d.events.length) {
@@ -1388,7 +1391,9 @@
       $('detBody').innerHTML = h.join('');
       if ($('lConfirm')) Appt.box($('lConfirm'), nextAppt.confirm, nextAppt.confirm.phone, true, function () { openLead(lead.id); });
       if ($('lTexts')) Appt.thread($('lTexts'), 'leads', lead.id, $('dAgree'));
-      LeadName.mount($('dNameBtn'), $('dNameBox'), lead, lead.deleted_at || lead.moved_to_company_id ? null : d.nameEdit, api, load);
+      LeadInfo.mount($('dNameBtn'), $('dNameBox'), d, api, load, META.sources);
+      if ($('convVin')) LeadInfo.vin($('convVin'), $('convScan'));
+      Tags.wire($('noteBody'), $('noteTags'), d.taggable || []);
       WorkOrder.panel($('leadWork'), { lead: lead.id, from: 'leads' });
       if (d.signedVin && $('convVin')) { $('convVin').value = d.signedVin; $('convRo').value = d.signedVin.slice(-6); }
       LeadPhotos.panel($('leadPhotos'), lead.id, !!ME.caps.manageLeads && !lead.deleted_at && !lead.moved_to_company_id);
@@ -1631,7 +1636,7 @@
       var body = $('noteBody').value.trim();
       if (!body) return say('The note is empty.', 'err');
       api('/api/leads/' + lead.id + '/notes', { method: 'POST', body: JSON.stringify({ body: body }) })
-        .then(load).catch(function (e) { say(e.message, 'err'); });
+        .then(function (r) { if (r.notTagged && r.notTagged.length) window.alert('The note was saved. Not tagged, because they cannot open leads: ' + r.notTagged.join(', ') + '.'); return load(); }).catch(function (e) { say(e.message, 'err'); });
     });
   }
 
@@ -1658,6 +1663,7 @@
       '<div><div class="detlbl">City</div><input id="nCity" class="detsel"></div>' +
       '<div><div class="detlbl">State</div><input id="nState" class="detsel" maxlength="2" placeholder="TX"></div>' +
       '<div><div class="detlbl">ZIP</div><input id="nZip" class="detsel" maxlength="10"></div></div>' +
+      '<div><div class="detlbl">VIN</div><input id="nVin" class="detsel" maxlength="17" style="text-transform:uppercase"><div id="nScan" style="margin-top:6px"></div></div>' +
       '<div><div class="detlbl">Vehicle</div><input id="nVehicle" class="detsel" placeholder="2022 Honda CR-V EX"></div>' +
       '<div><div class="detlbl">What is wrong</div><input id="nNote" maxlength="2000" class="detsel" placeholder="Hail on the roof and hood"></div>' +
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:9px">' +
@@ -1675,6 +1681,8 @@
       '</select></div></div>' +
       splitEditor('n', null) +
       refBlock() +
+      '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:14px;font:400 12px/1.45 var(--font)"><input type="checkbox" id="nTbd"> Drop-off date is not set yet (TBD)</label>' +
+      '<div id="nTag" style="margin-top:14px"></div>' +
       '<div id="nAgree" style="margin-top:14px"></div>' +
       '<div id="nPhotos" style="margin-top:14px"></div>' +
       '<div class="msg" id="nMsg"></div>' +
@@ -1684,6 +1692,10 @@
 
     var pics = LeadPhotos.picker();
     pics.mount($('nPhotos'));
+    var tag = LeadInfo.tagBox(api), car = null;
+    tag.mount($('nTag'), []);
+    api('/api/leads/taggable').then(function (r) { if ($('nTag')) { tag.text(); tag.mount($('nTag'), r.people); } }).catch(function () {});
+    LeadInfo.vin($('nVin'), $('nScan'), function (c) { car = c; var t = [c.year, c.make, c.model].filter(Boolean).join(' '); if (t) $('nVehicle').value = t; });
     pipeMeta().then(function (m) { if ($('nAgree')) $('nAgree').innerHTML = Appt.agree('nTexts', m.consentWording); }).catch(function () {});
     wireSplit('n');
     REFPICK = null; REFNEW = null; wireRef();
@@ -1709,11 +1721,15 @@
         referral: readRef()
       };
       if ($('nTexts') && $('nTexts').checked) body.textsOk = true;
+      if ($('nTbd').checked) body.dropTbd = true;
+      if ($('nVin').value.trim()) { body.vin = $('nVin').value.trim(); if (car && car.vin === body.vin) { body.year = car.year; body.make = car.make; body.model = car.model; } }
       var btn = $('saveLead'); btn.disabled = true;
       msg.textContent = pics.count() ? 'Saving the photos…' : ''; msg.className = 'msg';
       api('/api/leads', { method: 'POST', body: JSON.stringify(body) })
         .then(function (r) {
-          return pics.send(r.id).then(function (bad) {
+          return Promise.all([pics.send(r.id), tag.send(r.id)]).then(function (x) {
+            var bad = x[0];
+            if (x[1] && !/^Tagged [^.]*\.$/.test(x[1])) window.alert(x[1]);
             if (bad) window.alert('The lead was saved, but the photo was not: ' + bad + ' Add it again on the lead.');
             ADDING = false; SEL = r.id; return load();
           });

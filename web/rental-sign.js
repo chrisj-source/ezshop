@@ -50,6 +50,7 @@
     options(); K.fill($('fields'), D.values);
     $('addCar').addEventListener('click', function () { var n = $('newCar'); n.hidden = !n.hidden; this.setAttribute('aria-expanded', String(!n.hidden)); if (!n.hidden) $('f_nNo').focus(); });
     $('saveCar').addEventListener('click', addCar);
+    K.scan('nVin');
     if (!D.cars.length) $('addCar').click();
   }
   function options() {

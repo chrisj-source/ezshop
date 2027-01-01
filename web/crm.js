@@ -148,7 +148,7 @@
           var on = C.sel === l.id, bar = on ? 'var(--acc)' : l.step >= 2 ? C.stepColor(l.step) : 'transparent';
           return '<div data-lead="' + l.id + '" style="display:flex;align-items:center;gap:9px;padding:8px 12px 8px 9px;border-bottom:1px solid var(--whisper);border-left:3px solid ' + bar + ';cursor:pointer;background:' + (on ? 'var(--surf)' : 'transparent') + ';opacity:' + (l.closed ? '.55' : '1') + '">' +
             C.code(s) + '<div style="display:flex;flex-direction:column;gap:2px;min-width:0;flex:1"><span style="font:500 12.5px var(--font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + C.esc(l.name || l.lead_number) + '</span>' +
-            '<span style="font:400 10.5px var(--font);color:' + (l.owner_user_id ? 'var(--dim)' : 'var(--acc)') + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + C.esc(C.salesNames(l) || 'Unassigned') + '</span>' + (sub ? '<span style="padding-top:2px">' + Appt.chip(sub) + '</span>' : '') + '</div>' +
+            '<span style="font:400 10.5px var(--font);color:' + (l.owner_user_id ? 'var(--dim)' : 'var(--acc)') + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + C.esc(C.salesNames(l) || 'Unassigned') + '</span>' + (sub ? '<span style="padding-top:2px">' + Appt.chip(sub) + '</span>' : Number(l.drop_tbd) && !l.next_appt && !l.ro_id ? '<span style="font:500 10.5px var(--font);color:var(--acc)">Drop-off TBD</span>' : '') + '</div>' +
             '<span style="font:500 11px var(--font);color:' + fc + ';white-space:nowrap;align-self:flex-end;padding-bottom:1px">' + C.esc(flag) + '</span></div>';
         }).join('') : '<div style="padding:14px 12px;font:400 11.5px var(--font);color:var(--dim)">Nothing here.</div>') + '</div></div>';
     }).join('') + '</div>';
@@ -162,6 +162,7 @@
     C.me = me;
     if (!me.caps.viewLeads) { document.getElementById('crmBody').innerHTML = '<div style="padding:24px;font:400 12px var(--font);color:var(--dim)">Leads and clients are for the sales desk.</div>'; Shell.mount({ me: me, active: 'leads' }); return; }
     return C.api('/api/pipeline/meta').then(function (m) {
+      C.sources = null; C.api('/api/lead-meta').then(function (x) { C.sources = x.sources; }).catch(function () {});
       C.meta = { consentWording: m.consentWording, statuses: m.statuses, always: ['appointment_set', 'no_show', 'in_shop', 'not_repairing'], parked: m.parked, closed: ['in_shop', 'not_repairing'].concat(m.parked) };
       C.lanes = m.lanes;
       var h = location.hash.replace('#', ''), lm = /lead=(\d+)/.exec(location.search + '&' + h);

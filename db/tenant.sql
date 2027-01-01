@@ -514,6 +514,7 @@ CREATE TABLE leads (
   referral_tl_at  DATETIME      NULL,
   contract_doc_id BIGINT UNSIGNED NULL COMMENT 'photo from the sales app',
   appointment_id  BIGINT UNSIGNED NULL,
+  drop_tbd        TINYINT(1)    NOT NULL DEFAULT 0 COMMENT 'staff said the drop-off date is not set yet',
   ro_id           BIGINT UNSIGNED NULL COMMENT 'the file this lead became, converted or linked',
   ro_link_kind    ENUM('converted','linked') NULL COMMENT 'converted = this lead wrote the file; linked = it already existed',
   ro_linked_at    DATETIME      NULL,
@@ -1851,6 +1852,7 @@ CREATE TABLE IF NOT EXISTS work_order_drafts (
   data       MEDIUMTEXT  NULL COMMENT 'JSON, filled in but not signed; NULL once signed',
   write_key  VARCHAR(40) NULL COMMENT 'one per write-up in the sales app, so one sent twice makes one lead',
   user_name  VARCHAR(120) NULL,
+  started    TINYINT(1)  NOT NULL DEFAULT 1 COMMENT '0 = only edited on the lead, nobody has filled in the work order',
   updated_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uq_wod_key (write_key),
   CONSTRAINT fk_wod_lead FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE
