@@ -1,3 +1,12 @@
+# a0.8.58 — the address on the 24 hour reminder — 2 Jan 2027
+
+- The reminder sent 24 hours before an appointment now ends with the address: the shop's, or the customer's when the shop goes to
+  them. It is added to whatever wording the shop has, unless that already gives an address. It can be changed in Admin, Text updates.
+
+Migration tenant 070. Needs a build, the migration and a restart.
+
+---
+
 # a0.8.57 — the customer's address or ours in appointment messages — 2 Jan 2027
 
 - Every booking now says who goes to whom. **Drop-off:** the customer brings it to us, or we pick it up. **Pick up:** customer pickup,
