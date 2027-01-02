@@ -179,7 +179,7 @@ export async function registerRepairOrders(app: FastifyInstance): Promise<void> 
        */
       movements: await tq<RowDataPacket[]>(cid,
         `SELECT id, kind, starts_at, duration_min, carrier, due_back, note,
-                assigned_user_id, cancelled_at, override_note
+                assigned_user_id, cancelled_at, override_note, at_customer, ${ctx.caps.viewCustomerContact ? 'at_address' : 'NULL AS at_address'}
            FROM appointments WHERE ro_id = ?
           ORDER BY starts_at`, [id]).catch(() => []),
       taggable: ctx.caps.addNotes ? await taggablePeople(cid) : [],

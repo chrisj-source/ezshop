@@ -38,7 +38,7 @@ const REPEATS = new Set(['supp_needed']);
 export const TOKENS = ['[ first name ]', '[ vehicle ]', '[ shop name ]', '[ shop phone ]', '[ RO ]', '[ pickup date ]', '[ review link ]'];
 
 /** Fill-ins for the appointment texts, lib/confirm.ts. */
-export const APPT_TOKENS = ['[ first name ]', '[ appointment ]', '[ date ]', '[ time ]', '[ vehicle ]', '[ shop name ]', '[ shop phone ]', '[ shop address ]'];
+export const APPT_TOKENS = ['[ first name ]', '[ appointment ]', '[ date ]', '[ time ]', '[ vehicle ]', '[ shop name ]', '[ shop phone ]', '[ address ]'];
 
 export interface FileFacts {
   firstName: string; vehicle: string; shopName: string; shopPhone: string; ro: string; pickupDate: string;
@@ -46,6 +46,8 @@ export interface FileFacts {
   reviewLink?: string;
   /** Only the appointment texts use these. */
   appointment?: string; date?: string; time?: string; shopAddress?: string;
+  /** The shop's or the customer's, whichever the appointment is at. */
+  address?: string;
 }
 
 export function fill(body: string, f: FileFacts): string {
@@ -61,6 +63,7 @@ export function fill(body: string, f: FileFacts): string {
     .replace(/\[\s*date\s*\]/gi, f.date ?? '')
     .replace(/\[\s*time\s*\]/gi, f.time ?? '')
     .replace(/\[\s*shop address\s*\]/gi, f.shopAddress ?? '')
+    .replace(/\[\s*address\s*\]/gi, f.address ?? '')
     .replace(/\s{2,}/g, ' ').trim();
 }
 
@@ -73,7 +76,7 @@ export const SAMPLE: FileFacts = {
   firstName: 'Dana', vehicle: '2021 Toyota Tacoma', shopName: '', shopPhone: '(972) 555-0100',
   ro: '482913', pickupDate: 'Fri 3 Oct',
   reviewLink: 'https://g.page/r/your-shop/review',
-  appointment: 'drop off', date: 'Fri, Oct 3', time: '9:00 AM', shopAddress: '100 Main St, Plano'
+  appointment: 'drop off', date: 'Fri, Oct 3', time: '9:00 AM', shopAddress: '100 Main St, Plano', address: '100 Main St, Plano'
 };
 
 export async function shopFacts(companyId: number): Promise<{ shopName: string; shopPhone: string }> {

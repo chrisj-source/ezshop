@@ -143,5 +143,45 @@ window.Appt = (function () {
       '<span style="display:block;' + SMALL + '">They get texts about this car. Without this they are emailed about appointments, or you call them.</span><span style="display:block;' + SMALL + '">' + esc(wording) + '</span></span></label>' : '';
   }
 
-  return { chip: chip, box: box, thread: thread, agree: agree, callLink: callLink, tone: tone };
+  /* Who goes to whom. It decides which address the customer's messages give.
+     `p` is { on, address } and is kept by the screen, so a redraw loses nothing. */
+  var WAYS = {
+    drop: ['Customer brings it to us', 'We pick it up from the customer'],
+    pickup: ['Customer pickup, they come to us', 'Shop drop, we take it to them'],
+    estimate: ['At our shop', 'At the customer\u2019s address']
+  };
+  function theirs(kind, on) { return kind === 'return' || (!!WAYS[kind] && !!Number(on)); }
+  function place(el, kind, p, file) {
+    if (!el) return;
+    var ways = WAYS[kind], at = theirs(kind, p.on);
+    if (!ways && kind !== 'return') { el.innerHTML = ''; return; }
+    var name = (el.id || 'place') + 'Way';
+    el.innerHTML = (ways ? '<div role="radiogroup" aria-label="Who brings the vehicle" style="display:flex;gap:6px 18px;flex-wrap:wrap">' + ways.map(function (w, i) {
+      return '<label style="display:flex;gap:7px;align-items:center;cursor:pointer;padding:4px 0;font:400 12.5px/1.4 var(--font);color:var(--text);text-transform:none;letter-spacing:0"><input type="radio" name="' + name + '" value="' + i + '"' + (i === (at ? 1 : 0) ? ' checked' : '') + '>' + w + '</label>';
+    }).join('') + '</div>' : '') +
+      (at ? '<label style="display:block;margin-top:6px;' + SMALL + '">Customer\u2019s address, used in their messages<input type="text" data-addr maxlength="255" autocomplete="off" placeholder="Street, city, state ZIP" style="display:block;box-sizing:border-box;width:100%;margin-top:4px;padding:8px 10px;border-radius:4px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:400 13px var(--font)"></label>'
+        : '<div style="' + SMALL + ';margin-top:2px">Their messages give our address.</div>');
+    var a = el.querySelector('[data-addr]');
+    if (a) { a.value = p.address || file || ''; a.addEventListener('input', function () { p.address = a.value; }); }
+    Array.prototype.forEach.call(el.querySelectorAll('[type=radio]'), function (r) {
+      r.addEventListener('change', function () { p.on = r.value === '1'; place(el, kind, p, file); el.querySelector('[type=radio]:checked').focus(); });
+    });
+  }
+  /* What a booking sends. A blank address means the one on the lead or file. */
+  function placeBody(kind, p) {
+    var at = theirs(kind, p.on);
+    return { atCustomer: at, atAddress: at ? String(p.address || '').trim() : '' };
+  }
+  /* "We pick it up: 12 Oak St, Plano", or nothing when they come to the shop. */
+  function placeText(a, file) {
+    if (!theirs(a.kind, a.at_customer)) return '';
+    var t = { drop: 'We pick it up', pickup: 'Shop drop', estimate: 'At the customer\u2019s', 'return': 'To the customer' }[a.kind], w = a.at_address || file;
+    return t + (w ? ': ' + w : '');
+  }
+  /* The address on a lead or a client, on one line. */
+  function addressLine(street, city, state, zip) {
+    return String(street || '').trim() ? [street, city, [state, zip].filter(Boolean).join(' ')].filter(Boolean).join(', ') : '';
+  }
+
+  return { place: place, placeBody: placeBody, placeText: placeText, addressLine: addressLine, chip: chip, box: box, thread: thread, agree: agree, callLink: callLink, tone: tone };
 })();

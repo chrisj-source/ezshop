@@ -25,6 +25,7 @@ import {
 } from '../lib/shophours';
 import { scheduleGuards, Kind } from './scheduler';
 import { pushAppointment } from './gcal';
+import { placeNote, readPlace } from '../lib/place';
 import { carryOver, confirmations, nextBy, tellSoon } from '../lib/confirm';
 import { agreedProblem, recordAgreed } from './appt-texts';
 
@@ -374,7 +375,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
        about, rather than pretending there is none. */
     const appointments = await tq<RowDataPacket[]>(cid, `
       SELECT id, kind, starts_at, duration_min, customer_name, vehicle_text, note,
-             assigned_user_id, cancelled_at
+             assigned_user_id, cancelled_at, at_customer, at_address
       FROM appointments WHERE lead_id = ? ORDER BY starts_at`, [id]);
 
     const said = ctx.features.has('sched') ? await confirmations(cid, ctx.company!.timezone) : [];
@@ -398,6 +399,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     await leadSales(cid, [shown], ctx.caps.commissionMoney);
 
     const mayContact = onLead(lead, ctx.user.id) || ctx.caps.viewCustomerContact, info = await leadInfo(cid, id, mayContact);
+    if (!mayContact) for (const a of appointments) a.at_address = null;
     return {
       lead: shown, info,
       mayEdit: ctx.caps.manageLeads && !lead.deleted_at && !lead.moved_to_company_id, mayContact,
@@ -477,6 +479,8 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
       replaces?: number | null;
       /** The customer agreed to texts. */
       textsOk?: boolean;
+      /** The shop goes to them, and where when it is not the address on the lead. */
+      atCustomer?: boolean; atAddress?: string;
     };
     const when = b.startsAt ? wallClock(b.startsAt) : null;
     if (!when) {
@@ -492,7 +496,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
        a Sunday, onto a full day, or onto somebody's time off — none of which
        the counter could have done. */
     const old = b.replaces ? await tqOne<RowDataPacket>(cid,
-      'SELECT id FROM appointments WHERE id = ? AND lead_id = ? AND cancelled_at IS NULL', [Number(b.replaces), id]) : null;
+      'SELECT id, kind, at_customer, at_address FROM appointments WHERE id = ? AND lead_id = ? AND cancelled_at IS NULL', [Number(b.replaces), id]) : null;
     if (b.replaces && !old) return reply.code(409).send({ error: 'The appointment being moved has already been changed or cancelled. Open the lead again.' });
 
     const guard = await scheduleGuards({
@@ -515,13 +519,18 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     const noTexts = b.textsOk ? await agreedProblem(cid, lead.phone) : null;
     if (noTexts) return reply.code(400).send({ error: noTexts, field: 'textsOk' });
 
+    /* A screen that does not ask keeps what the appointment had. */
+    const keeps = old && old.kind === kind && b.atCustomer === undefined;
+    const place = await readPlace(cid, kind, keeps ? { atCustomer: old.at_customer, atAddress: old.at_address } : b, { leadId: id });
+    if ('error' in place) return reply.code(400).send(place);
+
     const res = await texec(cid, `
       INSERT INTO appointments
         (kind, starts_at, duration_min, lead_id, customer_name, vehicle_text, phone,
-         note, assigned_user_id, created_by, override_note)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         note, assigned_user_id, created_by, override_note, at_customer, at_address)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [kind, when, b.durationMin ?? 30, id, who, lead.vehicle_text, lead.phone,
-       b.note ?? null, b.assignedUserId ?? null, ctx.user.id, hoursNote]);
+       b.note ?? null, b.assignedUserId ?? null, ctx.user.id, hoursNote, place.atCustomer, place.atAddress]);
 
     pushAppointment(cid, res.insertId, 'save').catch(() => {});
     /* Only now that the new time is booked. The screen used to cancel first, so
@@ -548,7 +557,7 @@ export async function registerLeads(app: FastifyInstance): Promise<void> {
     await texec(cid,
       `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name)
        VALUES (?, 'appointment', ?, ?, ?)`,
-      [id, `Booked ${kind} for ${when.slice(0, 16)}.` + (hoursNote ? ' ' + hoursNote : ''),
+      [id, `Booked ${kind} for ${when.slice(0, 16)}.` + placeNote(kind, place.atCustomer) + (hoursNote ? ' ' + hoursNote : ''),
        ctx.user.id, ctx.user.name]);
 
     return { ok: true, appointmentId: res.insertId, overrode: hoursNote };

@@ -47,7 +47,7 @@
     K.fill($('fields'), D.values);
     vis(); lock(); K.scan('vin'); if (V.vin) vin();
     TBD = !!D.dropTbd;
-    if (D.drop) { BOOKED = D.drop; DAY = BOOKED.day; TIME = BOOKED.time; }
+    if (D.drop) { BOOKED = D.drop; DAY = BOOKED.day; TIME = BOOKED.time; HOME = !!Number(BOOKED.theirs); }
     if (CAP) more();
   }
   function vis() {
@@ -55,20 +55,22 @@
   }
   /* The drop-off, for a new customer or a lead, from the days the shop has room.
      A new customer also gets text updates and photos, which go with the lead. */
-  var DAY = '', TIME = '', DRIVE = false, TBD = false, TAG = LeadInfo.tagBox(api), TAGGED = '', BOOKED = null, TOLD = false, UNSURE = false, MONTH = null;
+  var DAY = '', TIME = '', HOME = false, DRIVE = false, TBD = false, TAG = LeadInfo.tagBox(api), TAGGED = '', BOOKED = null, TOLD = false, UNSURE = false, MONTH = null;
   function more() {
     var fresh = NEW && !WROTE, t = CAP.texts || {}, tx = $('cUpdates') && $('cUpdates').checked;
     $('more').innerHTML = '<h2 class="part">Drop-off' + (fresh && CAP.rules.drop ? '' : ' <i>(optional)</i>') + '</h2>' +
       '<p class="sub" style="margin-top:8px" id="dropNow"></p><div class="f" id="w_dropDay"><div id="cal"></div><div class="m" id="m_dropDay" role="alert"></div></div>' +
       (fresh ? '<label class="opt" style="margin-top:12px"><input type="checkbox" id="cSelf"' + (DRIVE ? ' checked' : '') + '><span>I will bring it in myself<small>No drop-off spot is used.</small></span></label>' : '') +
       (BOOKED ? '' : '<label class="opt" style="margin-top:' + (fresh ? 8 : 12) + 'px"><input type="checkbox" id="cTbd"' + (TBD ? ' checked' : '') + '><span>The date is not set yet (TBD)<small>The lead shows it until a drop-off is booked.</small></span></label>') +
-      '<div class="f" id="w_dropTime" hidden><label class="lbl" for="f_dropTime">Drop-off time</label><select id="f_dropTime" aria-describedby="m_dropTime"></select><div class="m" id="m_dropTime"></div></div>' +
+      '<div class="f" id="w_dropTime" hidden><label class="lbl" for="f_dropTime">Drop-off time</label><select id="f_dropTime" aria-describedby="m_dropTime"></select><div class="m" id="m_dropTime"></div>' +
+      '<label class="opt" style="margin-top:12px"><input type="checkbox" id="cHome"' + (HOME ? ' checked' : '') + '><span>We pick the vehicle up from the customer<small>Their messages give their address instead of the shop\u2019s.</small></span></label></div>' +
       (fresh && t.ready ? '<h2 class="part">Text updates</h2><div class="f" id="w_textUpdates" style="margin-top:14px"><label class="opt"><input type="checkbox" id="cUpdates"' + (tx ? ' checked' : '') + '><span>The customer agreed to get texts about this repair' +
         '<small>Read them this: ' + esc(t.wording) + '</small></span></label><div class="m" id="m_textUpdates"></div></div>' : '') +
       (TAGGED ? '' : '<h2 class="part">Follow up</h2><div id="tagBox"></div>') +
       (fresh ? '<h2 class="part">Photos</h2><p class="sub" style="margin-top:8px">Optional. The car, or paperwork.</p><div id="shots"></div>' : '');
     if ($('cSelf')) $('cSelf').addEventListener('change', function () { DRIVE = this.checked; if (DRIVE) { DAY = ''; untbd(); } dirty = true; bad('dropDay', ''); cal(); });
     if ($('cTbd')) $('cTbd').addEventListener('change', function () { TBD = this.checked; if (TBD) { DAY = ''; DRIVE = false; if ($('cSelf')) $('cSelf').checked = false; } dirty = true; bad('dropDay', ''); cal(); });
+    $('cHome').addEventListener('change', function () { HOME = this.checked; dirty = true; now(); });
     if ($('tagBox')) { TAG.text(); TAG.mount($('tagBox'), D.taggable, true); }
     $('f_dropTime').addEventListener('change', function () { TIME = this.value; dirty = true; bad('dropTime', ''); now(); });
     cal(); shots();
@@ -108,9 +110,9 @@
     $('f_dropTime').innerHTML = ts.map(function (x) { return '<option value="' + x + '"' + (x === TIME ? ' selected' : '') + '>' + clock(x) + '</option>'; }).join('');
     now();
   }
-  function moved() { return !!DAY && (!BOOKED || BOOKED.day !== DAY || BOOKED.time !== TIME); }
+  function moved() { return !!DAY && (!BOOKED || BOOKED.day !== DAY || BOOKED.time !== TIME || !!Number(BOOKED.theirs) !== HOME); }
   function now() {
-    $('dropNow').textContent = BOOKED ? 'Booked for ' + dayOf(BOOKED.day).label + ' at ' + clock(BOOKED.time) + '.' + (moved() ? ' It will move to ' + dayOf(DAY).label + ' at ' + clock(TIME) + '.' : ' Pick another day or time to move it.')
+    $('dropNow').textContent = BOOKED ? 'Booked for ' + dayOf(BOOKED.day).label + ' at ' + clock(BOOKED.time) + '.' + (moved() ? (BOOKED.day === DAY && BOOKED.time === TIME ? ' It will be changed to ' + (HOME ? 'the shop picking it up.' : 'the customer bringing it in.') : ' It will move to ' + dayOf(DAY).label + ' at ' + clock(TIME) + '.') : ' Pick another day or time to move it.')
       : DAY ? dayOf(DAY).label + ' at ' + clock(TIME) + '. It is booked when you hand over the phone or save.' : TBD ? 'The date is not set yet.' : 'Pick a day the shop has room.';
     /* The day it is dropped off is the date in on the work order. */
     if (DAY) V.dateIn = DAY; else if (!$('w_dateIn').hidden) V.dateIn = $('f_dateIn').value; else V.dateIn = $('f_dateIn').value = '';
@@ -123,8 +125,8 @@
     return (UNSURE ? api('/api/work-order/start?lead=' + LEAD).then(function (d) { BOOKED = d.drop; UNSURE = false; }) : Promise.resolve()).then(function () {
       if (!moved()) { TOLD = true; return; }
       UNSURE = true;
-      return api('/api/leads/' + LEAD + '/appointment', { method: 'POST', body: JSON.stringify({ kind: 'drop', startsAt: DAY + ' ' + TIME + ':00', replaces: BOOKED ? BOOKED.id : undefined }) }).then(function (r) {
-        UNSURE = false; TOLD = true; BOOKED = { id: r.appointmentId, day: DAY, time: TIME }; more();
+      return api('/api/leads/' + LEAD + '/appointment', { method: 'POST', body: JSON.stringify({ kind: 'drop', startsAt: DAY + ' ' + TIME + ':00', replaces: BOOKED ? BOOKED.id : undefined, atCustomer: HOME, atAddress: (HOME && BOOKED && BOOKED.at_address) || '' }) }).then(function (r) {
+        UNSURE = false; TOLD = true; BOOKED = { id: r.appointmentId, day: DAY, time: TIME, theirs: HOME, at_address: HOME && BOOKED ? BOOKED.at_address : null }; more();
       }, function (e) {
         if (!e.data) throw e;
         UNSURE = false; e.data.field = 'dropDay';
@@ -172,7 +174,7 @@
   function write() {
     var on = $('cUpdates') && $('cUpdates').checked, name = String(V.name || '').replace(/\s+/g, ' ').trim(), sp = name.lastIndexOf(' '), fd = new FormData();
     var put = { firstName: sp > 0 ? name.slice(0, sp) : name, lastName: sp > 0 ? name.slice(sp + 1) : '', phone: V.phone, email: V.email, address: V.street, city: V.city, addrState: String(V.state || '').toUpperCase(), zip: V.zip,
-      vehicleText: [V.year, V.make, V.model].filter(Boolean).join(' '), note: V.note, dropDay: DAY, dropTime: DAY ? TIME : '', selfDeliver: DRIVE ? '1' : '', dropTbd: TBD ? '1' : '', like: D.like || '', textUpdates: on ? '1' : '',
+      vehicleText: [V.year, V.make, V.model].filter(Boolean).join(' '), note: V.note, dropDay: DAY, dropTime: DAY ? TIME : '', atCustomer: DAY && HOME ? '1' : '', selfDeliver: DRIVE ? '1' : '', dropTbd: TBD ? '1' : '', like: D.like || '', textUpdates: on ? '1' : '',
       key: KEY, draft: JSON.stringify(answers()) };
     Object.keys(put).forEach(function (k) { if (String(put[k] || '').trim()) fd.append(k, String(put[k]).trim()); });
     return Photos.settled().then(function () {
@@ -182,7 +184,7 @@
       if (r.status === 401) { var e = new Error('You are signed out. Sign in on another tab, then press it again.'); throw e; }
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (!r.ok) { var e = new Error(j.error || 'The server did not accept it.'); e.data = { field: { address: 'street', drop: 'dropDay' }[j.field] || j.field }; throw e; }
-        WROTE = j; LEAD = j.leadId; TOLD = true; if (j.appointmentId) BOOKED = { id: j.appointmentId, day: DAY, time: TIME }; D.ref = 'Lead ' + j.leadNumber;
+        WROTE = j; LEAD = j.leadId; TOLD = true; if (j.appointmentId) BOOKED = { id: j.appointmentId, day: DAY, time: TIME, theirs: HOME }; D.ref = 'Lead ' + j.leadNumber;
         history.replaceState(null, '', '/sign.html?lead=' + LEAD + '&from=sales');
         $('car').querySelector('span').textContent = D.ref;
         if (D.leads) home('/crm.html?lead=' + LEAD);
@@ -297,7 +299,7 @@
   /* The last screen, for the shop. */
   function finish(more) {
     var lines = ['For the shop: saved to ' + esc(D.ref) + '.'];
-    if (TOLD && BOOKED) lines.push('Drop-off booked for ' + esc(dayOf(BOOKED.day).label) + ' at ' + clock(BOOKED.time) + '.');
+    if (TOLD && BOOKED) lines.push('Drop-off booked for ' + esc(dayOf(BOOKED.day).label) + ' at ' + clock(BOOKED.time) + '.' + (BOOKED.theirs ? ' We pick it up from the customer.' : ''));
     if (!BOOKED && TBD) lines.push('The drop-off date is not set yet. Book it on the lead when it is known.');
     if (TAGGED) lines.push(esc(TAGGED));
     if (WROTE && WROTE.textUpdates === 'on') lines.push('Text updates are on.');

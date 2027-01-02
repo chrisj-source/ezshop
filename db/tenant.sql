@@ -590,6 +590,8 @@ CREATE TABLE appointments (
   confirm_by      VARCHAR(120)  NULL,
   flagged_for     DATETIME      NULL COMMENT 'the starts_at the staff were messaged about, 8 hours before',
   cancel_told     TINYINT(1)    NOT NULL DEFAULT 0,
+  at_customer     TINYINT(1)    NOT NULL DEFAULT 0 COMMENT '1 = the shop goes to the customer',
+  at_address      VARCHAR(255)  NULL COMMENT 'only when it is not the address on the lead or file',
   KEY ix_appt_day (starts_at, kind),
   KEY ix_appt_assigned (assigned_user_id, starts_at),
   KEY ix_appt_ro (ro_id),

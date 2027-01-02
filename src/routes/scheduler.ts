@@ -4,6 +4,7 @@ import { tq, texec, tqOne, withTenantTx } from '../db/tenant';
 import { requireCompany, requireFeature } from '../middleware/context';
 import { pushAppointment } from './gcal';
 import { confirmations, tellSoon } from '../lib/confirm';
+import { atTheirs, CLIENT_ADDRESS, LEAD_ADDRESS, ON_FILE, placeNote, readPlace } from '../lib/place';
 import { consentText } from '../lib/consent';
 import { refuseEmail } from '../lib/suppression';
 import { smsReady } from '../lib/sms';
@@ -141,9 +142,10 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
       SELECT a.*, r.ro_number, l.lead_number, l.source AS lead_source, l.ro_id AS lead_ro_id,
              l.deleted_at AS lead_deleted_at, lo.display_name AS lead_owner,
              CONCAT_WS(' ', v.year, v.make, v.model) AS ro_vehicle,
-             s.label AS status_label
+             s.label AS status_label, ${ON_FILE} AS file_address
       FROM appointments a
       LEFT JOIN repair_orders r ON r.id = a.ro_id
+      LEFT JOIN clients c ON c.id = r.client_id
       LEFT JOIN leads l ON l.id = a.lead_id
       LEFT JOIN staff lo ON lo.user_id = l.owner_user_id
       LEFT JOIN vehicles v ON v.id = r.vehicle_id
@@ -184,7 +186,7 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
 
     /* Everybody sees the week. The phone number goes to those who book or call. */
     return { from, days, capacity: cap, used, timeOff, canBook: mayBook(ctx.caps),
-      appointments: mayBook(ctx.caps) ? rows : rows.map(r => ({ ...r, phone: null, email: null, confirm: r.confirm ? { ...r.confirm, phone: null } : null })) };
+      appointments: mayBook(ctx.caps) ? rows : rows.map(r => ({ ...r, phone: null, email: null, at_address: null, file_address: null, confirm: r.confirm ? { ...r.confirm, phone: null } : null })) };
   });
 
   /** Days with room, so a rep on the road knows what to promise. */
@@ -271,6 +273,8 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
       dueBack?: string;
       /* A new lead even though one is open for this phone number. */
       newLead?: boolean;
+      /* The shop goes to the customer, and where when it is not the address on file. */
+      atCustomer?: boolean; atAddress?: string;
     } & LeadIntake;
 
     if (!(KINDS as readonly string[]).includes(b.kind)) {
@@ -311,12 +315,15 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
     const intake = wantsLead && !leadId ? await readIntake(cid, b, ctx.user.id, reply) : null;
     if (wantsLead && !leadId && !intake) return;
 
+    const place = await readPlace(cid, b.kind, b, { roId: b.roId, leadId });
+    if ('error' in place) return reply.code(400).send(place);
+
     const result = await withTenantTx(cid, async (c) => {
       const [r] = await c.query<ResultSetHeader>(`
         INSERT INTO appointments
           (kind, starts_at, duration_min, ro_id, lead_id, customer_name, vehicle_text, phone, email, note,
-           created_by, assigned_user_id, override_note, carrier, due_back)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           created_by, assigned_user_id, override_note, carrier, due_back, at_customer, at_address)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [b.kind, when, b.durationMin ?? 30, b.roId ?? null, leadId,
          b.customerName.trim(), b.vehicleText ?? null, b.phone ?? null, email || null, b.note ?? null,
          ctx.user.id, assignedUserId, overrideNote,
@@ -325,10 +332,10 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
             road that will never be a row in this database. */
          (b.carrier ?? '').trim() || null,
          /* Sublet only. Null is the honest "nobody has said yet". */
-         b.kind === 'sublet' ? (b.dueBack || null) : null]);
+         b.kind === 'sublet' ? (b.dueBack || null) : null, place.atCustomer, place.atAddress]);
 
       const apptId = r.insertId;
-      const booked = `${KIND_LABEL[b.kind]} booked for ${day}.`;
+      const booked = `${KIND_LABEL[b.kind]} booked for ${day}.${placeNote(b.kind, place.atCustomer)}`;
       const onLead = leadId;
       if (leadId) await bookOnLead(c, leadId, apptId, booked, ctx.user.id, ctx.user.name);
       else if (intake) {
@@ -341,7 +348,7 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
       if (b.roId) {
         await c.query(
           `INSERT INTO ro_notes (ro_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
-          [b.roId, `${KIND_LABEL[b.kind]} booked for ${day}.`, ctx.user.id, ctx.user.name]);
+          [b.roId, booked, ctx.user.id, ctx.user.name]);
       }
 
       return { id: apptId, leadId, leadCreated: !!leadId && !onLead };
@@ -368,12 +375,12 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
     const cid = ctx.company!.id;
     const [leads, files] = await Promise.all([
       tq<RowDataPacket[]>(cid, `
-        SELECT l.id, l.lead_number, TRIM(CONCAT_WS(' ', l.first_name, l.last_name)) AS name, l.vehicle_text, s.display_name AS owner
+        SELECT l.id, l.lead_number, TRIM(CONCAT_WS(' ', l.first_name, l.last_name)) AS name, l.vehicle_text, s.display_name AS owner, ${LEAD_ADDRESS} AS address
           FROM leads l LEFT JOIN staff s ON s.user_id = l.owner_user_id
          WHERE ${OPEN_LEAD} AND ${phone ? `${TEN('l.phone')} = ?` : "TRIM(CONCAT_WS(' ', l.first_name, l.last_name)) LIKE ?"}
          ORDER BY l.received_at DESC LIMIT 5`, [phone || like]),
       tq<RowDataPacket[]>(cid, `
-        SELECT r.id, r.ro_number, c.name, CONCAT_WS(' ', v.year, v.make, v.model) AS vehicle_text
+        SELECT r.id, r.ro_number, c.name, CONCAT_WS(' ', v.year, v.make, v.model) AS vehicle_text, ${CLIENT_ADDRESS} AS address
           FROM repair_orders r JOIN clients c ON c.id = r.client_id LEFT JOIN vehicles v ON v.id = r.vehicle_id
          WHERE r.closed_at IS NULL AND r.close_date IS NULL AND r.voided_at IS NULL
            AND ${phone ? `${TEN('c.phone')} = ?` : 'c.name LIKE ?'}
@@ -431,8 +438,9 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
     const existing = await tqOne<RowDataPacket & {
       kind: Kind; starts_at: Date | string; duration_min: number;
       assigned_user_id: number | null; override_note: string | null;
+      ro_id: number | null; lead_id: number | null; at_customer: number; at_address: string | null;
     }>(ctx.company!.id,
-      `SELECT kind, starts_at, duration_min, assigned_user_id, override_note
+      `SELECT kind, starts_at, duration_min, assigned_user_id, override_note, ro_id, lead_id, at_customer, at_address
          FROM appointments WHERE id = ? AND cancelled_at IS NULL`, [id]);
     if (!existing) return reply.code(404).send({ error: 'That appointment no longer exists.' });
 
@@ -474,6 +482,17 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
       sets.push(`${col} = ?`);
       vals.push(k === 'startsAt' ? moveTo : b[k]);
     }
+    /* Where it is, when the screen sent it or the type changed. */
+    let elsewhere = false;
+    if (b.atCustomer !== undefined || b.atAddress !== undefined || b.kind !== undefined) {
+      const place = await readPlace(ctx.company!.id, kindNow,
+        { atCustomer: b.atCustomer ?? existing.at_customer, atAddress: b.atAddress ?? existing.at_address }, { roId: existing.ro_id, leadId: existing.lead_id });
+      if ('error' in place) return reply.code(400).send(place);
+      elsewhere = atTheirs(kindNow, place.atCustomer) !== atTheirs(existing.kind, existing.at_customer) ||
+        (atTheirs(kindNow, place.atCustomer) && (place.atAddress ?? place.file) !== (existing.at_address ?? place.file));
+      sets.push('at_customer = ?', 'at_address = ?');
+      vals.push(place.atCustomer, place.atAddress);
+    }
     if (!sets.length) return reply.code(400).send({ error: 'Nothing to change' });
 
     /* Appended rather than replaced: a card moved onto somebody's day off and
@@ -483,8 +502,9 @@ export async function registerScheduler(app: FastifyInstance): Promise<void> {
       vals.push(((existing.override_note ? existing.override_note + ' ' : '') + guardNote).slice(0, 255));
     }
 
-    /* A new time has not been confirmed by anybody. */
-    if (moveTo && moveTo !== storedWallClock(existing.starts_at)) {
+    /* A new time or place has not been confirmed by anybody. A new place is told to them again. */
+    if (elsewhere) sets.push('told_for = NULL');
+    if (elsewhere || (moveTo && moveTo !== storedWallClock(existing.starts_at))) {
       sets.push('confirm_state = NULL', 'confirm_at = NULL', 'confirm_by = NULL', 'asked_for = NULL', 'asked_how = NULL', 'flagged_for = NULL');
     }
     vals.push(id);

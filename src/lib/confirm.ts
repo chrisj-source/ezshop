@@ -22,13 +22,14 @@ import { ConsentScope, mayContact, normalise } from './consent';
 import { letter, sendMail } from './mail';
 import { atShopWallClock } from './shophours';
 import { shopWall } from './shoptime';
+import { apptWord, atTheirs, ON_FILE } from './place';
 import { fileOwner, holders, leadPeople, sendSms, smsReady } from './sms';
 import { fill, shopFacts } from './sms-status';
 import { suppressionState, unsubscribeUrl } from './suppression';
 
 /** What a customer is asked about. An appraiser or a sublet is not theirs to confirm. */
 export const CONFIRM_KINDS = ['drop', 'pickup', 'return', 'estimate'];
-const WORD: Record<string, string> = { drop: 'drop off', pickup: 'pick up', return: 'vehicle return', estimate: 'estimate' };
+const word = (r: { kind: string; at_customer: number }) => apptWord(r.kind, r.at_customer);
 
 export const ASK_LINE = 'Reply C to confirm or R to reschedule.';
 const ASK_HOURS = 24;
@@ -44,13 +45,14 @@ export interface Appt extends RowDataPacket {
   told: string | null; told_how: string | null; asked: string | null; asked_how: string | null;
   confirm_state: string | null; confirm_by: string | null; confirm_at: Date | null; flagged: string | null;
   phone_to: string | null; email_to: string | null; vehicle: string | null; ro_number: string | null; lead_number: string | null;
+  at_customer: number; at_address: string | null; on_file_address: string | null;
   client_kind: string | null; assigned_user_id: number | null; created_at: Date;
 }
 
 const SELECT = `
   SELECT a.id, a.kind, ${AT('starts_at')} AS at, a.ro_id, a.lead_id, a.customer_name, a.assigned_user_id, a.created_at,
          ${AT('told_for')} AS told, a.told_how, ${AT('asked_for')} AS asked, a.asked_how, ${AT('flagged_for')} AS flagged,
-         a.confirm_state, a.confirm_by, a.confirm_at, a.cancelled_at,
+         a.confirm_state, a.confirm_by, a.confirm_at, a.cancelled_at, a.at_customer, a.at_address, ${ON_FILE} AS on_file_address,
          COALESCE(NULLIF(a.phone, ''), NULLIF(l.phone, ''), c.phone) AS phone_to,
          COALESCE(NULLIF(a.email, ''), NULLIF(l.email, ''), NULLIF(c.email, ''),
            (SELECT MAX(f.email) FROM funnel_requests f WHERE f.appointment_id = a.id)) AS email_to,
@@ -123,7 +125,7 @@ export interface ConfirmItem extends ConfirmView {
 export async function confirmations(cid: number, tz: string): Promise<ConfirmItem[]> {
   const now = new Date();
   return (await upcoming(cid, tz, now)).map(r => ({
-    ...viewOf(r, tz, now), id: Number(r.id), kind: WORD[r.kind], at: r.at, roId: r.ro_id ? Number(r.ro_id) : null, leadId: r.lead_id ? Number(r.lead_id) : null,
+    ...viewOf(r, tz, now), id: Number(r.id), kind: word(r), at: r.at, roId: r.ro_id ? Number(r.ro_id) : null, leadId: r.lead_id ? Number(r.lead_id) : null,
     name: r.customer_name, phone: r.phone_to, vehicle: r.vehicle, roNumber: r.ro_number, leadNumber: r.lead_number
   }));
 }
@@ -159,11 +161,13 @@ async function reach(cid: number, r: Appt, key: Key, ask: boolean): Promise<'sms
   if (!body) return 'off';
 
   const shop = await shopFacts(cid);
-  /* Nobody comes to the shop for a vehicle return. */
-  const addr = r.kind === 'return' ? null : await tqOne<RowDataPacket>(cid, "SELECT setting_value FROM shop_settings WHERE setting_key = 'shop_address'").catch(() => null);
+  /* The customer's address when the shop goes to them, never the shop's in its place. */
+  const theirs = atTheirs(r.kind, r.at_customer);
+  const addr = await tqOne<RowDataPacket>(cid, "SELECT setting_value FROM shop_settings WHERE setting_key = 'shop_address'").catch(() => null);
   const first = String(r.customer_name).trim().split(/\s+/)[0] ?? '';
   const text = fill(body, { ...shop, firstName: !first || first === 'Lead' ? 'there' : first, vehicle: r.vehicle || 'vehicle', ro: r.ro_number ?? '', pickupDate: '',
-    appointment: WORD[r.kind], date: day(r.at), time: clock(r.at), shopAddress: String(addr?.setting_value ?? '') });
+    appointment: word(r), date: day(r.at), time: clock(r.at), shopAddress: String(addr?.setting_value ?? ''),
+    address: theirs ? r.at_address || r.on_file_address || '' : String(addr?.setting_value ?? '') });
 
   const dest = r.phone_to ? normalise('sms', r.phone_to) : '';
   if (dest.length === 10 && (await companyFeatures(cid)).includes('sms') && await smsReady(cid) && !(await suppressionState('sms', dest, cid)).suppressed) {
@@ -175,7 +179,7 @@ async function reach(cid: number, r: Appt, key: Key, ask: boolean): Promise<'sms
   }
 
   if (!r.email_to) return null;
-  const what = WORD[r.kind][0].toUpperCase() + WORD[r.kind].slice(1);
+  const what = word(r)[0].toUpperCase() + word(r).slice(1);
   const title = `${what} with ${shop.shopName}: ${day(r.at)} at ${clock(r.at)}${key === 'appt_cancelled' ? ', cancelled' : ''}`;
   const l = letter(title, [text, ...(shop.shopPhone ? [`Questions? Call ${shop.shopName} at ${shop.shopPhone}.`] : [])],
     asking ? { label: 'Confirm or ask for another time', url: answerLink(cid, Number(r.id), r.at) } : undefined,
@@ -231,14 +235,17 @@ export async function toldByWeb(cid: number, id: number): Promise<void> {
   await texec(cid, "UPDATE appointments SET told_for = starts_at, told_how = 'web' WHERE id = ? AND told_for IS NULL", [id]);
 }
 
+/* A different address is news to them even at the same time, so it is said again. */
+const SAME_PLACE = 'n.at_customer = o.at_customer AND n.at_address <=> o.at_address';
+
 /** Moved by booking a new one and cancelling the old: the customer hears one thing, that it moved. */
 export async function carryOver(cid: number, oldId: number, newId: number): Promise<void> {
-  await texec(cid, `UPDATE appointments n JOIN appointments o ON o.id = ? SET n.told_for = o.told_for, n.told_how = o.told_how, n.email = COALESCE(n.email, o.email), o.cancel_told = 1
+  await texec(cid, `UPDATE appointments n JOIN appointments o ON o.id = ? SET n.told_for = IF(${SAME_PLACE}, o.told_for, NULL), n.told_how = o.told_how, n.email = COALESCE(n.email, o.email), o.cancel_told = 1
     WHERE n.id = ?`, [oldId, newId]);
   /* The same time again, booked as something else: what they said still stands. */
   await texec(cid, `UPDATE appointments n JOIN appointments o ON o.id = ? SET n.asked_for = o.asked_for, n.asked_how = o.asked_how, n.asked_at = o.asked_at,
       n.confirm_state = o.confirm_state, n.confirm_at = o.confirm_at, n.confirm_by = o.confirm_by, n.flagged_for = o.flagged_for
-    WHERE n.id = ? AND n.starts_at = o.starts_at`, [oldId, newId]);
+    WHERE n.id = ? AND n.starts_at = o.starts_at AND ${SAME_PLACE}`, [oldId, newId]);
 }
 
 /** The customer has now agreed to texts. Anything they could not be told by text is sent. */
@@ -267,7 +274,7 @@ async function people(cid: number, r: Appt): Promise<number[]> {
   return [...out];
 }
 
-const about = (r: Appt) => `${r.customer_name}, ${WORD[r.kind]} ${day(r.at)} at ${clock(r.at)}`;
+const about = (r: Appt) => `${r.customer_name}, ${word(r)} ${day(r.at)} at ${clock(r.at)}`;
 
 async function tellStaff(cid: number, r: Appt, title: string, body: string, key: string): Promise<void> {
   await notify({ companyId: cid, event: 'appt.confirm', roId: r.ro_id, leadId: r.ro_id ? null : r.lead_id, title, body,
@@ -280,7 +287,7 @@ export async function setAnswer(cid: number, id: number, state: 'confirmed' | 'r
   if (!r) return null;
   if (r.confirm_state === state) return r;
   await texec(cid, 'UPDATE appointments SET confirm_state = ?, confirm_at = IF(? IS NULL, NULL, NOW()), confirm_by = ? WHERE id = ?', [state, state, state && by.slice(0, 120), id]);
-  const said = `${WORD[r.kind][0].toUpperCase() + WORD[r.kind].slice(1)} ${day(r.at)} at ${clock(r.at)}: ` +
+  const said = `${word(r)[0].toUpperCase() + word(r).slice(1)} ${day(r.at)} at ${clock(r.at)}: ` +
     (state === 'confirmed' ? `confirmed. ${by}.` : state === 'reschedule' ? `the customer wants another time. ${by}.` : 'no longer marked as confirmed.');
   if (r.ro_id) await texec(cid, "INSERT INTO ro_notes (ro_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)", [r.ro_id, said, user?.id ?? null, user?.name ?? 'Easy Shop']);
   else if (r.lead_id) await texec(cid, "INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)", [r.lead_id, said, user?.id ?? null, user?.name ?? 'Easy Shop']);
@@ -342,8 +349,8 @@ export async function readAnswerLink(code: string): Promise<{ cid: number; a: Ap
   const cid = parseInt(m[1], 36), id = parseInt(m[2], 36);
   if (!await mqOne<RowDataPacket>("SELECT id FROM companies WHERE id = ? AND status IN ('trial','active')", [cid])) return null;
   const a = await tqOne<Appt>(cid, `${SELECT} WHERE a.id = ? AND a.cancelled_at IS NULL`, [id]).catch(() => null);
-  if (!a || !WORD[a.kind] || !crypto.timingSafeEqual(Buffer.from(m[3]), Buffer.from(signed(cid, id, a.at)))) return null;
-  return { cid, a, what: WORD[a.kind], day: day(a.at), time: clock(a.at), shop: await shopFacts(cid), past: a.at <= shopWall(await zoneOf(cid)) };
+  if (!a || !CONFIRM_KINDS.includes(a.kind) || !crypto.timingSafeEqual(Buffer.from(m[3]), Buffer.from(signed(cid, id, a.at)))) return null;
+  return { cid, a, what: word(a), day: day(a.at), time: clock(a.at), shop: await shopFacts(cid), past: a.at <= shopWall(await zoneOf(cid)) };
 }
 
 /* ------------------------------------------------------------ the sweep */

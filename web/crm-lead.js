@@ -79,7 +79,7 @@
       LeadInfo.rows(d).map(function (r) { return '<span style="color:var(--dim)">' + C.esc(r[0]) + '</span><span style="overflow-wrap:anywhere">' + C.esc(r[1]) + '</span>'; }).join('') +
       '<span style="color:var(--dim)">RO</span><span>' + (l.ro_id ? '<a href="/board.html?ro=' + l.ro_id + '" style="color:var(--acc);text-decoration:underline;text-underline-offset:3px">' + C.esc(l.ro_number) + '</a>' : '—') + '</span></div>';
     var extra = '';
-    if (appt) extra += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:6px;font:400 12px var(--font)"><span style="' + LAB + '">' + ({ drop: 'Drop-off', estimate: 'Eval', pickup: 'Pick up' }[appt.kind] || C.esc(appt.kind)) + '</span><span>' + C.esc(C.when(C.wall(appt.starts_at))) + '</span>' +
+    if (appt) extra += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:6px;font:400 12px var(--font)"><span style="' + LAB + '">' + ({ drop: 'Drop-off', estimate: 'Eval', pickup: 'Pick up' }[appt.kind] || C.esc(appt.kind)) + '</span><span>' + C.esc(C.when(C.wall(appt.starts_at))) + '</span>' + (Appt.placeText(appt) ? '<span style="color:var(--muted)">' + C.esc(Appt.placeText(appt, Appt.addressLine(l.address, l.city, l.addr_state, l.zip))) + '</span>' : '') +
       '<span data-cancel="' + appt.id + '" style="margin-left:auto;font:500 11px var(--font);color:var(--stopped);cursor:pointer">Cancel appointment</span>' +
       (appt.note ? '<span style="flex-basis:100%;color:var(--muted);overflow-wrap:anywhere">' + C.esc(appt.note) + '</span>' : '') + '</div><div id="lConfirm"></div>';
     if (cb) extra += '<div style="font:400 12px var(--font);color:' + (new Date(cb.due_at) < new Date() ? 'var(--stopped)' : 'var(--acc)') + '">Callback ' + C.esc(C.when(new Date(cb.due_at))) + (L.d.taggable || []).filter(function (p) { return Number(p.id) === Number(cb.user_id); }).map(function (p) { return ' · ' + C.esc(p.name); }).join('') + (cb.note ? ' · ' + C.esc(cb.note) : '') + '</div>';
@@ -271,6 +271,7 @@
     /* A page is seven days, the first one starting today. The slot picked and the
        person assigned stay picked while the weeks are turned. */
     var now = new Date(), week = 0, turn = 0, who = l.owner_user_id ? String(l.owner_user_id) : '', note = (cur && cur.note) || '';
+    var place = { on: !!(cur && Number(cur.at_customer)), address: (cur && cur.at_address) || '' }, home = Appt.addressLine(l.address, l.city, l.addr_state, l.zip);
     var startOf = function (w) { return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7 * w); };
     var fetchWeek = function (w) { return C.api('/api/schedule?from=' + iso(startOf(w)) + '&days=7'); };
     var texts = false, wording = null;
@@ -326,7 +327,7 @@
             return '<div style="display:flex;flex-direction:column;gap:4px;min-width:0"><div style="padding:6px 4px;text-align:center;display:flex;flex-direction:column;gap:2px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--surf)"><span style="font:500 12px var(--font)">' + day.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' }) + '</span>' +
               '<span style="font:400 10.5px var(--font);color:' + (full ? 'var(--stopped)' : 'var(--dim)') + '">' + (cap ? (full ? 'Full' : (cap - used) + ' left') : used + ' booked') + '</span></div>' + slots.join('') + '</div>';
           }).join('') + '</div>' +
-          '<label style="' + FLD + '">Note for this appointment<textarea id="bNote" rows="2" maxlength="2000" placeholder="Hail damage, wants an estimate" style="' + INP + ';resize:vertical">' + C.esc(note) + '</textarea></label>' + Appt.agree('bTexts', wording) +
+          '<label style="' + FLD + '">Note for this appointment<textarea id="bNote" rows="2" maxlength="2000" placeholder="Hail damage, wants an estimate" style="' + INP + ';resize:vertical">' + C.esc(note) + '</textarea></label><div id="bPlace"></div>' + Appt.agree('bTexts', wording) +
           '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font:400 11px var(--font);color:var(--dim)">' + (cap ? 'Day limit ' + cap + ' ' + ({ drop: 'drop-offs', estimate: 'evals', pickup: 'pick ups' })[KIND] + ', shared with the schedule and the web booking form.' : 'Open hours only, from Shop hours.') + '</span>' +
           '<select id="bWho" style="' + INP + ';font-size:11.5px;padding:5px 8px"><option value="">Assigned to…</option>' + (C.staff || []).map(function (p) { return '<option value="' + p.userId + '"' + (who === String(p.userId) ? ' selected' : '') + '>' + C.esc(p.name) + '</option>'; }).join('') + '</select>' +
           '<span style="margin-left:auto;font:500 12px var(--font)">' + (pick ? LABEL[KIND] + ' ' + C.esc(C.when(pick)) : 'Pick a slot') + '</span>' +
@@ -335,6 +336,7 @@
         var m = modal('1060px', h), g1 = m.querySelector('#bGrid'); g1.scrollLeft = sx; g1.scrollTop = sy;
         C.each(m, '[data-week]', function (b) { b.addEventListener('click', function () { goWeek(Number(b.dataset.week)); }); });
         var tx = m.querySelector('#bTexts'); if (tx) { tx.checked = texts; tx.addEventListener('change', function () { texts = tx.checked; }); }
+        Appt.place(m.querySelector('#bPlace'), KIND, place, home);
         m.querySelector('#bNote').addEventListener('input', function (e) { note = e.target.value; });
         m.querySelector('#bWho').addEventListener('change', function (e) { who = e.target.value; });
         C.each(m, '[data-kind]', function (b) { b.addEventListener('click', function () { if (KIND !== b.dataset.kind) { KIND = b.dataset.kind; pick = null; render(); } }); });
@@ -345,6 +347,7 @@
         var p = function (n) { return String(n).padStart(2, '0'); };
         var body = { startsAt: iso(pick) + ' ' + p(pick.getHours()) + ':' + p(pick.getMinutes()) + ':00', kind: KIND, durationMin: KIND === 'estimate' ? 45 : 30, override: ov,
           assignedUserId: who ? Number(who) : undefined, replaces: cur ? cur.id : undefined, textsOk: texts || undefined, note: note.trim() || undefined };
+        Object.assign(body, Appt.placeBody(KIND, place));
         C.api('/api/leads/' + l.id + '/appointment', { method: 'POST', body: JSON.stringify(body) })
           .then(function () { C.closeModal(); after(LABEL[KIND] + (cur ? ' moved to ' : ' booked for ') + C.when(pick) + '.'); })
           .catch(function (e) {

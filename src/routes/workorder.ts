@@ -180,7 +180,7 @@ export async function registerWorkOrders(app: FastifyInstance): Promise<void> {
     /* A lead can have its drop-off booked or moved from here. A file's is on the schedule. */
     const canBook = (fresh || !s.roId) && ctx.caps.manageLeads;
     const drop = canBook && s.leadId && !like ? await tqOne<RowDataPacket>(cid, `
-      SELECT id, DATE_FORMAT(starts_at, '%Y-%m-%d') AS day, DATE_FORMAT(starts_at, '%H:%i') AS time FROM appointments
+      SELECT id, DATE_FORMAT(starts_at, '%Y-%m-%d') AS day, DATE_FORMAT(starts_at, '%H:%i') AS time, at_customer = 1 AS theirs, at_address FROM appointments
        WHERE lead_id = ? AND kind = 'drop' AND cancelled_at IS NULL AND starts_at >= CURDATE() ORDER BY starts_at LIMIT 1`, [s.leadId]) : null;
     /* The file first, because it is what the shop has been correcting. */
     const out = {

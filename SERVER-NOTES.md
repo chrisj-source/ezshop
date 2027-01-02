@@ -1,3 +1,22 @@
+# a0.8.57 — the customer's address or ours in appointment messages — 2 Jan 2027
+
+- Every booking now says who goes to whom. **Drop-off:** the customer brings it to us, or we pick it up. **Pick up:** customer pickup,
+  or shop drop. **Estimate:** at our shop, or at the customer's address. It is on the lead, the schedule, the repair order's
+  Movements and the sales work order. It starts on the customer coming to us.
+- The automatic texts and emails give the shop's address when the customer comes to us, and the customer's when we go to them. They
+  call a car we collect a "vehicle pick up" and a shop drop a "vehicle return". A vehicle return always uses the customer's address.
+- The customer's address comes from the repair order's client or the lead, and another one can be typed for one appointment. A
+  booking where we go to them is refused when there is no address (`src/lib/place.ts`).
+- Changing who goes, or the address, on a booked appointment tells the customer again and clears their confirmation.
+- The fill-in in Admin, Text updates is now `[ address ]`. Appointment wording that used `[ shop address ]` is changed by the
+  migration. Only the "Appointment booked" message has it unless the shop adds it to the others.
+- The schedule, the lead and the file show the address. Somebody who cannot book does not see it on the schedule.
+- Movements on the repair order showed appointment times in the wrong time zone.
+
+Migration tenant 069. Needs a build, the migration and a restart.
+
+---
+
 # a0.8.56 — edit a lead, tag for follow up, TBD drop-off, scan the VIN — 1 Jan 2027
 
 - **Edit information** is next to the name on every lead, whatever made it. It changes the name, phone, email, address, VIN,

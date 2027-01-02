@@ -212,7 +212,7 @@
 </div>
 
 <script src="/shell.js?v=18"></script>
-<script src="/appt.js?v=2"></script>
+<script src="/appt.js?v=3"></script>
 <script src="/photos.js?v=6"></script>
 <script src="/lead-photos.js?v=3"></script>
 <script src="/work-order.js?v=4"></script>
@@ -1196,6 +1196,7 @@
            ['pickup', 'Pick up'], ['return', 'Return']].map(function (k) {
             return '<option value="' + k[0] + '">' + k[1] + '</option>';
           }).join('') + '</select></div>' +
+          '<div id="bPlace" style="margin-top:9px"></div>' +
           '<div class="row" style="gap:7px;flex-wrap:wrap;margin-top:7px">' +
           '<select class="detsel" id="bDur" style="width:auto;min-width:90px" aria-label="Length">' +
           [[30, '30 min'], [60, '1 hr'], [90, '1.5 hr'], [120, '2 hr']].map(function (k) {
@@ -1243,7 +1244,7 @@
         h.push('<div style="margin-top:10px;display:flex;flex-direction:column;gap:4px">');
         appts.forEach(function (a) {
           h.push('<div style="font:400 10.5px var(--font);color:var(--muted)">' +
-            esc(a.kind) + ' · ' + stamp(a.starts_at) + ' ' + Appt.chip(a.confirm) + '</div>');
+            esc(a.kind) + ' · ' + stamp(a.starts_at) + ' ' + esc(Appt.placeText(a, Appt.addressLine(lead.address, lead.city, lead.addr_state, lead.zip))) + ' ' + Appt.chip(a.confirm) + '</div>');
         });
         h.push('</div>');
       }
@@ -1419,20 +1420,22 @@
     var bs = $('bSave');
     var bmsg = $('bMsg');
     function bsay(t, k) { bmsg.textContent = t; bmsg.className = 'msg ' + k; }
-    if (bs) bs.addEventListener('click', function () { book(false); });
+    var bPlace = { on: false, address: '' };
+    function drawPlace() { Appt.place($('bPlace'), $('bKind').value, bPlace, Appt.addressLine(lead.address, lead.city, lead.addr_state, lead.zip)); }
+    if (bs) { drawPlace(); $('bKind').addEventListener('change', drawPlace); bs.addEventListener('click', function () { book(false); }); }
     function book(override) {
       var day = $('bDate').value, time = $('bTime').value;
       if (!day || !time) return bsay('Pick a date and a time.', 'err');
       bs.disabled = true;
       api('/api/leads/' + lead.id + '/appointment', {
         method: 'POST',
-        body: JSON.stringify({
+        body: JSON.stringify(Object.assign(Appt.placeBody($('bKind').value, bPlace), {
           startsAt: day + ' ' + time + ':00',
           kind: $('bKind').value,
           durationMin: Number($('bDur').value) || 30,
           note: $('bNote').value.trim() || undefined,
           override: override === true
-        })
+        }))
       }).then(function () {
         if (Shell && Shell.announce) Shell.announce('On the calendar — ' + day + ' ' + time + '.');
         return load();

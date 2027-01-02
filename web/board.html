@@ -754,7 +754,7 @@
 
 <script src="/photos.js?v=6"></script>
 <script src="/shell.js?v=18"></script>
-<script src="/appt.js?v=2"></script>
+<script src="/appt.js?v=3"></script>
 <script src="/tags.js?v=1"></script>
 <script src="/transfer.js?v=2"></script>
 <script src="/work-order.js?v=3"></script>
@@ -1673,9 +1673,13 @@
     var kind = $('mvKind');
     if (!kind) return;
 
+    var mvPlace = { on: false, address: '' };
     function shape() {
       var k = kind.value;
       var on = !!k;
+      var ro = (DTL && DTL.ro) || {};
+      $('mvPlaceRow').hidden = ['drop', 'pickup', 'return'].indexOf(k) < 0;
+      Appt.place($('mvPlace'), k, mvPlace, Appt.addressLine(ro.customer_addr, ro.customer_city, ro.customer_state, ro.customer_zip));
       $('mvWhenRow').hidden = !on;
       $('mvNoteRow').hidden = !on;
       $('mvActions').hidden = !on;
@@ -1711,6 +1715,7 @@
         dueBack: k === 'sublet' ? ($('mvBack').value || undefined) : undefined,
         note: $('mvNote').value || undefined
       };
+      Object.assign(body, Appt.placeBody(k, mvPlace));
 
       btn.disabled = true;
       msg.textContent = 'Booking…';
@@ -3354,11 +3359,13 @@
     var MV = d.movements || [];
     if (MV.length) {
       L.push('<div class="fieldset">' + MV.map(function (m) {
-        var when = new Date(String(m.starts_at).replace(' ', 'T'));
+        var when = Shell.wall(m.starts_at);
         var gone = !!m.cancelled_at;
         var label = MVLABEL[m.kind] || m.kind;
         var bits = [when.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' +
           when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })];
+        var mro = d.ro || {}, place = Appt.placeText(m, Appt.addressLine(mro.customer_addr, mro.customer_city, mro.customer_state, mro.customer_zip));
+        if (place) bits.push(place);
         if (m.carrier) bits.push(m.carrier);
         if (m.kind === 'sublet') {
           bits.push(m.due_back
@@ -3389,6 +3396,7 @@
         '</select></div></div>' +
         '<div class="drow" id="mvWhenRow" hidden><div class="dk">When</div><div class="dv">' +
         '<input id="mvWhen" class="dinput" type="datetime-local" style="width:100%"></div></div>' +
+        '<div class="drow" id="mvPlaceRow" hidden><div class="dk">Where</div><div class="dv"><div id="mvPlace"></div></div></div>' +
         '<div class="drow" id="mvWhoRow" hidden><div class="dk" id="mvWhoLbl">Carrier</div>' +
         '<div class="dv"><input id="mvWho" class="dinput" style="width:100%" ' +
         'placeholder="Transport company, or who is collecting"></div></div>' +

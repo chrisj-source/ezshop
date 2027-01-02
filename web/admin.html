@@ -2840,7 +2840,8 @@
         '<div class="dlbl" style="margin-top:26px">Appointments</div>' +
         '<div class="sub" style="text-transform:none;letter-spacing:0;margin:4px 0 10px">For drop offs, pick ups, vehicle returns and estimates. Sent between 8 AM and 8 PM. ' +
           'A customer who has not agreed to texts gets the same wording by email. The text 24 hours before ends with \u201c' + esc(d.askLine) + '\u201d, which is added for you. ' +
-          'When something is booked less than 24 hours ahead, that line goes on the first text. Fill-ins: ' + d.apptTokens.map(esc).join(' ') + '</div>' +
+          'When something is booked less than 24 hours ahead, that line goes on the first text. Fill-ins: ' + d.apptTokens.map(esc).join(' ') +
+          '. [ address ] is the shop\u2019s address when the customer comes to you, and the customer\u2019s address when you go to them.</div>' +
         table(true, 'When it is sent') +
 
         '<div class="dlbl" style="margin-top:26px">When a customer texts back</div>' +

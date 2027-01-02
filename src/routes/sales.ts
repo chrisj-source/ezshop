@@ -14,6 +14,7 @@ import { consentReady, consentText, normalise, recordConsent } from '../lib/cons
 import { isSuppressed } from '../lib/suppression';
 import { atShopWallClock, closedReason, dayWindow, shopCalendar } from '../lib/shophours';
 import { pushAppointment } from './gcal';
+import { placeNote } from '../lib/place';
 import { tellSoon } from '../lib/confirm';
 import { audit } from '../lib/audit';
 import { actorFrom } from './audit';
@@ -178,6 +179,8 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
     if (!phone) return reply.code(400).send({ error: 'A phone number is required.' });
 
     const dropDay = (fields.dropDay ?? '').trim();
+    /* The shop collects the car, so the customer's messages give their own address. */
+    const atCustomer = fields.atCustomer === '1' ? 1 : 0;
     const selfDeliver = fields.selfDeliver === '1', dropTbd = fields.dropTbd === '1' && !dropDay && !selfDeliver;
     /* A phone still on the old screen sends no time, and gets the 9:00 it always did. */
     const dropTime = (fields.dropTime ?? '').trim() || '09:00';
@@ -219,6 +222,8 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
         field: !address ? 'address' : !city ? 'city' : 'zip'
       });
     }
+
+    if (atCustomer && dropDay && !address) return reply.code(400).send({ error: 'Type the customer\u2019s address. It goes in their messages.', field: 'address' });
 
     /* A drop, or an explicit "they are bringing it themselves". Silence is the
        thing being refused — "I'll bring it sometime" is how a sold job becomes
@@ -323,18 +328,18 @@ export async function registerSales(app: FastifyInstance): Promise<void> {
 
         const [a] = await c.query<ResultSetHeader>(`
           INSERT INTO appointments
-            (kind, starts_at, duration_min, lead_id, customer_name, vehicle_text, phone, note, created_by)
-          VALUES ('drop', ?, 30, ?, ?, ?, ?, ?, ?)`,
+            (kind, starts_at, duration_min, lead_id, customer_name, vehicle_text, phone, note, created_by, at_customer)
+          VALUES ('drop', ?, 30, ?, ?, ?, ?, ?, ?, ?)`,
           [`${dropDay} ${dropTime}:00`, leadId, [first, last].filter(Boolean).join(' '),
            (fields.vehicleText ?? '').trim() || null, phone,
-           'Booked from the sales app', ctx.user.id]);
+           'Booked from the sales app', ctx.user.id, atCustomer]);
 
         appointmentId = a.insertId;
         await c.query('UPDATE leads SET appointment_id = ?, state = ? WHERE id = ?',
           [appointmentId, 'appraisal_booked', leadId]);
         await c.query(
           `INSERT INTO lead_events (lead_id, kind, body, user_id, user_name) VALUES (?, 'auto', ?, ?, ?)`,
-          [leadId, `Drop off booked for ${dropDay} at ${dropTime}.`, ctx.user.id, ctx.user.name]);
+          [leadId, `Drop off booked for ${dropDay} at ${dropTime}.${placeNote('drop', atCustomer)}`, ctx.user.id, ctx.user.name]);
       }
 
       if (selfDeliver) {

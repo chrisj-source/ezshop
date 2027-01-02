@@ -200,7 +200,7 @@
 </aside>
 
 <script src="/shell.js?v=18"></script>
-<script src="/appt.js?v=2"></script>
+<script src="/appt.js?v=3"></script>
 <script>
 (function () {
   var api = Shell.api, esc = Shell.esc;
@@ -215,6 +215,8 @@
      the name away — and picking it first threw it away when you changed your
      mind. The values are held here and put back after each redraw. */
   var BOOK_DRAFT = {};
+  /* Who goes to whom, and the address when it is not the one on file. */
+  var PLACE = { on: false, address: '' };
   var DRAFT_FIELDS = ['bName', 'bPhone', 'bVehicle', 'bTime', 'bWho', 'bNote', 'bEmail', 'bSrc', 'bRep', 'bRef', 'bRKind', 'bRName', 'bRPhone'];
 
   function stashDraft() {
@@ -435,6 +437,7 @@
             (DATA.canBook === false ? '' : '<button class="apx" data-cancel="' + a.id + '" title="Cancel">×</button>') + '</div>' +
             '<div class="apwho">' + esc(a.customer_name) + '</div>' +
             '<div class="apveh">' + esc(a.vehicle_text || a.ro_vehicle || '—') + '</div>' +
+            (Appt.placeText(a) ? '<div class="apveh" style="color:var(--muted)">' + esc(Appt.placeText(a, a.file_address)) + '</div>' : '') +
             /* Who has the car, and when a sublet is due back. A sublet with no
                return date says so: a blank reads as "on time", which is the
                wrong thing to tell somebody about a car at a vendor. */
@@ -496,6 +499,7 @@
     PICKED = day || iso(new Date());
     BOOK_KIND = null;
     BOOK_DRAFT = {};
+    PLACE = { on: false, address: '' };
     BOOK_LINK = null; BOOK_NEW = false; MATCH = null; MATCH_KEY = '';
     CAL_MONTH = new Date(PICKED + 'T12:00');
     CAL_MONTH.setDate(1);
@@ -583,12 +587,13 @@
     }
     box.innerHTML = h;
     if ($('bLead')) $('bLead').hidden = !!BOOK_LINK || !raises(BOOK_KIND);
-    if ($('bUnlink')) $('bUnlink').addEventListener('click', function () { BOOK_LINK = null; drawMatch(); });
+    if ($('bUnlink')) $('bUnlink').addEventListener('click', function () { BOOK_LINK = null; drawMatch(); Appt.place($('bPlace'), BOOK_KIND, PLACE); });
     if ($('bIsNew')) $('bIsNew').addEventListener('click', function () { BOOK_NEW = true; drawMatch(); });
     Array.prototype.forEach.call(box.querySelectorAll('[data-m]'), function (b) {
       b.addEventListener('click', function () {
         var file = b.dataset.m[0] === 'f', r = MATCH[file ? 'files' : 'leads'][Number(b.dataset.m.slice(1))];
-        BOOK_LINK = { file: file, id: r.id, text: (file ? 'RO ' + r.ro_number : 'lead ' + r.lead_number) + ', ' + r.name };
+        BOOK_LINK = { file: file, id: r.id, text: (file ? 'RO ' + r.ro_number : 'lead ' + r.lead_number) + ', ' + r.name, address: r.address || '' };
+        Appt.place($('bPlace'), BOOK_KIND, PLACE, BOOK_LINK.address);
         $('bName').value = r.name || $('bName').value;
         if (r.vehicle_text && !$('bVehicle').value) $('bVehicle').value = r.vehicle_text;
         drawMatch();
@@ -633,6 +638,7 @@
       '</div>' +
       '<div style="margin-top:12px"><label class="fl">Note</label>' +
       '<textarea id="bNote" maxlength="2000" placeholder="Hail damage, wants an estimate"></textarea></div>' +
+      '<div id="bPlace" style="margin-top:12px"></div>' +
       '<div style="margin-top:12px">' + Appt.agree('bTexts', META.texting ? META.consentWording : null) + '</div>' +
       '<div id="bMatch" style="margin-top:12px"></div>' +
       '<div id="bLead" style="margin-top:12px"' + (raises(BOOK_KIND) && !BOOK_LINK ? '' : ' hidden') + '>' +
@@ -653,6 +659,7 @@
     restoreDraft();
     wireLeadFields(renderBooking);
     drawMatch();
+    Appt.place($('bPlace'), BOOK_KIND, PLACE, BOOK_LINK && BOOK_LINK.address);
     ['bPhone', 'bName'].forEach(function (k) { $(k).addEventListener('change', lookUp); });
   }
 
@@ -735,6 +742,8 @@
       body: JSON.stringify({
         startsAt: $('mDate').value + 'T' + ($('mTime').value || '09:00'),
         kind: $('mKind').value,
+        atCustomer: Appt.placeBody($('mKind').value, PLACE).atCustomer,
+        atAddress: Appt.placeBody($('mKind').value, PLACE).atAddress,
         override: override
       })
     }).then(function () { closeDrawer(); return load(); })
@@ -797,6 +806,8 @@
         roId: BOOK_LINK && BOOK_LINK.file ? BOOK_LINK.id : undefined,
         leadId: BOOK_LINK && !BOOK_LINK.file ? BOOK_LINK.id : undefined,
         newLead: BOOK_NEW || undefined,
+        atCustomer: Appt.placeBody(BOOK_KIND, PLACE).atCustomer,
+        atAddress: Appt.placeBody(BOOK_KIND, PLACE).atAddress,
         kind: BOOK_KIND,
         startsAt: PICKED + 'T' + ($('bTime').value || '09:00'),
         customerName: name,
@@ -852,7 +863,7 @@
     [['Phone', a.phone], ['Vehicle', a.vehicle_text || a.ro_vehicle],
      ['For', who ? who.display_name : null], ['Booked over', a.override_note],
      ['Repair order', a.ro_number], ['Lead', a.lead_number], ['Sales rep', a.lead_owner],
-     ['Status', a.status_label], ['Email', a.email]
+     ['Status', a.status_label], ['Email', a.email], ['Where', Appt.placeText(a, a.file_address) || (['drop', 'pickup', 'estimate'].indexOf(a.kind) >= 0 ? 'At our shop' : '')]
     ].concat(DATA.canBook === false ? [['Note', a.note]] : []).forEach(function (p) {
       h.push('<div><div class="f-l">' + esc(p[0]) + '</div><div class="f-v">' +
         esc(p[1] || '—') + '</div></div>');
@@ -891,7 +902,7 @@
       }).join('') + '</select>' +
       '<input type="date" id="mDate" value="' + iso(wall(a.starts_at)) + '">' +
       '<input type="time" id="mTime" value="' + wall(a.starts_at).toTimeString().slice(0, 5) + '">' +
-      '<button class="btn btn-ghost" id="mSave">Save</button></div>');
+      '<button class="btn btn-ghost" id="mSave">Save</button></div><div id="mPlace" style="margin-top:10px"></div>');
 
     h.push('<div class="row" style="margin-top:18px">' +
       '<button class="btn btn-danger" id="cancelAppt">Cancel this appointment</button></div>' +
@@ -921,6 +932,9 @@
       }).catch(function (e) { msg.textContent = e.message; msg.className = 'msg err'; })
         .then(function () { btn.disabled = false; });
     });
+    PLACE = { on: !!Number(a.at_customer), address: a.at_address || '' };
+    Appt.place($('mPlace'), a.kind, PLACE, a.file_address);
+    $('mKind').addEventListener('change', function () { Appt.place($('mPlace'), this.value, PLACE, a.file_address); });
     $('mSave').addEventListener('click', function () { move(id, false); });
     if (canMake) wireMk();
     if (canOpen) {
